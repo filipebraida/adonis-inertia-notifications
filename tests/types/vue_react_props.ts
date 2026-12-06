@@ -1,4 +1,4 @@
-// Final review B, I1: every prop of a React component has its twin in the
+// every prop of a React component has its twin in the
 // Vue component (checked by `pnpm typecheck`). Same-named props are the
 // rule; this table names every other pair, and nothing else may differ:
 // a render prop `renderX` is the slot `x`, `children` the default slot, a

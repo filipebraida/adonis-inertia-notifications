@@ -7,12 +7,10 @@ import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The announcement helpers of `./testing` (decision 14), after the
- * reference's `REF/docs/notification-center/testing.md:30-45`: they read
- * the same visibility query as the notification center, and match by the
- * untranslated key and by the values (decision I-1 of Stage 5). Each one
- * passes when it should and fails when it should, and each failure is
- * read for what it says was found.
+ * The announcement helpers of `./testing`: they read the same visibility query
+ * as the notification center, and match by the untranslated key and by the
+ * values. Each one passes when it should and fails when it should, and each
+ * failure is read for what it says was found.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []

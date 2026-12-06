@@ -15,11 +15,9 @@ import { closeHoldApps } from './hold_app.js'
 import { Note, owner, person, SEND, sendApp, sendConfig } from './send_app.js'
 
 /**
- * The sender (Task 6 of Stage 6), after the reference's
- * `REF/src/Digest.php:261-467` and `REF/tests/DigestTest.php` (sending,
- * grouping, failures, `:467`): `inbox.digests.sendDue()` claims the due
- * items, checks them again, and sends one digest per owner, tenant and
- * channel through Facteur, at the digest time in the person's zone.
+ * The sender: `inbox.digests.sendDue()` claims the due items, checks them
+ * again, and sends one digest per owner, tenant and channel through Facteur, at
+ * the digest time in the person's zone.
  */
 
 const me = owner('1')
@@ -101,7 +99,7 @@ test.group('sendDue | sending', (group) => {
     assert.equal(again.owners, 0)
   })
 
-  // Task 6 review m-4, decision 1. Fails if a tenant's digest cannot carry
+  // Fails if a tenant's digest cannot carry
   // that tenant's links, or a link function that throws stops the digest
   // (it fails open: no button), or is logged without its name.
   test("links from functions of the owner: each tenant's own; one that throws hides its link", async ({
@@ -136,7 +134,7 @@ test.group('sendDue | sending', (group) => {
     assert.notInclude(logs, 'x.test')
   })
 
-  // Task 7 review m-6. Fails if a link function's answer reaches the
+  // Fails if a link function's answer reaches the
   // digest's href unsanitized (a `javascript:` URL), or a non-string answer
   // is dropped without a word.
   test('a link function: an unsafe answer is left out, a non-string one is logged by name', async ({
@@ -272,7 +270,7 @@ test.group('sendDue | sending', (group) => {
     // Times in the past, never ahead of the real clock: a send mints its id
     // with `v7()`, which never goes back from the latest time it was given,
     // so a faked time ahead would push every later id of the run into that
-    // future (found in Stage 7: order-based tests broke after this one).
+    // Future.
     const wednesday10 = '2025-01-15T10:00:00.000Z'
     const thursday8 = '2025-01-16T08:00:00.000Z'
     const app = await sendApp(SEND, { realClock: true })
@@ -289,7 +287,7 @@ test.group('sendDue | sending', (group) => {
     assert.lengthOf(app.digests(), 1)
   })
 
-  // Decision 24: fails if the package's class does not build Facteur's
+  // Fails if the package's class does not build Facteur's
   // MailMessage with the subject, the HTML and the text.
   test("the package's class sends Facteur's MailMessage", async ({ assert }) => {
     const app = await sendApp(sendConfig({ notification: undefined }))
@@ -307,7 +305,7 @@ test.group('sendDue | sending', (group) => {
   })
 })
 
-test.group('sendDue | the checks at send (decision 16)', (group) => {
+test.group('sendDue | the checks at send', (group) => {
   group.each.teardown(closeHoldApps)
 
   async function daily() {
@@ -366,7 +364,7 @@ test.group('sendDue | the checks at send (decision 16)', (group) => {
     assert.lengthOf(await app.items(), 0)
   })
 
-  // Fails if an item whose row was never stored is dropped as removed (Task 4 review I-1).
+  // Fails if an item whose row was never stored is dropped as removed.
   test('an item whose row was never stored is sent with its held data', async ({ assert }) => {
     const app = await sendApp()
     const sendId = v7()
@@ -410,7 +408,7 @@ test.group('sendDue | the checks at send (decision 16)', (group) => {
     )
   })
 
-  // Task 6 review I-1. Fails if a mention, which passes a mute when it is
+  // Fails if a mention, which passes a mute when it is
   // sent, is left out of the digest because its thread is muted, before
   // the hold or after it.
   test('a mention in a muted thread stays in the digest, muted before or after the hold', async ({
@@ -503,7 +501,7 @@ test.group('sendDue | failures', (group) => {
       id: claim.id,
       claimedBy: null,
       claimedUntil: null,
-      // Task 6 review I-2: one minute later, the first retry.
+      // one minute later, the first retry.
       sendAt: '2027-01-14T08:01:00.000Z',
     })
     const logs = JSON.stringify(app.logged)
@@ -537,7 +535,7 @@ test.group('sendDue | failures', (group) => {
     assert.lengthOf(await app.items(), 1)
   })
 
-  // Decision 21: fails if the items of an owner who is gone are kept.
+  // Fails if the items of an owner who is gone are kept.
   test('notifiableOf answering null forgets the owner items', async ({ assert }) => {
     const app = await sendApp(sendConfig({ notifiableOf: () => null }))
     await app.manager.savePreferences(me, { frequencies: { billing: 'daily', team: 'weekly' } })
@@ -549,7 +547,7 @@ test.group('sendDue | failures', (group) => {
     assert.include(await app.sendDue(THURSDAY_8), { owners: 1, sent: 0, left: 3 })
     assert.lengthOf(await app.items(), 0)
     assert.lengthOf(app.mail.sent, 0)
-    // Final review I-1: a mass forget is seen, by identifiers only.
+    // a mass forget is seen, by identifiers only.
     const forgot = app.logged.find((entry) => /forgotten/.test(String(entry.args[1])))
     assert.equal(forgot?.level, 'warn')
     assert.include(String(forgot?.args[1]), '"notifiableOf"')
@@ -557,7 +555,7 @@ test.group('sendDue | failures', (group) => {
     assert.notInclude(JSON.stringify(app.logged), 'x.test')
   })
 
-  // Final review I-1. Fails if a notifiableOf that answers undefined (a
+  // Fails if a notifiableOf that answers undefined (a
   // missing `return`) forgets the held mail as `null` does, or does it
   // quietly: only a strict null forgets.
   test('notifiableOf answering undefined keeps the items, logged, retried', async ({ assert }) => {
@@ -595,7 +593,7 @@ test.group('sendDue | failures', (group) => {
     assert.lengthOf(await app.items(), 0)
   })
 
-  // Final review I-1. Fails if an answer that is neither a notifiable nor
+  // Fails if an answer that is neither a notifiable nor
   // null (a number, say) is sent to, or forgets the items.
   test('notifiableOf answering a non-object keeps the items, logged', async ({ assert }) => {
     const app = await sendApp(sendConfig({ notifiableOf: () => 0 as never }))
@@ -634,7 +632,7 @@ test.group('sendDue | failures', (group) => {
     assert.include(await app.sendDue('2027-01-14T08:01:00Z'), { sent: 1 })
   })
 
-  // Task 6 review m-5. Fails if a digest that ran no channel (here: no
+  // Fails if a digest that ran no channel (here: no
   // mail target) is forgotten, or retried every minute, or the warning
   // does not name what to check.
   test('a digest that ran no channel is kept and tried again later, with a warning', async ({
@@ -673,7 +671,7 @@ test.group('sendDue | failures', (group) => {
     assert.match(String(warning.args[1]), /preferences/)
   })
 
-  // Final review Minor 11. Fails if an owner who can never be mailed (no
+  // Fails if an owner who can never be mailed (no
   // address) logs a warning on every try, hourly for months: the first
   // try warns, then one warning a day of tries.
   test('a digest that keeps running no channel warns on its first try, then once a day', async ({
@@ -711,7 +709,7 @@ test.group('sendDue | failures', (group) => {
     assert.deepInclude(app.logged.at(-1)!.args[0] as object, { tries: 29 })
   })
 
-  // Task 6 review m-6. Fails if an error on a later channel of one owner
+  // Fails if an error on a later channel of one owner
   // puts back the items of a channel already sent (whose delete failed),
   // which the next run would send a second time before the lease ends.
   test("a later channel's error leaves the claim of a channel already sent", async ({ assert }) => {
@@ -738,7 +736,7 @@ test.group('sendDue | failures', (group) => {
     assert.lengthOf(app.digests(), 1)
   })
 
-  // Task 6 review m-8. Fails if, without the time math, the sender skips
+  // Fails if, without the time math, the sender skips
   // the pause and hours check and sends, where holdPlan() fails.
   test('without the time math the owner fails and waits, as holdPlan does', async ({ assert }) => {
     const app = await sendApp()
@@ -752,7 +750,7 @@ test.group('sendDue | failures', (group) => {
     assert.equal(claim.sendAt, '2027-01-14T08:01:00.000Z')
   })
 
-  // Task 6 review I-2. Fails if owners that fail on every run take the
+  // Fails if owners that fail on every run take the
   // whole batch again and again, so the owner after them never gets its digest.
   test('100 owners that always fail do not stop the 101st', async ({ assert }) => {
     const app = await sendApp(
@@ -773,7 +771,7 @@ test.group('sendDue | failures', (group) => {
     await app.manager.hold(owner('101'), heldItem(v7()), null)
 
     // The failing batch waits a minute; the next batch of the same call
-    // (Task 6 review m-2) reaches the 101st.
+    //  reaches the 101st.
     assert.include(await app.sendDue(THURSDAY_8), { owners: 101, failed: 100, sent: 1 })
     assert.include(await app.sendDue(THURSDAY_8), { owners: 0 })
     assert.deepEqual(
@@ -783,7 +781,7 @@ test.group('sendDue | failures', (group) => {
     assert.lengthOf(await app.items(), 100)
   })
 
-  // Task 6 review I-2. Fails if a failing owner is retried every minute
+  // Fails if a failing owner is retried every minute
   // forever, or waits longer than an hour between tries, or loses its items.
   test('an owner that keeps failing is retried after 1, 2, 4… minutes, at most 60', async ({
     assert,
@@ -814,7 +812,7 @@ test.group('sendDue | failures', (group) => {
     assert.equal(claim.sendAt, '2027-01-14T09:07:00.000Z')
   })
 
-  // Task 7 review m-3. Fails if a fresh item inherits the tries of a
+  // Fails if a fresh item inherits the tries of a
   // failing item of the same owner (and is pruned with it), or if the
   // wait does not follow the item that failed most.
   test('each item counts its own tries; the wait follows the most tried', async ({ assert }) => {
@@ -847,7 +845,7 @@ test.group('sendDue | failures', (group) => {
     )
   })
 
-  // Task 7 review m-2. Fails if a failure late in a long call waits from
+  // Fails if a failure late in a long call waits from
   // the call's start (its one-minute wait already past) instead of from now.
   test('the wait after a failure starts from the time it failed, not from the call start', async ({
     assert,
@@ -867,7 +865,7 @@ test.group('sendDue | failures', (group) => {
     assert.equal(claim.sendAt, '2027-01-14T08:11:00.000Z')
   })
 
-  // Task 7 review m-2. Fails if a later owner of a long call is judged
+  // Fails if a later owner of a long call is judged
   // quiet by the call's start when its pause has ended since.
   test('a pause that ended during the call does not hold a later owner', async ({ assert }) => {
     const app = await sendApp()
@@ -884,7 +882,7 @@ test.group('sendDue | failures', (group) => {
     }
   })
 
-  // Task 7 review m-1. Fails if the sender moves the items to the end of
+  // Fails if the sender moves the items to the end of
   // a pause the person ended after the run read their state (the resume's
   // reschedule skips claimed rows): they would wait for the old end.
   test('a resume after the run read the person: sent, not moved to the old pause end', async ({
@@ -906,7 +904,7 @@ test.group('sendDue | failures', (group) => {
     assert.lengthOf(await app.items(), 0)
   })
 
-  // Task 8 review m-10. Fails if a deadlock while moving a quiet person's
+  // Fails if a deadlock while moving a quiet person's
   // items (under the person's row lock) is not run again: the items would
   // keep their claim until the lease ends.
   test('a deadlock in the quiet move runs it again', async ({ assert }) => {
@@ -960,7 +958,7 @@ test.group('sendDue | failures', (group) => {
     assert.notInclude(logs, 'down')
   })
 
-  // Review Focus 5: fails if a digest due during a pause goes out, or is not moved to its end.
+  // Fails if a digest due during a pause goes out, or is not moved to its end.
   test('a pause running at send moves the items to its end', async ({ assert }) => {
     const app = await sendApp()
     await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
@@ -979,7 +977,7 @@ test.group('sendDue | failures', (group) => {
     assert.include(await app.sendDue('2027-01-14T12:00:00Z'), { sent: 1 })
   })
 
-  // Final review Minor 8. Fails if the quiet move counts items another
+  // Fails if the quiet move counts items another
   // run took over before it (it moved and dropped none of them).
   test('a quiet move counts only the items it moved or dropped', async ({ assert }) => {
     const app = await sendApp()
@@ -1021,7 +1019,7 @@ test.group('sendDue | failures', (group) => {
   })
 })
 
-test.group('sendDue | what the Task 6 review found untested', (group) => {
+test.group('sendDue | tenants, failures and retries', (group) => {
   group.each.teardown(closeHoldApps)
 
   /** One held item of person 1, due Thursday 08:00, without an inbox row. */
@@ -1034,7 +1032,7 @@ test.group('sendDue | what the Task 6 review found untested', (group) => {
   // Fails if only a pause, not the hours, moves the items at send.
   test('outside the hours at send: the items move to their opening', async ({ assert }) => {
     const app = await oneDue()
-    // Written raw: a save would move the item already (Task 7).
+    // Written raw: a save would move the item already.
     await app.writeSettings({
       notification_hours: { enabled: true, days: { thursday: ['09:00-17:00'] } },
     })
@@ -1085,7 +1083,7 @@ test.group('sendDue | what the Task 6 review found untested', (group) => {
     assert.notInclude(logs, 'x.test')
   })
 
-  // Decision 16: fails if a snoozed or an archived row is left out of the digest.
+  // Fails if a snoozed or an archived row is left out of the digest.
   test('snoozed and archived rows stay in the digest', async ({ assert }) => {
     const app = await sendApp()
     await app.manager.savePreferences(me, { frequencies: { billing: 'daily' } })
@@ -1214,7 +1212,7 @@ test.group('sendDue | what the Task 6 review found untested', (group) => {
   })
 })
 
-// Final review Minor 1. Fails if a `now` from the past (a scheduler that
+// Fails if a `now` from the past (a scheduler that
 // replays a missed tick with its scheduled time) takes a lease that is
 // already over by the manager's clock: a run beside it would claim the same
 // owner at once, and both would send.
@@ -1264,7 +1262,7 @@ test.group('sendDue | the class at boot', () => {
     await assert.rejects(() => boot(SMS), /asSmsMessage\(\)/)
   })
 
-  // Final review Minor 3. Fails if a digest class that builds a digest
+  // Fails if a digest class that builds a digest
   // channel but has no `deliverBy` entry for it passes: every digest would
   // end as "went through no channel", retried hourly until pruned.
   test('a digest channel without a deliverBy entry is found', ({ assert }) => {
@@ -1288,7 +1286,7 @@ test.group('sendDue | the class at boot', () => {
     )
   })
 
-  // Final review Minor 3, at boot. Fails if a digest class that builds a
+  // Fails if a digest class that builds a
   // digest channel but has no `deliverBy` entry for it boots: Facteur would
   // never run that channel. The package's own class (mail) still boots.
   test('a digest channel without a deliverBy entry stops the boot', async ({ assert }) => {

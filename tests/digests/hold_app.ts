@@ -13,7 +13,7 @@ import { setupApp, teardownApp } from '../helpers.js'
 
 /**
  * A booted app whose Facteur has the inbox and a `TestChannel('mail')`,
- * for the tests of holding a mail (Task 5 of Stage 6): what the mail
+ * for the tests of holding a mail: what the mail
  * channel received, the held items and the inbox rows, read back raw.
  */
 

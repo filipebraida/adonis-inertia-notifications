@@ -130,7 +130,7 @@ test.group('NotificationItem', (group) => {
     assert.equal(control('toggle-archive')!.getAttribute('aria-label'), 'Archive: Invoice 42 paid')
     assert.equal(control('toggle-archive')!.getAttribute('aria-keyshortcuts'), 'E')
     assert.equal(control('delete')!.getAttribute('aria-label'), 'Delete: Invoice 42 paid')
-    // Snooze (H, a toggle of its times) and mute (an item of a thread), in the reference's order.
+    // Snooze (H, a toggle of its times) and mute (an item of a thread).
     assert.equal(control('snooze')!.getAttribute('aria-label'), 'Snooze: Invoice 42 paid')
     assert.equal(control('snooze')!.getAttribute('aria-keyshortcuts'), 'H')
     assert.equal(control('snooze')!.getAttribute('aria-expanded'), 'false')
@@ -413,7 +413,7 @@ test.group('NotificationItem', (group) => {
     assert.isNull(document.querySelector('img[src^="data:"]'))
   })
 
-  // Stage 7. Fails if an announcement does not say what it is to a screen
+  // Fails if an announcement does not say what it is to a screen
   // reader, offers mute, names its delete "Delete", or draws the bell.
   test('an announcement: its label, its controls and the megaphone', async ({ assert }) => {
     await boot()
@@ -1382,7 +1382,7 @@ test.group('ItemGroup', (group) => {
     item('0192f1c0-7a3b-7c1e-9d4f-000000000001', { group: 'invoice-42', title: 'Third' }),
   ]
 
-  // Stage 7. Fails if an announcement's row is not marked for styling, or a
+  // Fails if an announcement's row is not marked for styling, or a
   // notification's carries the attribute at all.
   test('data-announcement only on an announcement', async ({ assert }) => {
     await boot()

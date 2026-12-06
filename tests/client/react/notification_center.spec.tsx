@@ -371,7 +371,7 @@ test.group('NotificationCenter', (group) => {
     assert.isDefined(tracker)
     // The read item ID2 is also unseen: both are observed.
     assert.isTrue(tracker!.observed.has(m.itemEl(ID2)))
-    // Not every item when the panel opens (the reference's strategy).
+    // Not every item when the panel opens.
     assert.deepEqual(posts(), [])
     await act(async () => tracker!.show(m.itemEl(ID1)))
     await act(async () => await tick(1300))

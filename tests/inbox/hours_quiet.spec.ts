@@ -8,11 +8,10 @@ import { closeHoldApps, holdApp, me, WEDNESDAY_10 } from '../digests/hold_app.js
 import { pushApp, type PushApp } from '../push/push_app.js'
 
 /**
- * Arrivals outside the person's notification hours (decision 11 of Stage
- * 6), after the reference's `REF/tests/NotificationHoursTest.php:279-337`:
- * stored, counted and announced quietly, like a paused arrival, with the
- * same exemptions (locked categories and `critical`), never pushed. Hours
- * apply only once the person turned them on; the clock is the manager's.
+ * Arrivals outside the person's notification hours: stored, counted and
+ * announced quietly, like a paused arrival, with the same exemptions (locked
+ * categories and `critical`), never pushed. Hours apply only once the person
+ * turned them on; the clock is the manager's.
  */
 
 const HOURS: InboxConfig = {
@@ -20,7 +19,7 @@ const HOURS: InboxConfig = {
     comments: { label: 'Comments' },
     security: { label: 'Security', locked: true },
   },
-  // Hours need preferences: nobody could turn them on otherwise (final review B, I-2).
+  // Hours need preferences: nobody could turn them on otherwise.
   preferences: { channels: { mail: { label: 'Email' } } },
   notificationHours: {},
 }
@@ -181,7 +180,7 @@ test.group('Notification hours | push', (group) => {
     for (const made of opened.splice(0)) await made.close()
   })
 
-  // Fails if an arrival outside the hours is pushed, or kept to push later (decision 25).
+  // Fails if an arrival outside the hours is pushed, or kept to push later.
   test('an arrival outside the hours pushes nothing; within, or locked, it pushes', async ({
     assert,
   }) => {

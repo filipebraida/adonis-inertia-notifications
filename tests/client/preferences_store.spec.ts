@@ -142,7 +142,7 @@ test.group('preferences store', () => {
     )
   })
 
-  // Task 12 review M-9: fails if two components mounting together (the
+  // Fails if two components mounting together (the
   // table and a standalone hours editor) make two requests, or if a later
   // mount or a new user reuses a read that is done or belongs to another.
   test('loadOnce shares the load on its way; a finished one or a reset reads again', async ({
@@ -886,7 +886,7 @@ test.group('preferences helpers', () => {
     assert.isTrue(receives(on, 'billing', 'slack'))
   })
 
-  // Decision 15 of Stage 5, after REF/js/preferences.ts:251-270 (`inboxAllows`).
+  // `inboxAllows`.
   test('receives: push needs the category on in the app (in-app off means no push)', ({
     assert,
   }) => {
@@ -1056,7 +1056,7 @@ test.group('initNotifications | preferences', (group) => {
   })
 })
 
-// ---- Stage 6: digest frequency, notification hours and the browser's zone ----
+// ---- Digest frequency, notification hours and the browser's zone ----
 
 const WEEK = {
   monday: ['07:00-22:00'],
@@ -1121,9 +1121,10 @@ const busy: HttpResponseLike = {
 
 test.group('preferences store | an older server', () => {
   // Fails if the store adds a key an older server (or this one with digests
-  // and hours off) did not send, so the table would no longer be Stage 5's
-  // (Review Focus 7).
-  test('reads a Stage 5 answer as it is: no frequencies, no hours, no zone', async ({ assert }) => {
+  // and hours off) did not send, so the table would gain a column it did not have.
+  test('reads an answer without digests or hours as it is: no frequencies, no hours, no zone', async ({
+    assert,
+  }) => {
     const stage5 = response({ inbox: true, mail: true })
     const { data } = await setup(stage5)
     assert.deepEqual(data(), stage5)
@@ -1166,9 +1167,7 @@ test.group('preferences store | an older server', () => {
   })
 
   // Fails if a switch's save gains a key (the zone) with the features on.
-  test('a switch saves exactly as in Stage 5, with digests and hours on too', async ({
-    assert,
-  }) => {
+  test('a switch saves as without digests, with digests and hours on too', async ({ assert }) => {
     const { store, calls } = await setup(digestResponse())
     const saving = store.setPreference('billing', 'mail', false)
     assert.deepEqual(calls[1].req.data, { preferences: { billing: { mail: false } } })
@@ -1214,7 +1213,7 @@ test.group('preferences store | frequency', () => {
   })
 
   // Fails if the change waits for the server, or the body lacks the zone
-  // (decision 5) or carries more than the frequency.
+  //  or carries more than the frequency.
   test('shows a frequency at once and sends it with the browser zone', async ({ assert }) => {
     const { store, calls, data, failures } = await setup(digestResponse())
     const saving = store.setFrequency('billing', 'daily')
@@ -1231,7 +1230,7 @@ test.group('preferences store | frequency', () => {
     assert.lengthOf(failures, 0)
   })
 
-  // Task 9 review m-9 (the test left out): fails if, when a frequency
+  // Fails if, when a frequency
   // answer and an hours answer arrive in the other order, the later one
   // undoes the other's cell, or the zone both carry is lost.
   test('a frequency and an hours answer in the other order: each keeps its cell and the zone', async ({
@@ -1300,7 +1299,7 @@ test.group('preferences store | frequency', () => {
   })
 
   // Fails if a browser zone the server does not know makes the frequency
-  // impossible to save: the zone is only a bonus (decision 5).
+  // impossible to save: the zone is only a bonus.
   test('a 422 on the zone alone saves again without it', async ({ assert }) => {
     const { store, calls, data, failures } = await setup(digestResponse())
     const saving = store.setFrequency('billing', 'daily')
@@ -1311,7 +1310,7 @@ test.group('preferences store | frequency', () => {
     await saving
     assert.equal(data().categories[0].frequency, 'daily')
     assert.lengthOf(failures, 0)
-    // Task 9 review m-1: not silent. The refusal is kept, by the zone, for
+    // not silent. The refusal is kept, by the zone, for
     // the editor to say; the next frequency or hours change clears it.
     assert.deepEqual(store.getState().invalid, {
       timezone: { problem: 'invalid', message: 'The timezone field is invalid' },
@@ -1359,7 +1358,7 @@ test.group('preferences store | frequency', () => {
   })
 
   // Fails if a timed-out frequency save goes back without reading the truth
-  // (the Stage 4 rule for switches).
+  // (the rule for switches).
   test('a frequency save without an answer in time reads the preferences again', async ({
     assert,
   }) => {
@@ -1527,7 +1526,7 @@ test.group('preferences store | notification hours', () => {
       'hours:tuesday': { problem: 'tooMany', message: 'too many' },
       'hours': { problem: 'invalid', message: 'not a boolean' },
     })
-    // The table is read again (Task 9 review m-3).
+    // The table is read again.
     assert.deepInclude(calls[2].req, { method: 'get' })
     calls[2].resolve(ok(digestResponse({ enabled: true })))
     await tick()
@@ -1659,7 +1658,7 @@ test.group('preferences store | two tabs', () => {
     const saving = b.store.setNotificationHours({ enabled: true })
     b.calls[1].resolve(ok(digestResponse({ enabled: true, frequency: 'daily' })))
     await saving
-    // Only the hours are taken from the answer (the Stage 4 rule): the
+    // Only the hours are taken from the answer (as for switches): the
     // frequency is read on the next load.
     assert.equal(b.data().categories[0].frequency, 'weekly')
     assert.isTrue(b.data().notificationHours!.enabled)
@@ -1667,9 +1666,8 @@ test.group('preferences store | two tabs', () => {
   })
 })
 
-// Task 9 review: m-3, m-6 and the missing tests of m-9.
-test.group('preferences store | hours, Task 9 review', () => {
-  // m-3: fails if a stale tab keeps its stale week after the server
+test.group('preferences store | hours, refusals and stale tabs', () => {
+  // Fails if a stale tab keeps its stale week after the server
   // refused a change made on it (the error would contradict the screen).
   test('a 422 on the hours reads the table again, so a stale week is replaced', async ({
     assert,
@@ -1694,7 +1692,7 @@ test.group('preferences store | hours, Task 9 review', () => {
     assert.equal(store.getState().invalid?.hours?.problem, 'emptyWeek')
   })
 
-  // m-3: fails if any refused save makes a read (a switch's 422 does not).
+  // Fails if any refused save makes a read (a switch's 422 does not).
   test('a refused frequency reads nothing again', async ({ assert }) => {
     const { store, calls } = await setup(digestResponse())
     const saving = store.setFrequency('billing', 'daily')
@@ -1704,7 +1702,7 @@ test.group('preferences store | hours, Task 9 review', () => {
     assert.lengthOf(calls, 2)
   })
 
-  // m-6: fails if the part of the hours the server refused is merged into a
+  // Fails if the part of the hours the server refused is merged into a
   // later valid change and sent again (both would go back).
   test('a refused part is not sent again with a later change; one changed since is', async ({
     assert,
@@ -1748,7 +1746,7 @@ test.group('preferences store | hours, Task 9 review', () => {
     assert.deepEqual(data().notificationHours!.days.monday, ['11:00-12:00'])
   })
 
-  // m-9: fails if an hours save that fails (not a 422) with a newer change
+  // Fails if an hours save that fails (not a 422) with a newer change
   // queued tells the failure, or drops the queued change.
   test('an hours save that fails with a newer change queued: the newer one is saved', async ({
     assert,
@@ -1776,7 +1774,7 @@ test.group('preferences store | hours, Task 9 review', () => {
     assert.lengthOf(failures, 0)
   })
 
-  // m-9: fails if a 503 retry sends the newer edit early (two saves at once
+  // Fails if a 503 retry sends the newer edit early (two saves at once
   // for one cell) or drops it.
   test('a 503 retry with a newer edit queued: the retry, then the newer edit', async ({
     assert,
@@ -1809,7 +1807,7 @@ test.group('preferences store | hours, Task 9 review', () => {
     assert.lengthOf(failures, 0)
   })
 
-  // m-9: fails if a previous user's hours answer, or a busy wait, outlives a reset.
+  // Fails if a previous user's hours answer, or a busy wait, outlives a reset.
   test('a reset during an hours save, and during a busy wait with a change queued', async ({
     assert,
   }) => {
@@ -1839,7 +1837,7 @@ test.group('preferences store | hours, Task 9 review', () => {
     assert.lengthOf(two.failures, 0)
   })
 
-  // m-9: fails if an hours save without an answer in time goes back without
+  // Fails if an hours save without an answer in time goes back without
   // reading the truth, or a read with every part of the change is not "applied".
   test('an hours save without an answer in time reads the preferences again', async ({
     assert,

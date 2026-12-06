@@ -324,7 +324,7 @@ test.group('shareInbox', (group) => {
     assert.equal(value.counts.unread, 6)
   })
 
-  // Stage 6 final review Minor 7. Fails if latestIds judges a snooze by the
+  // Fails if latestIds judges a snooze by the
   // real clock while the counts judge it by the manager's: an item whose
   // snooze is over for the real clock but not for the manager's would be
   // listed while the counts still see it snoozed.
@@ -671,7 +671,7 @@ test.group('InboxManager.page', (group) => {
     })
   })
 
-  // Final review M1: fails if the page carries no arrival marks, or reads them after its
+  // Fails if the page carries no arrival marks, or reads them after its
   // rows. An arrival between the two reads must be newer than the rows' mark, so a
   // client without realtime reloads for it instead of crediting the rows with it.
   test('carries the arrival marks, read before the rows', async ({ assert }) => {
@@ -732,7 +732,7 @@ test.group('InboxManager.page', (group) => {
     assert.equal(totals[0], 3)
   })
 
-  // Final review (Task 0) I1: fails if the page reads its revision after the rows. A change
+  // Fails if the page reads its revision after the rows. A change
   // made elsewhere between the rows and that read would vouch for rows that lack it, and
   // the client would keep them; read before, the page carries the old revision and the
   // client reloads the rows once.
@@ -1162,7 +1162,7 @@ test.group('shareInbox | push', (group) => {
     assert.lengthOf(statements, SHARED_STATEMENTS, statements.join('\n'))
   })
 
-  // Final review M-3: the page's own system notification follows `preview`.
+  // the page's own system notification follows `preview`.
   test("push.preview 'generic' is shared with its title, in the request's language", async ({
     assert,
   }) => {
@@ -1183,8 +1183,8 @@ test.group('shareInbox | push', (group) => {
     assert.equal(translated.push.genericTitle, 'Nova notificação')
   })
 
-  // Fix wave A, A1: the person's key, so a tenant switch of the same person
-  // is told from another person (devices are the person's, decision 10).
+  // The person's key, so a tenant switch of the same person
+  // is told from another person (devices are the person's).
   test('push.owner: one opaque key per person, the same in every tenant, never the raw ids', async ({
     assert,
   }) => {
@@ -1252,7 +1252,7 @@ test.group('shareInbox | push', (group) => {
     }
   })
 
-  // Task 4, fix round 1 (replaces option 3): the shared prop only READS the
+  // The shared prop only READS the
   // device cookie. Clearing it from a page races with a subscribe made
   // meanwhile, and a lagging replica would make it clear the cookie of the
   // user's own new device. A stale cookie stays until a route that owns it
@@ -1278,7 +1278,7 @@ test.group('shareInbox | push', (group) => {
     assert.lengthOf(await manager.push.devices({ ...me, id: '2' }), 1)
   })
 
-  // The client acts on `subscribed: false` (Task 6 releases the browser's
+  // The client acts on `subscribed: false` (the page releases the browser's
   // subscription), so the answer must not come from a replica that has not
   // seen the subscribe yet: the lookup reads on the write connection.
   test('reads the device on the write connection, never on a read replica', async ({ assert }) => {
@@ -1414,8 +1414,8 @@ test.group('shareInbox | announcements', (group) => {
     assert.match(value!.revision!, /~\d+\.\d+\.\d+\.\d+\.[\da-f-]{36}\.[\da-f-]{36}$/)
   })
 
-  // Fails if the prop of an app without announcements reads more than in Stage 6.
-  test('with announcements off: the Stage 6 statements, none on an announcement table', async ({
+  // Fails if the prop of an app without announcements reads more than before announcements existed.
+  test('with announcements off: the statements without announcements, none on an announcement table', async ({
     assert,
   }) => {
     const { db, seed } = await setup()
@@ -1451,7 +1451,7 @@ test.group('shareInbox | announcements', (group) => {
     }
   }
 
-  // Stage 7 Task 4. Fails if the prop does not hand the client the
+  // Fails if the prop does not hand the client the
   // announcement channels and the spread while broadcast is on.
   test('broadcast on: the announcement channels of the person and the spread', async ({
     assert,
@@ -1474,7 +1474,7 @@ test.group('shareInbox | announcements', (group) => {
     })
   })
 
-  // Final review A, m-13. Fails if a failed read is logged with the
+  // Fails if a failed read is logged with the
   // driver's error as it is: knex puts the statement, its bindings filled
   // in, in the message, and the stored audiences (`team:secret-param`) are
   // bindings of the announcements' side. Identifiers only.
@@ -1494,7 +1494,7 @@ test.group('shareInbox | announcements', (group) => {
     assert.isNull(await resolve(shareInbox(ctx).inbox))
     assert.lengthOf(logged, 1)
     assert.notInclude(dump(logged), 'secret-param')
-    // Final re-review I-3: the driver's reason (which table) and where it
+    // the driver's reason (which table) and where it
     // failed stay, without the statement.
     const err = (logged[0][0] as { err: Record<string, unknown> }).err
     assert.isString(err.code)
@@ -1503,7 +1503,7 @@ test.group('shareInbox | announcements', (group) => {
     assert.match(String(err.stack), /^\s+at /m)
   })
 
-  // Final re-review I-3. Fails if an error that carries no statement (an
+  // Fails if an error that carries no statement (an
   // app's resolver with a typo, a bug) is logged as its name only: the
   // bell vanishes and the log says nothing of where or why.
   test("an error that is not the database's is logged whole", async ({ assert }) => {
@@ -1522,7 +1522,7 @@ test.group('shareInbox | announcements', (group) => {
     assert.strictEqual((logged[0][0] as { err: unknown }).err, typo)
   })
 
-  // Final re-review 2, m-1. Fails if a connection-level error raised while
+  // Fails if a connection-level error raised while
   // a query runs (pg's "Connection terminated unexpectedly", "Query read
   // timeout": no driver fields) is logged whole: knex still prefixes its
   // message with the statement and its bindings.
@@ -1547,8 +1547,8 @@ test.group('shareInbox | announcements', (group) => {
     assert.match(String(err.stack), /^\s+at /m)
   })
 
-  // Final re-review I-3. Fails if an app without announcements loses the
-  // log it had in Stage 6: the driver's error, whole.
+  // Fails if an app without announcements loses the
+  // log it had before: the driver's error, whole.
   test('announcements off: a failed read is logged whole, as before', async ({ assert }) => {
     await setup({ table: 'inbox_missing_notifications' })
     const ctx = makeCtx({ auth: withUser() })

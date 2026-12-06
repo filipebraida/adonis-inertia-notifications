@@ -1042,7 +1042,7 @@ test.group('startPolling', (group) => {
   })
 })
 
-// Stage 7: announcements are told on shared channels the prop names, with
+// announcements are told on shared channels the prop names, with
 // only an id; the client subscribes to them next to the owner's channel.
 const GENERAL = 'notifications/announcements'
 const TENANT = 'notifications/tenants/org-1/announcements'

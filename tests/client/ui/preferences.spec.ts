@@ -192,7 +192,7 @@ test.group('preferences table', (group) => {
     })
   })
 
-  // Decision 15 of Stage 5: the push switch of a category waits for its in-app switch.
+  // The push switch of a category waits for its in-app switch.
   test('push needs the category in the app: disabled with the reason while in-app is off', ({
     assert,
   }) => {
@@ -463,7 +463,7 @@ test.group('preferences frequency', (group) => {
   group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
 
   // Fails if an older server (or digests off) gets a frequency column:
-  // the table must stay Stage 5's (Review Focus 7).
+  // the table must have no frequency column.
   test('no column without `frequencies`, or when no category has a frequency', ({ assert }) => {
     assert.isFalse(frequencyColumn(data()))
     const older = digests()
@@ -528,7 +528,7 @@ test.group('preferences frequency', (group) => {
     assert.isTrue(frequencyCell('billing', channelOff)!.disabled)
   })
 
-  // Task 9 review m-10: fails if the reason names an empty channel ("Turn on  to…").
+  // Fails if the reason names an empty channel ("Turn on  to…").
   test('disabled with no digest channel among its channels: a reason without a channel name', ({
     assert,
   }) => {
@@ -544,7 +544,7 @@ test.group('preferences frequency', (group) => {
     assert.notInclude(cell.label, '  ')
   })
 
-  // Task 9 review m-10: fails if a frequency the server no longer offers
+  // Fails if a frequency the server no longer offers
   // leaves the menu without its current value.
   test('a current frequency no longer offered stays shown, marked, after the offered ones', ({
     assert,

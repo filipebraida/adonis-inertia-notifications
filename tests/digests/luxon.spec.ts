@@ -2,7 +2,7 @@ import { test } from '@japa/runner'
 
 import { loadLuxon, setLuxonImporter } from '../../src/digests/luxon.ts'
 
-// Task 1 review, M-5: only a missing luxon says "install luxon"; any other
+// only a missing luxon says "install luxon"; any other
 // import failure is rethrown with the original error as its cause.
 test.group('digests | loadLuxon', (group) => {
   group.each.teardown(() => setLuxonImporter(null))

@@ -284,7 +284,7 @@ test.group('lifecycle migration', (group) => {
       upgraded.inbox_preferences.indexes.map((i) => i.name),
       'inbox_preferences_unique'
     )
-    // A person's devices: no tenant column (decision 10 of Stage 5).
+    // A person's devices: no tenant column.
     assert.sameMembers(
       upgraded.inbox_push_subscriptions.columns.map((c) => c.name),
       [
@@ -307,7 +307,7 @@ test.group('lifecycle migration', (group) => {
       upgraded.inbox_push_subscriptions.indexes.map((i) => i.name),
       ['inbox_push_subscriptions_endpoint_hash', 'inbox_push_subscriptions_owner']
     )
-    // Held items, by owner and tenant (Stage 6, Task 1).
+    // Held items, by owner and tenant.
     assert.sameMembers(
       upgraded.inbox_digest_items.columns.map((c) => c.name),
       [
@@ -336,8 +336,8 @@ test.group('lifecycle migration', (group) => {
         'updated_at',
       ]
     )
-    // Task 1 review: no owner index (M-2, the unique key starts with the
-    // owner and serves it); one on claimed_by, read back every minute (M-3).
+    // no owner index (the unique key starts with the
+    // owner and serves it); one on claimed_by, read back every minute.
     const digestIndexes = upgraded.inbox_digest_items.indexes.map((i) => i.name)
     assert.includeMembers(digestIndexes, [
       'inbox_digest_items_unique',
@@ -345,7 +345,7 @@ test.group('lifecycle migration', (group) => {
       'inbox_digest_items_claimed_by',
     ])
     assert.notInclude(digestIndexes, 'inbox_digest_items_owner')
-    // Announcements, stored once, and each person's state (Stage 7, Task 0).
+    // Announcements, stored once, and each person's state.
     const announcementColumns = upgraded.inbox_announcements.columns.map((c) => c.name)
     assert.sameMembers(announcementColumns, [
       'id',
@@ -371,7 +371,7 @@ test.group('lifecycle migration', (group) => {
       'dismissed_at',
       'state_changed_at',
     ])
-    // Decision 18: the joined read uses the inbox's unqualified fragments
+    // The joined read uses the inbox's unqualified fragments
     // (snoozed_until, category, data...), so no name may be in both tables.
     assert.deepEqual(
       stateColumns.filter((name) => announcementColumns.includes(name)),
@@ -393,7 +393,7 @@ test.group('lifecycle migration', (group) => {
     for (const name of ['type', 'data', 'created_at', 'updated_at']) {
       assert.isFalse(announcementNullable[name], name)
     }
-    // Final review A, m-1: the end is an instant in epoch milliseconds, a
+    // the end is an instant in epoch milliseconds, a
     // 64-bit integer (bigint, bigint(20), integer on SQLite), never a DATETIME.
     const end = upgraded.inbox_announcements.columns.find((c) => c.name === 'expires_at')!
     assert.match(String(end.type), /^(bigint|integer)/i)
@@ -540,7 +540,6 @@ test.group('push subscriptions table', (group) => {
   }).skip(DIALECT !== 'mysql', 'MySQL only: the others have no such cap')
 })
 
-// Stage 6, Task 1: the held items of digests (decisions 4 and 19).
 test.group('digest items table', (group) => {
   group.each.timeout(30_000)
 
@@ -586,7 +585,7 @@ test.group('digest items table', (group) => {
     }
   })
 
-  // Fails if a time does not come back as written (decision 19): DATETIME
+  // Fails if a time does not come back as written: DATETIME
   // has no session zone on MySQL and no 2038 end; the write and the read
   // go through sqlDateTime and parseSqlDateTime, and through the model.
   test('send_at comes back as the same instant, to the second', async ({ assert }) => {
@@ -642,7 +641,7 @@ test.group('digest items table', (group) => {
     }
   })
 
-  // Task 1 review, I-1: the model writes the instant, whatever zone the
+  // the model writes the instant, whatever zone the
   // DateTime carries (the time math works in the person's zone). Lucid
   // alone formats the wall clock of that zone, which SQLite and MySQL
   // then read back as process-local time.
@@ -671,7 +670,7 @@ test.group('digest items table', (group) => {
         claimedUntil,
       })
       const read = await InboxDigestItem.findOrFail(item.id)
-      // Re-review Minor 4: a number on every database (Postgres hands a
+      // a number on every database (Postgres hands a
       // bigIncrements id back as a string), as the model declares it.
       assert.isNumber(item.id)
       assert.isNumber(read.id)
@@ -697,7 +696,7 @@ test.group('digest items table', (group) => {
     }
   })
 
-  // Task 2 review M-2: a JS Date or a number on a time column is refused,
+  // a JS Date or a number on a time column is refused,
   // as Lucid refuses it on its own date columns, instead of reaching the
   // driver raw (SQLite would store epoch milliseconds).
   test('the model refuses a time that is not a DateTime', async ({ assert }) => {
@@ -733,13 +732,13 @@ test.group('digest items table', (group) => {
     }
   })
 
-  // Task 1 review, M-4: the DATETIME round trip in a process whose zone
+  // the DATETIME round trip in a process whose zone
   // has daylight saving (Europe/London). SQLite and MySQL keep the local
-  // wall clock (decision 19), so the autumn's repeated hour cannot round
+  // wall clock, so the autumn's repeated hour cannot round
   // trip: 00:30Z and 01:30Z on 2027-10-31 are both written "01:30:00",
   // and a read gets one of the two. Which one is not guaranteed: it
   // depends on the reader (a JS Date, or Lucid through luxon) and, for
-  // luxon, on the season of the clock it runs at (Task 2 review M-4). Every
+  // luxon, on the season of the clock it runs at. Every
   // other time round trips, the spring
   // gap included. Postgres keeps the instant. The documentation asks for the
   // same TZ in every process and recommends TZ=UTC; this pins the limit.
@@ -813,8 +812,6 @@ test.group('digest items table', (group) => {
   }).skip(DIALECT !== 'mysql', 'MySQL only: the others have no such cap')
 })
 
-// Stage 7, Task 0: announcements stored once, each person's state apart
-// (decisions 1, 3 and 18).
 test.group('announcements tables', (group) => {
   group.each.timeout(30_000)
 
@@ -849,7 +846,7 @@ test.group('announcements tables', (group) => {
 
   const id = (n: number) => `0190a000-0000-7000-8000-00000000010${n}`
 
-  // Fails if a keyed publication could be stored twice (decision 12), or
+  // Fails if a keyed publication could be stored twice, or
   // if publications without a key could not coexist.
   test('unique_key refuses a duplicate and takes any number of nulls', async ({ assert }) => {
     const { app, db } = await setupApp()
@@ -872,7 +869,7 @@ test.group('announcements tables', (group) => {
   })
 
   // Fails if one person could hold two states of one announcement; the
-  // state has no tenant (decision 3), so the pair is the owner and the id.
+  // state has no tenant, so the pair is the owner and the id.
   test('holds one state per announcement and owner', async ({ assert }) => {
     const { app, db } = await setupApp()
     try {
@@ -892,7 +889,7 @@ test.group('announcements tables', (group) => {
   })
 
   // Fails if an end does not come back as the instant written: epoch
-  // milliseconds in a BIGINT (Final review A, m-1), no 2038 end, no zone.
+  // milliseconds in a BIGINT, no 2038 end, no zone.
   // An instant just after a spring forward (2027-03-28 01:30Z, 02:30 BST in
   // London), one inside the autumn overlap (2027-10-31 01:30Z, a wall clock
   // London shows twice, which a DATETIME read back an hour early on SQLite
@@ -960,7 +957,7 @@ test.group('announcements tables', (group) => {
     }
   })
 
-  // Hygiene only (the code deletes states itself, decision 5): a database
+  // Hygiene only (the code deletes states itself): a database
   // that enforces foreign keys drops the states of a deleted announcement.
   // SQLite enforces them only with its pragma: better-sqlite3 (this suite's
   // driver) turns it on, the `sqlite3` driver leaves it off; set here so

@@ -9,11 +9,8 @@ import type { InboxBroadcaster, NotifiableRef } from '../../src/types.js'
 import { blockedOrSettled, DIALECT, setupApp, teardownApp, waitUntilBlocked } from '../helpers.js'
 
 /**
- * `key()` and `once()` together, after the reference's delivery tests
- * (`REF/tests/DeliveryTest.php`, from "stores and sends a notification
- * only once per user under the key of once()"). Where the reference moves
- * a replaced row to the top by its `created_at`, here it gets a new id
- * (`replaces` names the old one).
+ * `key()` and `once()` together. A replaced row gets a new id (`replaces` names
+ * the old one).
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -377,7 +374,7 @@ test.group('InboxManager | key and once', (group) => {
     assert.equal(Number(stored[0].n), 3)
   })
 
-  // Decision 4 of Stage 6: a replacement takes the send id of the send that
+  // A replacement takes the send id of the send that
   // replaced, and the id before it stays reachable in `collapsed.ids`.
   test('a key() replacement takes the send id, the previous one in collapsed.ids', async ({
     assert,

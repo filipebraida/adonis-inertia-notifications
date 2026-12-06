@@ -37,7 +37,7 @@ test.group('parity driver', (group) => {
     assert.doesNotThrow(() => cleanupFrameworks())
   })
 
-  // Final re-review m3: a scenario that expects a log (the library's own,
+  // a scenario that expects a log (the library's own,
   // such as a failed realtime subscribe) takes it; anything else still fails.
   test('react: a scenario takes the errors it expects; the others still fail its cleanup', async ({
     assert,

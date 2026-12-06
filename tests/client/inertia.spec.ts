@@ -222,7 +222,7 @@ test.group('createInertiaBindings', () => {
     assert.lengthOf(router.visits, 0)
   })
 
-  // Stage 8 browser evidence D-1: Inertia drops a client-side visit that a
+  // Inertia drops a client-side visit that a
   // newer visit superseded (`Page.set` checks its component id), and calls
   // its `onFinish` either way. The list learns from this promise that the
   // write is over, written or dropped.
@@ -242,7 +242,7 @@ test.group('createInertiaBindings', () => {
     assert.isTrue(settled)
   })
 
-  // Stage 8 re-review Mi3: what the fix rests on, pinned with the installed
+  // What the fix rests on, pinned with the installed
   // `@inertiajs/core` router itself (in a child process, see the script):
   // `onFinish` runs after the address is written, with and without history
   // encryption, and also when a newer visit (`router.reload()`) made Inertia

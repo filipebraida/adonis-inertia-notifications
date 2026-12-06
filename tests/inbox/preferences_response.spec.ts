@@ -4,7 +4,7 @@ import { defineConfig } from '../../src/define_config.js'
 import { StoredPreferences, preferencesResponse } from '../../src/inbox/preferences.js'
 
 /**
- * The listing's `timezone` (final review B, I-1): the zone the hours and
+ * The listing's `timezone`: the zone the hours and
  * digests run in. The app's `timezoneOf` outranks the zone saved, so the
  * editor's "Times in {zone}" must name the hook's answer when there is one.
  */

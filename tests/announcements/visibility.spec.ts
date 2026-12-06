@@ -14,11 +14,8 @@ import type { InboxAudience, InboxConfig, NotifiableRef } from '../../src/types.
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * Who sees which announcement (Stage 7, Task 1), after the reference's
- * `REF/src/Models/InboxAnnouncement.php:107-191,438-470` and the tests of
- * audiences, expiry, context and preferences of
- * `REF/tests/AnnouncementTest.php`. Read through the testing helpers,
- * which read the same visibility query.
+ * Who sees which announcement: audiences, expiry, context and preferences. Read
+ * through the testing helpers, which read the same visibility query.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -250,13 +247,13 @@ test.group('announcements | who sees what', (group) => {
     assert.equal(once.size, 1)
     await evaluateAudiences(['flaky'], config, me, logger as never, once)
     assert.deepEqual(warnings, ['flaky', 'flaky', 'other', 'flaky'])
-    // Without a once-log, every call warns (Task 1's behaviour for a direct caller).
+    // Without a once-log, every call warns.
     await evaluateAudiences(['third'], config, me, logger as never)
     await evaluateAudiences(['third'], config, me, logger as never)
     assert.deepEqual(warnings.slice(-2), ['third', 'third'])
   })
 
-  // Final review A, m-9. Fails if each snooze a read wakes builds the scope
+  // Fails if each snooze a read wakes builds the scope
   // again for its arrival's counts (20 due rows: 20 rounds of predicates in
   // one request) instead of the read's own.
   test("the arrivals of a read's wakes use the read's scope", async ({ assert }) => {
@@ -275,7 +272,7 @@ test.group('announcements | who sees what', (group) => {
     assert.deepEqual(calls, ['everyone'])
   })
 
-  // Final re-review m-8 (the sweep path of Final review A, m-9). Fails if
+  // Fails if
   // `inbox:unsnooze` (`wakeAll`) builds the scope for each woken row (one
   // round of predicates per row) instead of once per owner.
   test('a sweep builds one scope per owner for its arrivals', async ({ assert }) => {
@@ -305,7 +302,7 @@ test.group('announcements | who sees what', (group) => {
     assert.deepEqual(calls, ['everyone', 'everyone'])
   })
 
-  // Final re-review m-8. Fails if a scope build that failed in a sweep is
+  // Fails if a scope build that failed in a sweep is
   // kept for the owner's later arrivals (each then counted with nothing),
   // instead of being tried again.
   test('a sweep tries a failed scope build again for the next arrival', async ({ assert }) => {
@@ -338,7 +335,7 @@ test.group('announcements | who sees what', (group) => {
     assert.lengthOf(arrived, 1)
   })
 
-  // Final review A, m-13. Fails if the counts of an arrival that fail to
+  // Fails if the counts of an arrival that fail to
   // read are logged with the driver's error as it is: its message carries
   // the statement with its bindings, the stored audiences among them.
   test('a failed arrival count logs no audience parameter', async ({ assert }) => {
@@ -360,11 +357,11 @@ test.group('announcements | who sees what', (group) => {
       v instanceof Error ? { ...v, message: v.message, stack: v.stack } : v
     )
     assert.notInclude(text, 'secret-param')
-    // Final re-review I-3: the driver's reason (which table) stays.
+    // the driver's reason (which table) stays.
     assert.include(text, 'inbox_missing_states')
   })
 
-  // Final re-review I-3. Fails if a transport's failure, which carries no
+  // Fails if a transport's failure, which carries no
   // statement, is logged as its name only.
   test('a failed broadcast that is not the database is logged whole', async ({ assert }) => {
     const { app, manager } = await setup()
@@ -385,8 +382,8 @@ test.group('announcements | who sees what', (group) => {
     assert.strictEqual((logged[0][0] as { err: unknown }).err, down)
   })
 
-  // Final re-review I-3. Fails if an app without announcements loses the
-  // log it had in Stage 6: the driver's error, whole.
+  // Fails if an app without announcements loses the
+  // log it had before: the driver's error, whole.
   test('announcements off: a failed arrival count is logged whole, as before', async ({
     assert,
   }) => {
@@ -413,7 +410,7 @@ test.group('announcements | who sees what', (group) => {
     assert.include((err as Error).message, 'inbox_notifications')
   })
 
-  // Final review A, I-1. Fails if a predicate that never answers stalls the
+  // Fails if a predicate that never answers stalls the
   // read (every page, every action, a send's counts), if a late answer is
   // taken, or if its timer outlives the read.
   test('a predicate that does not answer in time is hidden and warned as one that threw', async ({
@@ -448,7 +445,7 @@ test.group('announcements | who sees what', (group) => {
     assert.deepEqual(seen, ['quick'])
   })
 
-  // Final review A, I-1. Fails if the manager does not pass the config's
+  // Fails if the manager does not pass the config's
   // `audienceTimeout` on: a read would wait the default (or forever).
   test('a read waits for an audience at most announcements.audienceTimeout', async ({ assert }) => {
     const { manager, publish, warned } = await setup({
@@ -470,7 +467,7 @@ test.group('announcements | who sees what', (group) => {
     assert.lengthOf(warned, 1)
   })
 
-  // Final review A, I-1. Fails if every distinct audience (one per team,
+  // Fails if every distinct audience (one per team,
   // say) is asked at once: a read of 300 starts 300 queries of the app.
   test('the predicates run a few at a time', async ({ assert }) => {
     let running = 0
@@ -493,7 +490,7 @@ test.group('announcements | who sees what', (group) => {
     assert.isAbove(most, 1)
   })
 
-  // Final re-review 2, m-3. Fails if the audiences are asked in the order
+  // Fails if the audiences are asked in the order
   // the database listed them (a DISTINCT without ORDER BY): past the read's
   // budget, which ones are hidden would change from read to read.
   test('the audiences of one read are asked in a stable order, by name', async ({ assert }) => {
@@ -521,7 +518,7 @@ test.group('announcements | who sees what', (group) => {
     assert.deepEqual(asked, ['admins', 'team:a', 'team:b', 'team:c'])
   })
 
-  // Final re-review m-1. Fails if a call that timed out frees its place
+  // Fails if a call that timed out frees its place
   // while it still runs (a hanging team service: all 40 calls pending at
   // once) or if one read waits ceil(40 / 8) × audienceTimeout.
   test('a hanging audience: at most 8 calls ever run, and a read waits audienceTimeout in all', async ({
@@ -547,7 +544,7 @@ test.group('announcements | who sees what', (group) => {
     assert.lengthOf(warnings, 40)
   })
 
-  // Final review A, m-1 (decision 4: the end is exact). Fails if the end
+  // Fails if the end
   // loses its milliseconds (SQLite and MySQL kept whole seconds, so the
   // announcement went up to a second early) or `nextExpiry` names another
   // instant than the one the reads hide it at.
@@ -565,7 +562,7 @@ test.group('announcements | who sees what', (group) => {
     assert.notProperty(await manager.counts(me), 'nextExpiry')
   })
 
-  // Final review A, m-1. Fails if the end is kept as a wall clock of the
+  // Fails if the end is kept as a wall clock of the
   // process's zone: on the night the clocks go back, an end inside the
   // repeated hour shows again for its second pass.
   test('an end inside the hour the clocks go back stays ended (a zone with DST)', async ({
@@ -591,7 +588,7 @@ test.group('announcements | who sees what', (group) => {
     }
   })
 
-  // Task 2 review m-8: a predicate broken for good is logged again after an
+  // a predicate broken for good is logged again after an
   // hour, by the manager's clock. Fails if it is logged once per process
   // only, or again before the hour.
   test('a broken audience is logged again once an hour passed on the manager clock', async ({
@@ -778,7 +775,7 @@ test.group('announcements | who sees what', (group) => {
   })
 })
 
-// Task 1 review I-2: MySQL's default collation ignores case, accents (and
+// MySQL's default collation ignores case, accents (and
 // trailing spaces with PAD SPACE): the audience, the tenant and the key are
 // compared exactly there too, so an announcement never reaches a look-alike.
 test.group('announcements | exact strings on every database', (group) => {

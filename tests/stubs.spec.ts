@@ -222,7 +222,7 @@ test.group('stubs', () => {
     assert.include(output, "//     inbox: { label: 'In the app' },")
     assert.include(output, "account: { label: 'Account', locked: true }")
     assert.include(output, "// pause: { presets: [30, 60, 120, 'tomorrow'] },")
-    // Fails if the Stage 6 options are missing from the stub, or shown on.
+    // Fails if the digests and hours options are missing from the stub, or shown on.
     assert.include(output, "// digestTable: 'inbox_digest_items'")
     assert.include(output, '// timezoneOf: async (owner)')
     assert.include(output, '// notificationHours: {')
@@ -232,7 +232,7 @@ test.group('stubs', () => {
     assert.include(output, '//   notifiableOf: async (owner)')
     assert.include(output, 'npm install luxon')
     assert.include(output, 'inbox:digests:send')
-    // Fails if the Stage 7 options are missing from the stub, or shown on.
+    // Fails if the announcements options are missing from the stub, or shown on.
     assert.include(output, '// announcements: {')
     assert.include(output, '//   audiences: {')
     assert.include(output, '//   broadcast: false,')
@@ -241,7 +241,7 @@ test.group('stubs', () => {
     assert.include(output, "// announcementsTable: 'inbox_announcements'")
     assert.include(output, "// announcementStatesTable: 'inbox_announcement_states'")
     assert.notMatch(output, /^\s*announcements:/m)
-    // Final review B, I-3: fails if a hook example leads to a model imported
+    // Fails if a hook example leads to a model imported
     // at the top of config/inbox.ts (its imports wait for the boot, which
     // waits for this config): every hook imports the model when it runs.
     assert.notInclude(output, 'User.find(')

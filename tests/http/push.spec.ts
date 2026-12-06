@@ -13,12 +13,9 @@ import { BASE_URL, setupApp, teardownApp } from '../helpers.js'
 import { fakePush } from '../../src/testing/main.js'
 
 /**
- * The push routes, after the reference's `REF/tests/PushSubscriptionTest.php:64-561`
- * and `PushWorkerRouteTest.php:28-84`. Unlike the reference, `POST
- * /push/release` (decision 13 of Stage 5) removes an endpoint whoever owns
- * it, `DELETE /push/devices/:id` answers the list as it now is, and the
- * worker is served at `{prefix}/push/worker.js`, outside the routes'
- * middleware (decision 11).
+ * The push routes. `POST /push/release` removes an endpoint whoever owns it,
+ * `DELETE /push/devices/:id` answers the list as it now is, and the worker is
+ * served at `{prefix}/push/worker.js`, outside the routes' middleware.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -35,7 +32,7 @@ async function fakeAuth(ctx: HttpContext, next: NextFn) {
   return next()
 }
 
-/** A middleware no browser passes, like the reference's `signed`. */
+/** A middleware no browser passes, like `signed`. */
 async function refuseAll(ctx: HttpContext) {
   return ctx.response.status(403).send({ message: 'Refused' })
 }
@@ -297,7 +294,7 @@ test.group('HTTP | push', (group) => {
     assert.lengthOf(await rows(), 1)
   })
 
-  // Task 7 fix round 2, m-6 ruling: a refresh recognises the device by
+  // a refresh recognises the device by
   // (owner, endpoint hash), whatever the cookie: a changed APP_KEY (the
   // cookie no longer verifies) or cleared cookies keep the SAME user's push.
   test("refresh recognises the owner's device by its endpoint, without a readable cookie, and writes the cookie again", async ({
@@ -382,7 +379,7 @@ test.group('HTTP | push', (group) => {
     ])
   })
 
-  // Task 7 fix round 2, m-2: a push block without keys is off at boot; a
+  // a push block without keys is off at boot; a
   // keyless fakePush() turns it on later, and the subscribe route works
   // then (its validator is built once push is on, not at boot).
   test('without keys: 404 while off, and the subscribe route works under a keyless fakePush()', async ({
@@ -442,7 +439,7 @@ test.group('HTTP | push', (group) => {
     assert.isTrue(await push.hasDevices(sophie))
   })
 
-  // Task 7 fix round 2: the page removes the old endpoint of a key
+  // the page removes the old endpoint of a key
   // replacement once the new one is saved: the cookie, which names the new
   // one, stays.
   test('POST /push/unsubscribe of another endpoint than the cookie names keeps the cookie', async ({
@@ -462,7 +459,7 @@ test.group('HTTP | push', (group) => {
     ])
   })
 
-  // Final review M-2: the user turns push off on a browser whose push
+  // the user turns push off on a browser whose push
   // service renewed its endpoint since the cookie was written.
   test("POST /push/unsubscribe of the browser's current endpoint also removes the user's device the cookie names", async ({
     assert,
@@ -496,7 +493,7 @@ test.group('HTTP | push', (group) => {
     assert.isTrue(await push.hasDevices(sophie))
   })
 
-  // Decision 13: the browser holding the endpoint proves it is its own.
+  // The browser holding the endpoint proves it is its own.
   test('POST /push/release removes an endpoint whoever owns it', async ({ assert }) => {
     const { as, push } = await setup()
     const body = browser()
@@ -567,7 +564,7 @@ test.group('HTTP | push', (group) => {
     assert.isTrue(forgot(own))
   })
 
-  // Task 4 re-review: removing a device decides whether this browser's
+  // removing a device decides whether this browser's
   // cookie goes from the list it reads back, so that read must see the
   // primary: a replica that has not seen a subscribe yet would forget the
   // cookie of a device that exists.
@@ -621,7 +618,7 @@ test.group('HTTP | push', (group) => {
     assert.equal(await statusOf(request.get(`${PREFIX}/push/worker.js`)), 404)
   })
 
-  // Decision 11: browsers fetch the worker for updates with nobody signed in.
+  // Browsers fetch the worker for updates with nobody signed in.
   test("serves the worker file outside the routes' middleware, uncached", async ({ assert }) => {
     const { request } = await setup(PUSH(), { middleware: [refuseAll] })
     assert.equal(await statusOf(request.get(`${PREFIX}/push/devices`)), 403)
@@ -654,7 +651,7 @@ test.group('HTTP | push', (group) => {
     ])
   })
 
-  // Fix wave A, B3: a device is stored with the key the browser subscribed
+  // A device is stored with the key the browser subscribed
   // with, and a subscription of another key is refused with a 409 the page
   // reads as "replace this subscription" (never `{ subscribed: false }`,
   // which would release the device).

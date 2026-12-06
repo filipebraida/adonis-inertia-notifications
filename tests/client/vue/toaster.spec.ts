@@ -51,7 +51,7 @@ test.group('Vue Toaster', (group) => {
     setIconResolver(null)
   })
 
-  // Final review B m4: fails if an app's `class` or attribute on `<Toaster>`
+  // Fails if an app's `class` or attribute on `<Toaster>`
   // warns and is dropped (the root is a Teleport) instead of reaching the region.
   test('an app’s class and attributes go on the region', async ({ assert }) => {
     boot()
@@ -189,7 +189,7 @@ test.group('Vue Toaster', (group) => {
     within(item('Global')).getByTestId('global-cloud')
   })
 
-  // Review m2: fails if a React forwardRef/memo icon (lucide-react's are `{ $$typeof,
+  // Fails if a React forwardRef/memo icon (lucide-react's are `{ $$typeof,
   // render }`) from a resolver set for the React side is run by Vue as a component.
   test('a React forwardRef or memo icon from a resolver keeps the built-in icon', async ({
     assert,
@@ -212,7 +212,7 @@ test.group('Vue Toaster', (group) => {
     assert.equal(rendered, 0)
   })
 
-  // Review m5: fails if a Toaster kept by <KeepAlive> keeps its host, its hotkey and its
+  // Fails if a Toaster kept by <KeepAlive> keeps its host, its hotkey and its
   // name while deactivated (the next page's Toaster would show every toast twice).
   test('under KeepAlive a deactivated Toaster leaves the page and comes back', async ({
     assert,

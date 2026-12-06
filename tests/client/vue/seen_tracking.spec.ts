@@ -57,7 +57,7 @@ test.group('Vue useSeenTracking', (group) => {
     }
   })
 
-  // Review m2 of Task 4: fails if a row that was out of the document when the rows were
+  // Fails if a row that was out of the document when the rows were
   // reconciled (a page under KeepAlive, a host taken out with its dialog) is forgotten
   // for good: back in the document, the next tracker must watch it.
   test('a row out of the document at a reconcile is watched again once back', async ({

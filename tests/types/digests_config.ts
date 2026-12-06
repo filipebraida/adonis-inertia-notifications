@@ -1,9 +1,8 @@
 /**
  * Compile-only (`pnpm typecheck`, tsconfig.types.json): the digests and
- * notification hours options are typed for an app's `config/inbox.ts`
- * without a cast, what they resolve to can be read without one, and the
- * wire types of Stage 6 are public from the root entry and `./wire`. It is
- * never executed.
+ * notification hours options are typed for an app's `config/inbox.ts` without a
+ * cast, what they resolve to can be read without one, and the digests and hours
+ * wire types are public from the root entry and `./wire`. It is never executed.
  */
 import { defineConfig, InboxDigestNotification } from 'adonis-inertia-notifications'
 import type {
@@ -86,7 +85,7 @@ const hours: InboxNotificationHours = {
   },
 }
 
-// A Stage 5 answer, without the new keys, is still a response.
+// An answer without the new keys, is still a response.
 export const before: PreferencesResponse = {
   channels: [
     {

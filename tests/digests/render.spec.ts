@@ -11,11 +11,9 @@ import type { Translator } from '../../src/i18n.js'
 import type { InboxDigest } from '../../src/types.js'
 
 /**
- * The digest's content and its default mail (Task 6 of Stage 6), after the
- * reference's `REF/src/Notifications/NotificationDigest.php` and its views
- * (`REF/resources/views/mail/digest.blade.php`, `digest-text.blade.php`):
- * sections in the order of the config, newest first, absolute links, the
- * times in the owner's zone and locale, every value escaped in the HTML.
+ * The digest's content and its default mail: sections in the order of the
+ * config, newest first, absolute links, the times in the owner's zone and
+ * locale, every value escaped in the HTML.
  */
 
 const NOW = new Date('2027-01-14T11:00:00.000Z')
@@ -192,7 +190,7 @@ test.group('digest | content', () => {
 })
 
 test.group('digest | the default mail', () => {
-  // Task 13 (found in the browser, D1): fails if the default mail leaves out
+  // Fails if the default mail leaves out
   // who the entry is about. A collapsed row's title ("New invitations to the
   // team") names nobody; the app shows its actors line, and so must the mail.
   test('each entry says its actors, in the HTML and the text', ({ assert }) => {

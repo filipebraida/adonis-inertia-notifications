@@ -325,7 +325,7 @@ test.group('Server render and hydration | pause and preferences', (group) => {
   })
 })
 
-// Stage 6, Task 10: the frequency column and the hours editor render on the
+// the frequency column and the hours editor render on the
 // server from `initial` and hydrate without a warning, in the provider's
 // locale, also when the browser's zone differs from the server's (nothing
 // they render depends on a zone or on "now").
@@ -441,7 +441,7 @@ test.group('Server render and hydration | an item in the user zone', (group) => 
     }
   }
 
-  // Final review: fails if the server renders "Snoozed until" and the time's title in
+  // Fails if the server renders "Snoozed until" and the time's title in
   // its own zone although the provider names the user's: both jump at hydration.
   test("with the provider's timeZone the snoozed line and the time title keep their hour", async ({
     assert,
@@ -548,7 +548,7 @@ test.group('Server render and hydration | push on this device', (group) => {
     await unmount()
   })
 
-  // Fix wave A, B4: with preferences off the section renders alone, after hydration.
+  // With preferences off the section renders alone, after hydration.
   for (const [name, push] of [
     ['push on, preferences off: nothing on the server, then the section alone', true],
     ['push off, preferences off: nothing on the server nor after', false],
@@ -596,7 +596,7 @@ test.group('Server render and hydration | an announcement', (group) => {
     getNotificationsClient()?.destroy()
   })
 
-  // Stage 7. Fails if the megaphone, the screen reader's "Announcement:"
+  // Fails if the megaphone, the screen reader's "Announcement:"
   // or `data-announcement` differ between the server and the browser, or
   // if anything time-dependent of an announcement (its end) is drawn.
   test('rendered on the server, hydrated without a warning', async ({ assert }) => {

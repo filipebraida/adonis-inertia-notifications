@@ -132,7 +132,7 @@ test.group('TransmitBroadcaster', () => {
     assert.isNull(broadcaster.channelFor(blank))
   })
 
-  // Stage 7: an id-only message on everyone's channel or the tenant's.
+  // an id-only message on everyone's channel or the tenant's.
   // Fails if it goes elsewhere, or carries more than the event, id and action.
   test("announced publishes an id-only message on everyone's or the tenant's channel", async ({
     assert,
@@ -216,7 +216,7 @@ test.group('authorizeInboxChannels', (group) => {
     )
   })
 
-  // Stage 7, security: Transmit lets anyone into a channel no pattern
+  // Transmit lets anyone into a channel no pattern
   // secures. Fails if a guest may listen to everyone's announcements.
   test("everyone's announcement channel: any resolved owner, never a guest", async ({ assert }) => {
     const check = await setup()
@@ -240,7 +240,7 @@ test.group('authorizeInboxChannels', (group) => {
     assert.isFalse(await check({ id: 7 }, '%E0', pattern, { tenant: '%E0' }))
   })
 
-  // Task 4 review m-1. Fails if, with announcements or their broadcast off,
+  // Fails if, with announcements or their broadcast off,
   // the registered patterns let anyone in: off, the channels are nobody's.
   test('announcement channels refuse everyone while announcements or broadcast are off', async ({
     assert,
@@ -258,7 +258,7 @@ test.group('authorizeInboxChannels', (group) => {
     }
   })
 
-  // Task 4 review m-3. Fails if a resolver answering a number for the
+  // Fails if a resolver answering a number for the
   // tenant is refused its own tenant's channel (or let into another).
   test("a numeric tenant reads as its string on the tenant's channel", async ({ assert }) => {
     const check = await setup()
@@ -368,7 +368,7 @@ test.group('authorizeInboxChannels', (group) => {
       // matches no pattern, and Transmit lets anyone into such a channel.
       assert.isTrue(await allowed('notifications/users/', null, null))
 
-      // Stage 7: the announcement channels are secured.
+      // the announcement channels are secured.
       const everyone = announcementChannel(null)
       assert.isTrue(await allowed(everyone, { id: 7 }, null))
       assert.isTrue(await allowed(everyone, { id: 7 }, 'org/1'))
@@ -422,7 +422,7 @@ test.group('provider wiring', (group) => {
     return { manager, channel: value.channel, announcements: value.announcements }
   }
 
-  // Stage 7 Task 4. Fails if the provider's broadcaster does not tell
+  // Fails if the provider's broadcaster does not tell
   // announcements while broadcast is on, or the prop does not name the channels.
   test('with announcements.broadcast, the provider tells announcements and the prop names their channels', async ({
     assert,

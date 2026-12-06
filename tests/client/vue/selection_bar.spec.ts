@@ -48,7 +48,7 @@ test.group('Vue SelectionBar', (group) => {
     getNotificationsClient()?.destroy()
   })
 
-  // Final review B m2: fails if the bar's snooze times kept by `<KeepAlive>`
+  // Fails if the bar's snooze times kept by `<KeepAlive>`
   // stay open while deactivated, or the return moves the focus.
   test('under KeepAlive, a deactivated bar closes its snooze times', async ({ assert }) => {
     await boot()
@@ -170,7 +170,7 @@ test.group('Vue SelectionBar', (group) => {
     )
   })
 
-  // Review I1 of Task 3: fails if `v-model:selected="selected"` over `useSelection().selected`
+  // Fails if `v-model:selected="selected"` over `useSelection().selected`
   // does nothing. The listener is written exactly as the SFC compiler emits it for a
   // destructured ref in `<script setup>`: select all, the clear button and the clear after a
   // batch must reach the selection.
@@ -219,7 +219,7 @@ test.group('Vue SelectionBar', (group) => {
     assert.deepEqual(run.warnings, [])
   })
 
-  // Review m1 of Task 3: fails if an app's attributes on the bar warn (a fragment root) or
+  // Fails if an app's attributes on the bar warn (a fragment root) or
   // are dropped: they go on the bar's element, which React's `className`-less twin has
   // as its root too.
   test('an app’s class and attributes go on the bar, without a warning', async ({ assert }) => {

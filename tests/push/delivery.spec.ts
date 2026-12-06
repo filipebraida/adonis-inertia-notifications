@@ -15,11 +15,10 @@ import { newBrowser, verifiedVapid } from './web_push.js'
 import { generateVapidKeys } from '../../src/push/keys.js'
 
 /**
- * Which stored notifications are pushed, from the inbox's own delivery
- * path, after the reference's `REF/tests/PushNotificationTest.php:95-450`
- * (and the plan's Review Focus 2, 3 and 6): only a message that asked for
- * it, once the row is committed and its arrival is not quiet, when the
- * owner's preferences allow the push column, to the devices the owner has.
+ * Which stored notifications are pushed, from the inbox's own delivery path:
+ * only a message that asked for it, once the row is committed and its arrival
+ * is not quiet, when the owner's preferences allow the push column, to the
+ * devices the owner has.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -111,7 +110,7 @@ test.group('web push | delivery', (group) => {
     assert.lengthOf(pushedTo(hers), 0)
   })
 
-  // Final review I-2: a key padded or in the standard alphabet works end to end.
+  // a key padded or in the standard alphabet works end to end.
   test('a VAPID pair written padded in the standard alphabet subscribes and sends', async ({
     assert,
   }) => {
@@ -151,7 +150,7 @@ test.group('web push | delivery', (group) => {
     }
   })
 
-  // Final re-review nit (I-2 transition): before the key was resolved, a
+  // Before the key was resolved, a
   // device whose browser gave no applicationServerKey was stored with the
   // config key as written (padded, standard alphabet). It still receives.
   test('a device stored with the VAPID public key as written before the upgrade still receives', async ({
@@ -185,7 +184,7 @@ test.group('web push | delivery', (group) => {
     assert.lengthOf(stored, 3)
   })
 
-  // Decision 9: after the commit, not awaited by the send.
+  // After the commit, not awaited by the send.
   test('the send does not wait for the push, and settled() does', async ({ assert }) => {
     let release!: () => void
     const held = new Promise<void>((resolve) => (release = resolve))
@@ -236,7 +235,7 @@ test.group('web push | delivery', (group) => {
     assert.isTrue(logged.some((entry) => entry.level === 'error'))
   })
 
-  // Final review I-1: a queue that is down rejects the promise the hook returns.
+  // a queue that is down rejects the promise the hook returns.
   for (const [shape, hook] of [
     [
       'an async hook that rejects',
@@ -285,7 +284,7 @@ test.group('web push | delivery', (group) => {
     })
   }
 
-  // Final re-review nit (I-1): a hook may have run the send before it
+  // A hook may have run the send before it
   // rejects, so the log line does not claim the push was not sent.
   test('a hook that sends, then rejects, is logged without claiming the push was not sent', async ({
     assert,
@@ -311,7 +310,7 @@ test.group('web push | delivery', (group) => {
     assert.match(String(errors[0].args[1]), /may not have been sent/)
   })
 
-  // Review Focus 2: what never pushes.
+  // What never pushes.
   test('a quiet arrival pushes nothing: quiet(), a pause, the throttle', async ({ assert }) => {
     const { manager, device, service } = await open({
       inbox: { categories: CATEGORIES, pause: {} },
@@ -336,7 +335,7 @@ test.group('web push | delivery', (group) => {
     assert.lengthOf(service.received, 1)
   })
 
-  // Review Focus 2: what pushes even while paused.
+  // What pushes even while paused.
   test('a locked category and a critical message push while paused', async ({ assert }) => {
     const { manager, device, service } = await open({
       inbox: { categories: CATEGORIES, pause: {} },
@@ -465,7 +464,7 @@ test.group('web push | delivery', (group) => {
     assert.lengthOf(service.received, 1)
   })
 
-  // Review Focus 3, through the inbox: one dead device is removed, the other gets the push.
+  // Through the inbox: one dead device is removed, the other gets the push.
   test('two devices, one gone at its push service: removed, the other pushed', async ({
     assert,
   }) => {
@@ -525,7 +524,7 @@ test.group('web push | delivery', (group) => {
     }
   })
 
-  // Review Focus 6, Global Constraints: off is free.
+  // Global Constraints: off is free.
   test('without push, or for a message that did not ask, a send makes no extra statement', async ({
     assert,
   }) => {
@@ -563,7 +562,7 @@ test.group('web push | delivery', (group) => {
     assert.isFalse(refused.some((sql) => sql.includes('inbox_push_subscriptions')))
   })
 
-  // Fix wave A, B1: Lucid's global transaction (`db.beginGlobalTransaction()`)
+  // Lucid's global transaction (`db.beginGlobalTransaction()`)
   // is still the connection `db.connection()` gives while the commit's
   // handlers run; the row's re-check must read on one usable after it.
   test('a savepoint send under a global transaction pushes once it commits, nothing on a rollback', async ({
@@ -613,7 +612,7 @@ test.group('web push | delivery', (group) => {
   })
 })
 
-test.group('web push | delivery, fix round 1', (group) => {
+test.group('web push | delivery, settling and transactions', (group) => {
   group.each.teardown(async () => {
     for (const made of opened.splice(0)) await made.close()
   })
@@ -660,7 +659,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     assert.isTrue(logged.some((entry) => entry.level === 'error'))
   })
 
-  // Fix round 2 (replaces round 1's m1): settled() waits for the pushes
+  // Settled() waits for the pushes
   // dispatched and the queue, never for a transaction still open. Called
   // inside one (a script's own transaction, a global test transaction) it
   // must resolve, not deadlock; called after the commit it waits for them.
@@ -704,7 +703,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     })
   }
 
-  // Review round 1 N1: another hook of the transaction that throws must not
+  // Another hook of the transaction that throws must not
   // hang settled() nor make it reject.
   test('a throwing sibling hook of the transaction neither hangs nor rejects settled()', async ({
     assert,
@@ -730,7 +729,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     assert.isFalse(await pendingAfter(manager.push.settled(), 1_000))
   })
 
-  // Review m2: nothing of the push may fail the send or go unhandled.
+  // nothing of the push may fail the send or go unhandled.
   test('a push that throws before its dispatch is logged, never thrown nor unhandled', async ({
     assert,
   }) => {
@@ -765,7 +764,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     }
   })
 
-  // Review m6, decision 12: a new arrival of a thread pushes again, with the thread's tag.
+  // A new arrival of a thread pushes again, with the thread's tag.
   test('a key() replacement and a collapse push each arrival under one stable tag', async ({
     assert,
   }) => {
@@ -800,7 +799,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     assert.equal(pushed[1].notification.title, 'Maria and Sophie commented')
   })
 
-  // Review m7: the default dispatcher keeps at most `push.concurrency`
+  // the default dispatcher keeps at most `push.concurrency`
   // sends running; the rest wait in order, and settled() waits for them.
   test('the default dispatcher caps the sends running at once', async ({ assert }) => {
     const { manager, device, service } = await open({
@@ -843,7 +842,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     assert.isAbove(service.peak.max, 2)
   })
 
-  // Review m8: the link is built by the router for the package's `open`
+  // the link is built by the router for the package's `open`
   // route, under whatever prefix the app gave it; the base gives the origin.
   test("links through the router to the open route, under the app's prefixes", async ({
     assert,
@@ -863,7 +862,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     )
   })
 
-  // N2: a link the router cannot build falls back to the prefix, said once.
+  // a link the router cannot build falls back to the prefix, said once.
   test('a link the router cannot build is warned about once, not per push', async ({ assert }) => {
     const { app, manager, device, pushedTo, logged } = await open()
     const router = await app.container.make('router')
@@ -880,7 +879,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     assert.lengthOf(warnings, 1)
   })
 
-  // N4: a growing default queue says so, at most once a minute.
+  // a growing default queue says so, at most once a minute.
   test('a long default queue is logged once, then at most once a minute', async ({ assert }) => {
     let release!: () => void
     const held = new Promise<void>((resolve) => (release = resolve))
@@ -916,7 +915,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     await manager.push.settled()
   })
 
-  // Caveat of round 1: `wantsPush()` read inside the guard too.
+  // `wantsPush()` read inside the guard too.
   test('a message whose wantsPush() throws is stored, the error logged', async ({ assert }) => {
     const { manager, device, logged } = await open()
     await device(me)
@@ -929,7 +928,7 @@ test.group('web push | delivery, fix round 1', (group) => {
     assert.isTrue(logged.some((entry) => entry.level === 'error'))
   })
 
-  // Caveat of round 1: a collapsing row read back from the database carries the pushed tag.
+  // A collapsing row read back from the database carries the pushed tag.
   test('a collapsing row read back carries the tag of its pushes', async ({ assert }) => {
     const { manager, device, pushedTo } = await open()
     const phone = await device(me)
@@ -1014,7 +1013,7 @@ test.group('web push | delivery with withInboxRules()', (group) => {
     assert.lengthOf(made.service.received, 1)
   })
 
-  // The inherited item of Stage 4: a `notificationCategory()` that throws
+  // A `notificationCategory()` that throws
   // leaves the send without the mixin's verdict, and the inbox stores by
   // the message's own category. The push follows the inbox: its column is
   // read for the category the row was stored with.
@@ -1041,7 +1040,7 @@ test.group('web push | delivery with withInboxRules()', (group) => {
     assert.lengthOf(made.service.received, 1)
   })
 
-  // Task 8 review, Minor 8: a push in its reader's language.
+  // a push in its reader's language.
   test('push.localeOf picks the language of each owner, once per push, only with a device', async ({
     assert,
   }) => {
@@ -1117,7 +1116,7 @@ test.group('web push | delivery with withInboxRules()', (group) => {
     assert.deepInclude(pushedTo(mine)[0].notification, { lang: 'pt' })
   })
 
-  // Stage 6, Task 0: the language is the config's `localeOf` (the digest's
+  // the language is the config's `localeOf` (the digest's
   // too); `push.localeOf` is its alias. A hook that throws logs the owner and the error's name.
   test('the top-level localeOf and its push.localeOf alias pick the language of a push', async ({
     assert,

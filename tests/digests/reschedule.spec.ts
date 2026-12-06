@@ -9,13 +9,10 @@ import { closeHoldApps } from './hold_app.js'
 import { Note, owner, person, SEND, sendApp } from './send_app.js'
 
 /**
- * Rescheduling (Task 7 of Stage 6), after the reference's
- * `REF/src/Digest.php:186-256` and its tests (`DigestTest.php:481,497,
- * 515,536`, `PauseTest.php:219-368`, `NotificationHoursTest.php:326,337`):
- * a change of a frequency, of the zone, a pause, a resume or a change of
- * the hours moves the `send_at` of the held items, and never a row a
- * sender claimed. On a fake clock (the hold app's: Wednesday 2027-01-13
- * 10:00 UTC), on SQLite, Postgres and MySQL 8.
+ * Rescheduling: a change of a frequency, of the zone, a pause, a resume or a
+ * change of the hours moves the `send_at` of the held items, and never a row a
+ * sender claimed. On a fake clock (the hold app's: Wednesday 2027-01-13 10:00
+ * UTC), on SQLite, Postgres and MySQL 8.
  */
 
 const me = owner('1')
@@ -48,7 +45,7 @@ async function firstClaimSendAt(app: Awaited<ReturnType<typeof sendApp>>) {
 test.group('reschedule | frequency', (group) => {
   group.each.teardown(closeHoldApps)
 
-  // REF DigestTest.php:481. Fails if a new frequency leaves the items at the
+  // Fails if a new frequency leaves the items at the
   // old digest, or `instant` leaves them waiting instead of the next run.
   test('daily to weekly moves the items; back to instant they go with the next sendDue', async ({
     assert,
@@ -74,8 +71,8 @@ test.group('reschedule | frequency', (group) => {
     assert.lengthOf(await app.items(), 0)
   })
 
-  // REF DigestTest.php:515. Fails if a frequency change moves another
-  // category, or the same category of another tenant (decision 1).
+  // Fails if a frequency change moves another
+  // category, or the same category of another tenant.
   test('only the category whose frequency changed, in its tenant, moves', async ({ assert }) => {
     const app = await sendApp()
     await app.manager.savePreferences(me, { frequencies: { billing: 'daily', team: 'daily' } })
@@ -127,7 +124,7 @@ test.group('reschedule | frequency', (group) => {
 test.group('reschedule | zone', (group) => {
   group.each.teardown(closeHoldApps)
 
-  // REF DigestTest.php:497. Fails if a saved zone leaves an item at the
+  // Fails if a saved zone leaves an item at the
   // digest time of the old zone, in any tenant of the person.
   test('a new saved zone moves every item of the person, in every tenant', async ({ assert }) => {
     const app = await sendApp()
@@ -159,7 +156,7 @@ test.group('reschedule | zone', (group) => {
     ])
   })
 
-  // REF DigestTest.php:497,536 and decision 5. Fails if a saved zone moves
+  // Fails if a saved zone moves
   // items while the app's hook decides the zone, or if the app cannot move
   // them once its hook answers another zone.
   test('under the timezoneOf hook a saved zone moves nothing; timezoneChanged moves', async ({
@@ -183,7 +180,7 @@ test.group('reschedule | zone', (group) => {
 test.group('reschedule | pause and hours', (group) => {
   group.each.teardown(closeHoldApps)
 
-  // Review Focus 5, REF PauseTest.php:233,282. Fails if a pause that moves
+  // Fails if a pause that moves
   // leaves the mail at its old end, or lands it outside the hours.
   test('a pause pushes the instant mail to its end, then to the next opening of the hours', async ({
     assert,
@@ -207,7 +204,7 @@ test.group('reschedule | pause and hours', (group) => {
     assert.include(await app.sendDue('2027-01-14T07:00:00Z'), { sent: 1 })
   })
 
-  // Review Focus 5, REF PauseTest.php:308. Fails if a digest that comes due
+  // Fails if a digest that comes due
   // during a pause goes out before it ends.
   test('a digest due during a pause waits for its end', async ({ assert }) => {
     const app = await sendApp()
@@ -225,7 +222,7 @@ test.group('reschedule | pause and hours', (group) => {
     assert.include(await app.sendDue('2027-01-14T09:30:00Z'), { sent: 1 })
   })
 
-  // Review Focus 5, REF PauseTest.php:219,337. Fails if a resume leaves the
+  // Fails if a resume leaves the
   // mail waiting for the old end, sends a digest not due yet, or keeps a
   // digest that came due during the pause.
   test('resuming releases what is due and puts the rest back at its digest', async ({ assert }) => {
@@ -264,7 +261,7 @@ test.group('reschedule | pause and hours', (group) => {
     assert.lengthOf(await app.items(), 1)
   })
 
-  // Review Focus 5, REF NotificationHoursTest.php:326. Fails if the mail
+  // Fails if the mail
   // waits for the hours after they were turned off.
   test('turning the hours off releases the mail with the next minute', async ({ assert }) => {
     const app = await sendApp()
@@ -278,7 +275,7 @@ test.group('reschedule | pause and hours', (group) => {
     assert.include(await app.sendDue('2027-01-13T23:01:00Z'), { sent: 1 })
   })
 
-  // REF NotificationHoursTest.php:337. Fails if a digest that came due
+  // Fails if a digest that came due
   // outside the hours keeps waiting for them once they are off.
   test('a digest that came due outside the hours goes with the next run once they are off', async ({
     assert,
@@ -317,7 +314,7 @@ test.group('reschedule | pause and hours', (group) => {
     assert.equal(await firstSendAt(app), THURSDAY_8)
   })
 
-  // REF PauseTest.php:352. Fails if a pause after a frequency change puts the
+  // Fails if a pause after a frequency change puts the
   // item back at the old frequency's digest.
   test('a pause keeps the digest of the new frequency', async ({ assert }) => {
     const app = await sendApp()
@@ -330,7 +327,7 @@ test.group('reschedule | pause and hours', (group) => {
     ])
   })
 
-  // Decision 25: fails if a pause moves a held push (it is dropped when
+  // Fails if a pause moves a held push (it is dropped when
   // due during a pause, never kept for its end). A `redeliver` item moves:
   // tests/digests/unless_read.spec.ts.
   test('a held push does not move', async ({ assert }) => {
@@ -356,7 +353,7 @@ test.group('reschedule | pause and hours', (group) => {
 test.group('reschedule | daylight saving', (group) => {
   group.each.teardown(closeHoldApps)
 
-  // Review Focus 3. New York springs forward on Sunday 2027-03-14. Fails if
+  // New York springs forward on Sunday 2027-03-14. Fails if
   // a digest moved before the change lands an hour off after it.
   test('a daily digest set before the change lands at 08:00 local after it', async ({ assert }) => {
     const app = await sendApp(
@@ -378,11 +375,11 @@ test.group('reschedule | daylight saving', (group) => {
   })
 })
 
-// Task 7 review m-7: the fall-back, the retry and the backoff.
-test.group('reschedule | review m-7', (group) => {
+// the fall-back, the retry and the backoff.
+test.group('reschedule | queries of an app without digests', (group) => {
   group.each.teardown(closeHoldApps)
 
-  // Review Focus 3. New York falls back on Sunday 2027-11-07 (02:00 EDT →
+  // New York falls back on Sunday 2027-11-07 (02:00 EDT →
   // 01:00 EST). Fails if a digest moved on the Saturday lands an hour off.
   test('daylight saving fall-back: a daily digest set the day before lands at 08:00 EST', async ({
     assert,
@@ -458,7 +455,7 @@ test.group('reschedule | claimed rows', (group) => {
     return app
   }
 
-  // Review Focus 2. Fails if a reschedule writes a row another sender holds
+  // Fails if a reschedule writes a row another sender holds
   // under a live claim, or never moves it once the lease ended.
   test('a live claim of another sender is left alone; once it ends the row moves', async ({
     assert,
@@ -474,7 +471,7 @@ test.group('reschedule | claimed rows', (group) => {
     assert.equal(await firstClaimSendAt(app), MONDAY_8)
   })
 
-  // Review Focus 2. Fails if the reschedule's write ignores a claim made
+  // Fails if the reschedule's write ignores a claim made
   // after it read the items (its UPDATE must check the claim again).
   test('a claim between the read and the write of a reschedule is left alone', async ({
     assert,
@@ -501,7 +498,7 @@ test.group('reschedule | claimed rows', (group) => {
     assert.equal(claim.sendAt, THURSDAY_8)
   })
 
-  // Review Focus 2. Fails if a change made while a digest is being sent
+  // Fails if a change made while a digest is being sent
   // moves the claimed row, or the item goes out a second time later.
   test('a change during a send leaves the claimed rows; the digest goes once', async ({
     assert,
@@ -532,7 +529,7 @@ test.group('reschedule | claimed rows', (group) => {
     assert.lengthOf(app.digests(), 1)
   })
 
-  // Review Focus 2, on the databases with more than one connection: a whole
+  // A whole
   // sendDue() runs inside a reschedule, between its read and its write.
   // SQLite's one connection is the reschedule's until it commits.
   test('a sendDue() run between the read and the write of a reschedule sends once', async ({
@@ -613,7 +610,7 @@ test.group('reschedule | failing and off', (group) => {
   })
 
   // "Off = zero cost": fails if a save, a pause or a resume of an app
-  // without digests runs a query more than before Task 7.
+  // without digests runs a query more than it used to.
   test('without digests a save, a pause and a resume run the queries they ran before', async ({
     assert,
   }) => {
@@ -633,7 +630,7 @@ test.group('reschedule | failing and off', (group) => {
     }
     assert.deepEqual(
       [save.length, pause.length, resume.length],
-      BEFORE_TASK_7[DIALECT],
+      QUERIES_WITHOUT_DIGESTS[DIALECT],
       JSON.stringify({ save, pause, resume })
     )
     assert.equal(await app.manager.digests.reschedule(me, { timezoneChanged: true }), 0)
@@ -642,10 +639,10 @@ test.group('reschedule | failing and off', (group) => {
 })
 
 /**
- * The statements of those three calls at `814a980`, before Task 7, the same
+ * The statements of those three calls without the reschedule hook, the same
  * on the three databases (`BEGIN` and `COMMIT` included).
  */
-const BEFORE_TASK_7: Record<typeof DIALECT, [number, number, number]> = {
+const QUERIES_WITHOUT_DIGESTS: Record<typeof DIALECT, [number, number, number]> = {
   sqlite: [9, 5, 5],
   pg: [9, 5, 5],
   mysql: [9, 5, 5],
@@ -670,11 +667,11 @@ async function lockWaiter(db: Awaited<ReturnType<typeof sendApp>>['db']) {
   throw new Error('no session waited on a lock within 1.5 s')
 }
 
-// Task 7 review m-4 and m-7: the reschedule's own serialisation and retry.
+// the reschedule's own serialisation and retry.
 test.group('reschedule | serialised', (group) => {
   group.each.teardown(closeHoldApps)
 
-  // Task 8 review m-3. Fails if a reschedule inserts (INSERT IGNORE on
+  // Fails if a reschedule inserts (INSERT IGNORE on
   // MySQL takes a shared lock, and the FOR UPDATE after it deadlocks) when
   // the person's row is already there; it still makes a missing one.
   test("the person's row is read first and inserted only when missing", async ({ assert }) => {
@@ -691,7 +688,7 @@ test.group('reschedule | serialised', (group) => {
     assert.lengthOf(inserts(await app.statements(() => app.manager.digests.reschedule(me))), 1)
   })
 
-  // m-4. Fails on Postgres and MySQL if two quick frequency saves of a
+  // Fails on Postgres and MySQL if two quick frequency saves of a
   // person who has no settings row leave the items at the first save's
   // time: its reschedule, slower, wrote last. SQLite has one writer.
   test('two quick frequency saves without a person row end at the last one', async ({ assert }) => {
@@ -718,7 +715,7 @@ test.group('reschedule | serialised', (group) => {
       // The second save commits, and reschedules, while the first one's
       // reschedule has read the items and not written them yet.
       second = app.manager.setPreferences(me, { frequencies: { billing: 'hourly' } })
-      // A barrier, not a sleep (Task 8 review m-10): go on once the second
+      // A barrier, not a sleep: go on once the second
       // reschedule waits on this one's lock. Without the serialisation it
       // never waits, and the barrier fails the test.
       await lockWaiter(app.db)

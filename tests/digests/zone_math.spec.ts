@@ -11,7 +11,7 @@ const at = (iso: string) => new Date(iso)
 
 /**
  * Luxon's own clock (`Settings.now`), which it uses to guess the offset
- * of a wall-clock time (C-1 of the Task 2 review): the real one, one in
+ * of a wall-clock time: the real one, one in
  * New York's summer and one in its winter. Every table that turns a wall
  * clock into an instant runs under each, so no result depends on the
  * season it runs in.
@@ -45,8 +45,8 @@ const EVERY_DAY = (ranges: string[]) =>
     string[]
   >
 
-// Stage 6, Task 2: what the time math leans on, run before anything
-// depends on it (the survey's "Still unverified" block, Luxon 3.7).
+// what the time math leans on, run before anything
+// depends on it (Luxon 3.7).
 test.group('digests | luxon on daylight saving edges', () => {
   const local = (zone: string, hour: number, minute: number, date: [number, number, number]) =>
     luxon.DateTime.fromObject(
@@ -66,7 +66,7 @@ test.group('digests | luxon on daylight saving edges', () => {
   })
 
   // Why `zone_math` resolves a repeated time itself: Luxon picks the
-  // occurrence by the zone's offset at its own current time (C-1).
+  // occurrence by the zone's offset at its own current time.
   test('Luxon resolves a time of the repeated fall hour by its clock’s season', ({ assert }) => {
     const utc = (now: () => number) =>
       underLuxonClock(now, () => local('America/New_York', 1, 30, [2026, 11, 1]).toUTC().toISO())
@@ -451,8 +451,8 @@ test.group('digests | nextDigestAt', () => {
     }
   }
 
-  // Fails if a daily digest at a repeated time goes out at both of them
-  // (C-1): once the first is sent, the next is the following day.
+  // Fails if a daily digest at a repeated time goes out at both of them:
+  // once the first is sent, the next is the following day.
   for (const [season, clock] of SEASONS) {
     test('a daily digest at a repeated time is scheduled once' + season, ({ assert }) => {
       underLuxonClock(clock, () => {
@@ -504,7 +504,7 @@ test.group('digests | nextDigestAt', () => {
 
 test.group('digests | withinHours', () => {
   const NY = 'America/New_York'
-  // The reference's table (NotificationHoursTest.php:101-131), in New York.
+  // The table, in New York.
   const table: Array<[string, Partial<Record<InboxWeekday, string[]>>, string, string, boolean]> = [
     ['at the start of a range', { monday: ['09:00-17:00'] }, NY, '2026-11-16T14:00:00Z', true],
     [
@@ -732,7 +732,7 @@ test.group('digests | nextHoursStart', () => {
   const table: Array<
     [string, Partial<Record<InboxWeekday, string[]>>, string, string, string | null]
   > = [
-    // The reference's table (NotificationHoursTest.php:133-162), in New York.
+    // The table, in New York.
     [
       'at the time itself within them',
       { monday: ['09:00-17:00'] },
@@ -782,7 +782,7 @@ test.group('digests | nextHoursStart', () => {
       '2026-11-16T15:00:00Z',
       '2026-11-16T15:00:00.000Z',
     ],
-    // The reference's daylight saving table (NotificationHoursTest.php:182-203).
+    // The daylight saving table.
     [
       'as Amsterdam moves its clocks forward',
       EVERY_DAY(['09:00-17:00']),
@@ -847,7 +847,7 @@ test.group('digests | nextHoursStart', () => {
       '2026-11-01T04:00:00Z',
       '2026-11-01T05:30:00.000Z',
     ],
-    // Task 2 review I-1: never a start outside the hours, never past one.
+    // never a start outside the hours, never past one.
     [
       'a range that starts in the gap and ends just after it',
       { sunday: ['02:30-03:15'] },
@@ -914,7 +914,7 @@ test.group('digests | nextHoursStart', () => {
           math.nextHoursStart({ ...NONE, ...days }, zone, at(time))
         )
         assert.equal(iso(result), next)
-        // The property (I-1): the result is within the hours, and no earlier
+        // The property: the result is within the hours, and no earlier
         // instant after `time` is (by the minute for a day, then by 5).
         if (result !== null) {
           const week = { ...NONE, ...days }
@@ -925,7 +925,7 @@ test.group('digests | nextHoursStart', () => {
             t += t - from < 86_400_000 ? 60_000 : 5 * 60_000
           }
         }
-        // A start found is within the hours half an hour later (the reference checks it too).
+        // A start found is within the hours half an hour later.
         if (result !== null && name.startsWith('as ')) {
           assert.isTrue(
             math.withinHours({ ...NONE, ...days }, zone, new Date(result.getTime() + 30 * 60_000))

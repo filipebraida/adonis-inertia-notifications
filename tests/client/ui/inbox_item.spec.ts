@@ -178,7 +178,7 @@ test.group('inbox item helpers', () => {
     assert.equal(itemControls({ ...thread, archivedAt: 'x' }, allowed, { now: NOW }).mute, 'mute')
   })
 
-  // Stage 7, decision 8. Fails if an announcement offers mute (or unmute),
+  // Fails if an announcement offers mute (or unmute),
   // or loses a control it has (read, snooze, archive, delete for me).
   test('an announcement: no mute, the other controls as allowed', ({ assert }) => {
     const all = ['read', 'unread', 'snooze', 'unsnooze', 'mute', 'unmute', 'archive', 'delete']
@@ -328,7 +328,7 @@ test.group('inbox item helpers', () => {
       'Liam +5'
     )
     assert.equal(actorsText({ actorsAndOther: '{name} & {other}' }, two), 'Maria & Sophie')
-    // Unknown names give no text (as the reference).
+    // Unknown names give no text.
     assert.isUndefined(actorsText(undefined, { ...two, actors: [actor(''), actor('Sophie')] }))
     assert.isUndefined(actorsText(undefined, { ...two, actors: [actor('Maria')] }))
   })
@@ -474,7 +474,7 @@ test.group('snooze times, in the local time of the browser', (group) => {
     assert.equal(snoozeTime('nope', Date.parse('2026-11-16T15:00:00Z'), 'en'), '')
   })
 
-  // Browser evidence, F-7. Fails if a 24-hour locale drops the hour's
+  // Fails if a 24-hour locale drops the hour's
   // leading zero once the time is today ("Adiada até dom., 02:11" became
   // "Adiada até 2:11"): Intl pads it with a weekday, not alone.
   test('a snooze time keeps one hour format with and without the weekday', ({ assert }) => {

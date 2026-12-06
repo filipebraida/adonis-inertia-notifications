@@ -74,7 +74,7 @@ test.group('Vue InboxHeader', (group) => {
     getNotificationsClient()?.destroy()
   })
 
-  // Review m4 of Task 3: fails if a header kept by `<KeepAlive>` keeps its "More actions"
+  // Fails if a header kept by `<KeepAlive>` keeps its "More actions"
   // menu (and the controller's document listeners) while deactivated, and comes back open.
   test('under KeepAlive, a deactivated header closes its menu', async ({ assert }) => {
     await boot()
@@ -102,7 +102,7 @@ test.group('Vue InboxHeader', (group) => {
     )
   })
 
-  // Final review B m2: fails if a header kept by `<KeepAlive>` announces, on its
+  // Fails if a header kept by `<KeepAlive>` announces, on its
   // return, a pause that changed while it was away (a remount says nothing).
   test('under KeepAlive, a pause changed while away is not announced on return', async ({
     assert,

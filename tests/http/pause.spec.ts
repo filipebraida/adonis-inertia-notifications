@@ -9,11 +9,9 @@ import { TRANSMIT_UID_HEADER } from '../../src/wire.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The pause routes, after the reference's `REF/tests/PauseTest.php`
- * (:491 endpoints, :517 validation, :531 404 while off, :547 broadcast).
- * Unlike the reference, both answer a `ChangeResponse` whose change is
- * `{ action: 'pause' | 'resume', ids: [] }` (the end travels in
- * `counts.pausedUntil`), and the end is capped at 366 days.
+ * The pause routes: both answer a `ChangeResponse` whose change is `{ action:
+ * 'pause' | 'resume', ids: [] }` (the end travels in `counts.pausedUntil`), and
+ * the end is capped at 366 days.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -119,7 +117,7 @@ test.group('HTTP | pause', (group) => {
   })
 
   // Fails if a time that is missing, not a date, not ahead or past the cap
-  // is saved, or answered with anything but a 422 on `until` (REF :517).
+  // is saved, or answered with anything but a 422 on `until`.
   test('POST /pause validates until', async ({ assert }) => {
     const { api, settingsRows } = await setup()
     for (const body of [
@@ -142,7 +140,7 @@ test.group('HTTP | pause', (group) => {
     assert.equal(await settingsRows(), 0)
   })
 
-  // Fails if the other tabs are not told, or the tab that paused is told too (REF :547).
+  // Fails if the other tabs are not told, or the tab that paused is told too.
   test('announces the pause and the resume to the other tabs of the user', async ({ assert }) => {
     const { api, changed } = await setup()
     const until = from(HOUR)
@@ -166,7 +164,7 @@ test.group('HTTP | pause', (group) => {
     assert.equal(await status(request.post(`${PREFIX}/resume`)), 401)
   })
 
-  // Fails if the routes answer, or validate, while pausing is off (REF :531).
+  // Fails if the routes answer, or validate, while pausing is off.
   test('answers 404 while pausing is off', async ({ assert }) => {
     const { api, settingsRows, manager } = await setup({})
     assert.equal(await status(api.post('/pause').send({ until: from(HOUR).toISOString() })), 404)

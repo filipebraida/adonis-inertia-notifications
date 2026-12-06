@@ -9,13 +9,9 @@ import type { InboxChange, InboxConfig, NotifiableRef } from '../../src/types.js
 import { blockedOrSettled, DIALECT, setupApp, teardownApp, waitUntilBlocked } from '../helpers.js'
 
 /**
- * What a person does to an announcement (Stage 7, Task 3): each action
- * writes that person's state row only (an upsert), after the reference's
- * `REF/src/Models/InboxAnnouncementState.php` and the announcement half of
- * `REF/src/Concerns/RunsBatchActions.php` and
- * `REF/src/Concerns/UpdatesNotificationsInBulk.php`. "Delete" removes it
- * from their center (`dismissed_at`); an announcement they do not see is
- * never written.
+ * What a person does to an announcement: each action writes that person's state
+ * row only (an upsert). "Delete" removes it from their center (`dismissed_at`);
+ * an announcement they do not see is never written.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -145,7 +141,7 @@ test.group('announcements | a person acts on an announcement', (group) => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
-  // Final review A, m-6. Fails if an action locks its announcements in an
+  // Fails if an action locks its announcements in an
   // order the plan chooses (no ORDER BY) while prune and withdraw lock by
   // id: one order everywhere keeps two lockers from waiting on each other.
   test('an action locks its announcements ordered by id, as prune does', async ({ assert }) => {
@@ -219,7 +215,7 @@ test.group('announcements | a person acts on an announcement', (group) => {
     assert.equal(await count(me, 'unread'), 1)
   })
 
-  // Task 3 review m-2. Two tabs select the announcement as unseen at once,
+  // Two tabs select the announcement as unseen at once,
   // and both write: fails if the second stamp replaces the first.
   test('seen written twice (two tabs at once) keeps the first stamp', async ({ assert }) => {
     const { db, publish, states, now } = await setup()
@@ -234,7 +230,7 @@ test.group('announcements | a person acts on an announcement', (group) => {
     assert.deepEqual(row.changedAt, stored(now() + 5 * SECOND))
   })
 
-  // Task 3 review m-4. Fails if the merge names the states table unquoted
+  // Fails if the merge names the states table unquoted
   // (a configured name with upper case, or a reserved word, would break it).
   test('the merge quotes the states table it keeps a stamp from', async ({ assert }) => {
     const { db, publish, now } = await setup()
@@ -354,7 +350,7 @@ test.group('announcements | a person acts on an announcement', (group) => {
     assert.lengthOf(await states(), 1)
   })
 
-  test('read in tenant A is read in tenant B (decision 3)', async ({ assert }) => {
+  test('read in tenant A is read in tenant B', async ({ assert }) => {
     const { manager, publish, count } = await setup()
     const a = await publish('everyone')
     assert.deepEqual(await manager.mark(meInA, [a], 'read'), [a])
@@ -536,7 +532,7 @@ test.group('announcements | acting while it is withdrawn', (group) => {
     assert.lengthOf(await states(), 0)
   })
 
-  // Task 3 review m-3. Fails if the action's lock on Postgres blocks an
+  // Fails if the action's lock on Postgres blocks an
   // edit of the announcement (FOR SHARE conflicts with an UPDATE; FOR KEY
   // SHARE, the foreign key's own lock, does not, and still holds off a
   // withdrawal's DELETE).

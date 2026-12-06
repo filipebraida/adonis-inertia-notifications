@@ -5,13 +5,13 @@ import { parseSqlDateTime } from '../../src/inbox/inbox_query.js'
 import { closeHoldApps, holdApp, InvoicePaid, me, member } from './hold_app.js'
 
 /**
- * Final review, ruling M-9: MySQL's `TIMESTAMP` ends on 2038-01-19. A
+ * MySQL's `TIMESTAMP` ends on 2038-01-19. A
  * clock past it must not make the package's writes fail: on the hold,
  * the insert would fail and every mail would go at once (fail-open). The
  * migration stubs use `dateTime` (DATETIME on MySQL; the same types as
  * before on Postgres and SQLite). Red only on MySQL before the change.
  */
-test.group('dates past 2038 (final review, ruling M-9)', (group) => {
+test.group('dates past 2038 (MySQL TIMESTAMP)', (group) => {
   group.each.teardown(closeHoldApps)
 
   // Fails if a write stamped past 2038 fails on MySQL: the preferences
@@ -34,11 +34,11 @@ test.group('dates past 2038 (final review, ruling M-9)', (group) => {
 })
 
 /**
- * Final review Minor 7: every stamp the manager writes comes from its own
+ * every stamp the manager writes comes from its own
  * clock (`setClock`), never the process's, so a rule that compares them
  * (prune by the manager's clock against a `read_at`) reads one time.
  */
-test.group("stamps from the manager's clock (final review Minor 7)", (group) => {
+test.group("stamps from the manager's clock", (group) => {
   group.each.teardown(closeHoldApps)
 
   // Fails if a frequency save, a settings rewrite, a mute, a read or a

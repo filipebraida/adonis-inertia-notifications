@@ -7,11 +7,10 @@ import { replicaBehind } from '../helpers.js'
 import { pushApp, type PushApp } from './push_app.js'
 
 /**
- * Fix wave A, B2: `push.dispatch(send, job)` hands the app a serializable
- * job besides the in-process `send`, and `inbox.push.deliver(job)` sends
- * it from another process (a queue worker): the row is read again, and
- * what must still hold is checked again, as the reference's queued job
- * does (`REF/src/Jobs/SendPushNotification.php`).
+ * `push.dispatch(send, job)` hands the app a serializable job besides the
+ * in-process `send`, and `inbox.push.deliver(job)` sends it from another
+ * process (a queue worker): the row is read again, and what must still hold is
+ * checked again.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -107,7 +106,7 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
     assert.lengthOf(service.received, 0)
   })
 
-  // Final review M-4: the in-process send re-reads the row as deliver(job) does,
+  // the in-process send re-reads the row as deliver(job) does,
   // so a push waiting in the default dispatcher's queue skips a row read meanwhile.
   test('a row read, archived or deleted before the in-process send runs pushes nothing', async ({
     assert,
@@ -126,7 +125,7 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
     assert.isDefined(kept)
   })
 
-  // Final re-review N-1: the re-read right after the commit runs on the
+  // The re-read right after the commit runs on the
   // write connection. A read replica that has not applied the insert yet
   // would answer "no such row" and drop the push without a word.
   test('the in-process send and deliver(job) read the row on the write connection, never a lagging replica', async ({
@@ -183,7 +182,7 @@ test.group('web push | push.dispatch jobs and inbox.push.deliver', (group) => {
     assert.lengthOf(service.received, 1)
   })
 
-  // Re-review of fix wave A, N4: a job is data that crossed a queue. Whether
+  // A job is data that crossed a queue. Whether
   // the row's category is locked is read from the config and the row again;
   // only `critical`, which no row stores, travels in the job.
   test('a job claiming an exemption the row does not have pushes nothing past the preference', async ({

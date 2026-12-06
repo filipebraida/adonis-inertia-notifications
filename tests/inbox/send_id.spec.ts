@@ -10,7 +10,7 @@ import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { blockedOrSettled, replicaBehind, setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The send id (decision 4 of Stage 6): `withInboxRules()` mints one per
+ * The send id: `withInboxRules()` mints one per
  * send, `store()` uses it as the new row's id or as the new id of a move
  * (key, collapse), and `linkHeld()` finds the row a held item belongs to
  * from it, its previous ids, or the live row of its key or group.
@@ -113,7 +113,7 @@ test.group('InboxManager | send id in store()', (group) => {
   })
 
   // Off = zero cost: the plain send without a send id runs what it ran
-  // before Stage 6 (an insert and the reads of the delivery), no lookup by id.
+  // before send ids existed (an insert and the reads of the delivery), no lookup by id.
   test('without a send id, a row gets an id of its own and nothing more is read', async ({
     assert,
   }) => {
@@ -199,7 +199,7 @@ test.group('InboxManager | send id in store()', (group) => {
     assert.lengthOf(await rows(), 1)
   })
 
-  // Task 4 review M-5: two runs of one send at once (a queue delivering a
+  // two runs of one send at once (a queue delivering a
   // job twice). The second meets the first's row on the primary key: it
   // stores nothing and fails nothing, and a caller's transaction goes on.
   test('the same send run twice at once stores one row and fails nothing', async ({ assert }) => {
@@ -241,7 +241,7 @@ test.group('InboxManager | send id in store()', (group) => {
     }
   })
 
-  // Task 4 review M-1: two sends of one key or group minted A < B but
+  // two sends of one key or group minted A < B but
   // stored B then A must not move the row down to A (it would not come
   // back on top, `latest` would go down, and the previous ids would lose
   // their newest-first order, which linkHeld()'s fallback relies on).

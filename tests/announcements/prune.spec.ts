@@ -7,7 +7,7 @@ import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { DIALECT, setupApp, teardownApp, waitUntilBlocked } from '../helpers.js'
 
 /**
- * The upkeep of announcements (Stage 7, Task 6, decision 5): `prune()`
+ * The upkeep of announcements: `prune()`
  * deletes the ended ones and those older than `pruneAfterDays`, read or
  * not, with every person's state, deleted first and never through the
  * foreign key's cascade (SQLite applies it only with its `foreign_keys`
@@ -161,7 +161,7 @@ test.group('announcements | prune', (group) => {
   }).skip(DIALECT !== 'sqlite', 'Postgres and MySQL keep their foreign key: no orphan can be made')
 
   // Fails on MySQL with "Deadlock found" when prune deletes the states
-  // before it locks the announcement rows (as withdraw did, Task 3).
+  // before it locks the announcement rows (as withdraw does).
   test('waits for an action that holds the announcement, then removes its state', async ({
     assert,
   }) => {
@@ -209,7 +209,7 @@ test.group('announcements | prune', (group) => {
     assert.deepEqual(await ids(), [])
   })
 
-  // Task 6 review m-1. Fails if the states of an announcement read by many
+  // Fails if the states of an announcement read by many
   // go in one unbounded statement while its row lock is held (a large undo
   // log, and on MySQL a gap lock on the next announcement's states for as
   // long), or if a batch deletes before its transaction locked the row.
@@ -247,7 +247,7 @@ test.group('announcements | prune', (group) => {
     }
   })
 
-  // Final re-review I-1. Fails if prune deletes states of an over-age
+  // Fails if prune deletes states of an over-age
   // announcement that is still live: a person whose state went sees it
   // again, unread, and for good when the prune stops midway.
   test('a prune interrupted after its first batch shows an over-age announcement to nobody; the next one removes the rest', async ({
@@ -284,7 +284,7 @@ test.group('announcements | prune', (group) => {
     assert.deepEqual(await states(), [])
   })
 
-  // Task 6 review m-2. Fails if the lock reads an id withdrawn after the
+  // Fails if the lock reads an id withdrawn after the
   // choice: on MySQL a locking read that finds nothing locks the gap (up
   // to the supremum for the newest id), holding every publish up.
   test('locks only the chosen rows that are still there, by their id', async ({ assert }) => {
@@ -313,7 +313,7 @@ test.group('announcements | prune', (group) => {
     for (const bindings of locking) assert.notInclude(bindings, b)
   }).skip(DIALECT === 'sqlite', 'SQLite has no row locks')
 
-  // Task 6 review m-3. Fails if Postgres and MySQL, whose foreign key makes
+  // Fails if Postgres and MySQL, whose foreign key makes
   // an orphan state impossible, pay a scan of every state on each prune.
   test('no search for orphan states where the foreign key holds', async ({ assert }) => {
     const { manager, publish, addState, sqlOf } = await setup()
@@ -322,13 +322,13 @@ test.group('announcements | prune', (group) => {
     assert.notMatch(queries.join('\n'), /left join/i)
   }).skip(DIALECT === 'sqlite', 'SQLite without its pragma can hold orphans: it looks')
 
-  // Task 6 review m-4. Fails if a day count that is not positive reaches
+  // Fails if a day count that is not positive reaches
   // the cutoff: 0 (or less) deletes every live announcement, NaN an error
   // of the date far from its cause.
   test('refuses days that are not a positive number, deleting nothing', async ({ assert }) => {
     const { manager, publish, ids } = await setup()
     const a = await publish('live')
-    // Final review A, m-3: a count that overflows a Date (SQLite deleted every row).
+    // a count that overflows a Date (SQLite deleted every row).
     for (const days of [
       0,
       -1,

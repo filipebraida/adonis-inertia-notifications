@@ -23,7 +23,7 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_result_done'), 'Feito')
   })
 
-  // Stage 8 browser evidence D-2: a language switch back to English passed
+  // A language switch back to English passed
   // `{}` and kept the Portuguese texts, since `setTranslations` merges.
   test('replace: the English defaults, then the given table; nothing of an earlier call stays', ({
     assert,
@@ -60,7 +60,7 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_just_now'), 'Just now')
   })
 
-  // Stage 7. Fails if the announcement texts are missing (the kit adds pt).
+  // Fails if the announcement texts are missing (the kit adds pt).
   test('has the English texts of an announcement', ({ assert }) => {
     assert.equal(trans('inbox_announcement'), 'Announcement')
     assert.equal(trans('inbox_announcement_remove'), 'Remove')
@@ -96,7 +96,7 @@ test.group('translations', (group) => {
     assert.equal(trans('inbox_toast_view_alt'), 'Also in your notifications.')
   })
 
-  // Fails if a key of snooze, mute or the actors is missing or its English text differs from the reference.
+  // Fails if a key of snooze, mute or the actors is missing or its English text differs from the expected one.
   test('has the English texts of snooze, mute and the actors', ({ assert }) => {
     const texts: Record<string, string> = {
       inbox_snoozed: 'Snoozed',
@@ -115,7 +115,7 @@ test.group('translations', (group) => {
       inbox_muted: 'Thread muted',
       inbox_actors_and_other: '{name} and {other}',
       inbox_actors_and_others: '{name} and {count} others',
-      // Not in the reference: said when stale snooze times are replaced at a click.
+      // Said when stale snooze times are replaced at a click.
       inbox_snooze_times_updated: 'The times were updated',
     }
     for (const [key, text] of Object.entries(texts)) {
@@ -126,7 +126,7 @@ test.group('translations', (group) => {
   })
 
   // Fails if a key of the pause or the preferences is missing, or its English text differs from
-  // the reference (with `{name}` placeholders in place of its `:name`).
+  // the expected one (with `{name}` placeholders in place of its `:name`).
   test('has the English texts of the pause and the preferences', ({ assert }) => {
     const texts: Record<string, string> = {
       inbox_bell_paused: '{label}, paused',
@@ -147,12 +147,12 @@ test.group('translations', (group) => {
       inbox_preferences_error: 'The preferences could not be loaded.',
       inbox_preferences_retry: 'Try again',
       inbox_preferences_save_failed: 'Your preferences could not be saved.',
-      // Not in the reference: only shown when every category is locked (without
+      // Only shown when every category is locked (without
       // preferences configured, nothing renders), and the failed reload of a
       // table still on screen.
       inbox_preferences_empty: 'There are no notification preferences you can change.',
       inbox_preferences_reload_failed: 'The latest preferences could not be loaded.',
-      // Not in the reference: what a disabled switch's name adds, and why.
+      // What a disabled switch's name adds, and why.
       inbox_preferences_toggle_disabled: '{label}, {reason}',
       inbox_preferences_channel_off: '{channel} is turned off in {global}',
     }
@@ -172,7 +172,7 @@ test.group('translations', (group) => {
   })
 
   // Fails if a key of the frequency column is missing or its English text
-  // differs from the reference (`:category` becomes `{category}`).
+  // differs from the expected one (`:category` becomes `{category}`).
   test('has the English texts of the frequency column', ({ assert }) => {
     const texts: Record<string, string> = {
       inbox_preferences_frequency: 'Frequency',
@@ -181,13 +181,13 @@ test.group('translations', (group) => {
       inbox_preferences_frequency_hourly: 'Hourly digest',
       inbox_preferences_frequency_daily: 'Daily digest',
       inbox_preferences_frequency_weekly: 'Weekly digest',
-      // Not in the reference: why the menu is disabled, and a refused frequency.
+      // Why the menu is disabled, and a refused frequency.
       inbox_preferences_frequency_needs_digest_channel: 'Turn on {channel} to choose how often',
       inbox_preferences_frequency_invalid: 'This frequency is not offered any more.',
-      // Task 9 review m-10: no digest channel to name, and a current value no longer offered.
+      // no digest channel to name, and a current value no longer offered.
       inbox_preferences_frequency_unavailable: 'No digest channel is on for this category',
       inbox_preferences_frequency_not_offered: '{frequency} (no longer offered)',
-      // Task 10 review m-2: a refused zone said by the table.
+      // a refused zone said by the table.
       inbox_preferences_zone_refused:
         'Your browser’s time zone could not be saved, so your digests keep the zone saved before.',
     }
@@ -201,7 +201,7 @@ test.group('translations', (group) => {
   })
 
   // Fails if a key of the notification hours editor is missing or its
-  // English text differs from the reference (`:day` becomes `{day}`).
+  // English text differs from the expected one (`:day` becomes `{day}`).
   test('has the English texts of the notification hours', ({ assert }) => {
     const texts: Record<string, string> = {
       inbox_preferences_hours: 'Notification hours',
@@ -216,7 +216,7 @@ test.group('translations', (group) => {
       inbox_preferences_hours_add_label: 'Add hours on {day}',
       inbox_preferences_hours_remove: 'Remove',
       inbox_preferences_hours_remove_label: 'Remove {start} to {end} on {day}',
-      // Not in the reference: the end of the whole day and of a range past
+      // The end of the whole day and of a range past
       // midnight, and what the server's rules refuse.
       inbox_preferences_hours_all_day: 'All day',
       inbox_preferences_hours_next_day: '{time} the next day',
@@ -225,7 +225,7 @@ test.group('translations', (group) => {
       inbox_preferences_hours_empty_week:
         'Keep hours on at least one day while notification hours are on.',
       inbox_preferences_hours_not_saved: 'Your notification hours could not be saved.',
-      // Task 9 review I-1, m-1, m-2, m-8: why a control does nothing, the
+      // why a control does nothing, the
       // zone, the time fields' names, and the description without digests.
       inbox_preferences_hours_last_day: 'At least one day keeps its hours.',
       inbox_preferences_hours_no_room: 'No room for another range before midnight.',
@@ -250,7 +250,7 @@ test.group('translations', (group) => {
     )
   })
 
-  // Fails if the tab title's key is missing or its English text differs from the reference
+  // Fails if the tab title's key is missing or its English text differs from the expected one
   // (`(:count) :title`, with `{name}` placeholders).
   test('has the English text of the unread count in the tab title', ({ assert }) => {
     assert.equal(DEFAULT_TRANSLATIONS.inbox_title_count, '({count}) {title}')
@@ -260,7 +260,7 @@ test.group('translations', (group) => {
     )
   })
 
-  // Fails if a key of web push is missing or its English text differs from the reference
+  // Fails if a key of web push is missing or its English text differs from the expected one
   // (`preferences_push_*`, renamed `inbox_push_*`, with `{name}` placeholders).
   test('has the English texts of web push on this device', ({ assert }) => {
     const texts: Record<string, string> = {
@@ -290,9 +290,9 @@ test.group('translations', (group) => {
       inbox_push_device_remove: 'Remove',
       inbox_push_device_remove_label: 'Remove {device}',
       inbox_push_remove_failed: 'The device could not be removed.',
-      // Not in the reference: under a minute ("Active just now", not "Active Just now").
+      // Under a minute ("Active just now", not "Active Just now").
       inbox_push_device_active_now: 'Active just now',
-      // Not in the reference: why a push switch is disabled (decision 15).
+      // Why a push switch is disabled.
       inbox_preferences_needs_inbox: 'Turn on {inbox} to use {channel}',
     }
     for (const [key, text] of Object.entries(texts)) {

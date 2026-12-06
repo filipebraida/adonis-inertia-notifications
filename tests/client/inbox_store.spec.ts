@@ -1592,7 +1592,7 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
     assert.equal(ctx.state().counts.unread, 4)
   })
 
-  // Final review M1: the shared prop is read after `inbox.page()`, so an arrival between
+  // the shared prop is read after `inbox.page()`, so an arrival between
   // the two is in the prop's mark and not in the rows. Fails if the hydrated rows are
   // credited with the prop's mark: the list would never reload for that arrival.
   test('hydrated rows go by the mark their page was read with, not the later prop', async ({
@@ -1690,7 +1690,7 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
 })
 
 test.group('Inbox store | counts of the same instant', () => {
-  // Final review M7: fails if counts that differ only in `visible` are taken as the
+  // Fails if counts that differ only in `visible` are taken as the
   // same (`sameCounts`) and the newer reading of the same instant is dropped.
   test('a reading of the same stamp that differs only in visible is taken', async ({ assert }) => {
     const ctx = setup({
@@ -1758,7 +1758,7 @@ test.group('Inbox store | rows back under their old id, by the visible count', (
     assert.deepEqual(d.ids(), [...three, OLD])
   })
 
-  // N1: the readings between the change elsewhere and the next poll. Fails if one of them
+  // the readings between the change elsewhere and the next poll. Fails if one of them
   // takes the higher number in silence, so that the poll finds nothing to catch up.
   test('an own read answered in between still brings the row', async ({ assert }) => {
     const d = await shown({

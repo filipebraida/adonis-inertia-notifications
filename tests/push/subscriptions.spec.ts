@@ -10,10 +10,9 @@ import type { InboxConfig, NotifiableRef, PushSubscribeRequest } from '../../src
 import { replicaBehind, setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The subscriptions of `inbox.push`, after the reference's
- * `REF/tests/PushSubscriptionTest.php:64-561` (subscribe, validation, an
- * endpoint moving between users, 20 at most, the device list), plus
- * `release` (decision 13 of Stage 5) and the person-wide scope (decision 10).
+ * The subscriptions of `inbox.push` (subscribe, validation, an endpoint moving
+ * between users, 20 at most, the device list), plus `release` and the
+ * person-wide scope.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -171,7 +170,7 @@ test.group('inbox.push | subscriptions', (group) => {
       `https://fcm.googleapis.com/fcm/send/${'x'.repeat(2048)}`,
       'fcm.googleapis.com/fcm/send/x',
       '',
-      // Task 2 review M1: a fragment would give a second row for one push
+      // a fragment would give a second row for one push
       // resource (which `release` misses), and a port would let the server
       // call an allowed host on any port. Browsers hand neither.
       'https://fcm.googleapis.com/fcm/send/x#a',
@@ -270,7 +269,7 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.lengthOf(await push.devices(me), 1)
   })
 
-  // Final review M-1: the refresh's own write is conditional on the owner,
+  // the refresh's own write is conditional on the owner,
   // so another session taking the endpoint after `refreshes()` keeps it.
   test("a refresh's save never moves a row another owner holds, nor touches the previous one", async ({
     assert,
@@ -306,7 +305,7 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.sameMembers(await idsOf(push, me), [previous.id, renewed!.id])
   })
 
-  // Final re-review N-2: what a subscribe answers is read back right after
+  // What a subscribe answers is read back right after
   // its write, and the page acts on a `null` (`subscribed: false` releases
   // the device), so the read-back runs on the write connection: a read
   // replica that has not applied the write would answer "not yours".
@@ -337,7 +336,7 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.deepEqual(replica.hidden, [])
   })
 
-  // Stage 6 final review Minor 4. Fails if `hasDevices` reads a replica: a
+  // Fails if `hasDevices` reads a replica: a
   // device subscribed within the replica's lag would get no held push.
   test('hasDevices reads the write connection, never a lagging replica', async ({ assert }) => {
     const { db, push, store } = await setup()
@@ -402,7 +401,7 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.isTrue(await push.hasDevices(sophie))
   })
 
-  // Holding the endpoint is the proof (decision 13): whoever owns it.
+  // Holding the endpoint is the proof: whoever owns it.
   test('releases an endpoint whoever owns it, by its exact hash', async ({ assert }) => {
     const { push, store } = await setup()
     const hers = await store(sophie)
@@ -501,7 +500,7 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.isTrue(await push.hasDevices(sophie))
   })
 
-  // Task 8 review, Minor 9: an account deleted takes its devices with it.
+  // an account deleted takes its devices with it.
   test('forgetOwner removes every device of the person, in every tenant, and says how many', async ({
     assert,
   }) => {
@@ -556,7 +555,7 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.deepEqual(queries, [])
   })
 
-  // Decision 10: a device is the person's, in every tenant.
+  // A device is the person's, in every tenant.
   test('a device belongs to the person in every tenant', async ({ assert }) => {
     const { push, meta } = await setup()
     await push.subscribe({ ...me, tenantId: 'acme' }, browser(), meta)
@@ -576,7 +575,7 @@ test.group('inbox.push | subscriptions', (group) => {
     assert.isNull(await push.device(me, 'not a hash'))
   })
 
-  // Task 2 review M5: the origin comes from request headers. Only an http(s)
+  // the origin comes from request headers. Only an http(s)
   // origin is kept, as the base of the links of the device's pushes; anything
   // else is stored as null (the sender then needs "push.url").
   test('keeps the origin only when it is an http(s) origin', async ({ assert }) => {
@@ -603,7 +602,7 @@ test.group('inbox.push | subscriptions', (group) => {
     }
   })
 
-  // Task 2 review M6: the row read back after the upsert is the owner's; an
+  // the row read back after the upsert is the owner's; an
   // endpoint another request moved or removed in between answers null.
   test("answers null when the row is no longer the owner's after the upsert", async ({
     assert,
@@ -633,7 +632,7 @@ test.group('inbox.push | subscriptions', (group) => {
   })
 })
 
-test.group('inbox.push | the key a device subscribed with (fix wave A, B3)', (group) => {
+test.group('inbox.push | the key a device subscribed with', (group) => {
   group.each.teardown(async () => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })

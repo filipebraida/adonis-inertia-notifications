@@ -208,7 +208,7 @@ test.group('notification hours | view', (group) => {
     assert.isTrue(view.days[1].canTurnOff)
     // Its switch says why it does nothing; the others have no reason.
     assert.equal(view.days[0].turnOffReason, 'At least one day keeps its hours.')
-    // Task 10 review m-10: a lone range is turned off by its day's switch,
+    // a lone range is turned off by its day's switch,
     // which says why; the range itself carries no reason of its own.
     assert.notProperty(view.days[0].ranges[0], 'removeReason')
     assert.isNull(view.days[1].turnOffReason)
@@ -218,7 +218,7 @@ test.group('notification hours | view', (group) => {
     )
   })
 
-  // Task 10 review m-7: fails if, while the hours are off, nothing says
+  // Fails if, while the hours are off, nothing says
   // the days below apply only once they are on.
   test('while the hours are off, a note says the days apply once they are on', ({ assert }) => {
     const monday = { monday: ['09:00-17:00'] }
@@ -233,7 +233,7 @@ test.group('notification hours | view', (group) => {
     )
   })
 
-  // Task 10 review m-8: fails if the last day with hours is judged on the
+  // Fails if the last day with hours is judged on the
   // days shown (a range being typed elsewhere) rather than the saved week
   // the store judges: its switch would look live and do nothing.
   test('the last day with hours is judged on the saved week, not on a draft', ({ assert }) => {
@@ -254,7 +254,7 @@ test.group('notification hours | view', (group) => {
     assert.isFalse(hoursView(hours({ monday: four }), { locale: 'en' }).days[0].canAdd)
   })
 
-  // Task 9 review I-1: fails if a control that does nothing has no reason
+  // Fails if a control that does nothing has no reason
   // to give (a dead control): adding at 4 ranges, without room before
   // midnight, or over a range being typed; removing the week's last range.
   test('every control that does nothing says why; the others give no reason', ({ assert }) => {
@@ -283,7 +283,7 @@ test.group('notification hours | view', (group) => {
     assert.isNull(view.days[4].turnOffReason)
   })
 
-  // Task 9 review m-2: fails if a time field is named only "From" (heard
+  // Fails if a time field is named only "From" (heard
   // 56 times in a full week), or a range has no id that a component can key on.
   test('each time field is named by its day and range; each range has an id', ({ assert }) => {
     const view = hoursView(hours({ monday: ['09:00-12:00', '13:00-17:00'] }), { locale: 'en' })
@@ -295,7 +295,7 @@ test.group('notification hours | view', (group) => {
     assert.equal(view.days[0].ranges[0].id, 'monday-0')
   })
 
-  // Task 9 review m-1: fails if the editor does not say which zone the
+  // Fails if the editor does not say which zone the
   // hours run in, or a browser zone the server refused goes unsaid.
   test('the zone the hours run in, and a browser zone the server refused', ({ assert }) => {
     const monday = hours({ monday: ['09:00-17:00'] })
@@ -321,7 +321,7 @@ test.group('notification hours | view', (group) => {
     assert.isNull(refused.error)
   })
 
-  // Task 9 review m-8: fails if the description promises that emails wait
+  // Fails if the description promises that emails wait
   // in an app without digests (they go at once there).
   test('the description says emails wait only while the app has digests', ({ assert }) => {
     const monday = hours({ monday: ['09:00-17:00'] })

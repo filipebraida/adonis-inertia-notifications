@@ -36,7 +36,7 @@ export const hours = (over: Partial<Days> = {}, enabled = false): InboxNotificat
 })
 
 /**
- * A Stage 6 table: the inbox, and email (with its own switch) as the digest
+ * A table with digests: the inbox, and email (with its own switch) as the digest
  * channel; `billing` offers both and has a frequency, `comments` only the
  * inbox (no frequency) in the `social` group, `security` is locked. The
  * notification hours are off with the week above, unless given (`null`

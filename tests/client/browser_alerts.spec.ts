@@ -767,7 +767,7 @@ test.group('browser alerts | system notifications', () => {
     assert.equal(genericTitleOf({ ...base, preview: 'generic' }), 'New notification')
   })
 
-  // Final review M-3: `push.preview: 'generic'` covers the page's own notification too.
+  // `push.preview: 'generic'` covers the page's own notification too.
   test('under a generic push preview it shows the generic title alone, no body, no avatar', async ({
     assert,
   }) => {
@@ -993,7 +993,7 @@ test.group('browser alerts | sound', () => {
   })
 })
 
-test.group('browser alerts | teardown (fix round 1)', () => {
+test.group('browser alerts | teardown', () => {
   // A tab whose alerts were turned off must not steal the lock when it is shown again.
   test('a tab that turned its alerts off and is shown again leaves the lock alone', async ({
     assert,
@@ -1171,7 +1171,7 @@ console.log(JSON.stringify({ window: typeof window, document: typeof document, h
   })
 })
 
-test.group('browser alerts | clicks and closing (fix round 1)', () => {
+test.group('browser alerts | clicks and closing', () => {
   test('a click still opens the item when the browser fired close before it', async ({
     assert,
   }) => {
@@ -1264,7 +1264,7 @@ test.group('browser alerts | clicks and closing (fix round 1)', () => {
   })
 })
 
-test.group('browser alerts | one instance per window (fix round 1)', () => {
+test.group('browser alerts | one instance per window', () => {
   test('a second instance replaces the first: the title never grows', async ({ assert }) => {
     const b = browser()
     const observers = new Set<() => void>()
@@ -1299,7 +1299,7 @@ test.group('browser alerts | one instance per window (fix round 1)', () => {
   })
 })
 
-test.group('browser alerts | sound window (fix round 1)', () => {
+test.group('browser alerts | sound window', () => {
   test('a sound the browser refused does not use the window up', async ({ assert }) => {
     const b = browser()
     const t = b.tab({ sound: '/ping.mp3' })
@@ -1390,7 +1390,7 @@ test.group('browser alerts | sound window (fix round 1)', () => {
 })
 
 /**
- * Election sequences of fix round 2, run on the fake Web Locks with the
+ * Election sequences, run on the fake Web Locks with the
  * fake channel, and again on Node's own LockManager and BroadcastChannel.
  */
 /** Elections a test started, stopped after it even when an assertion fails. */
@@ -1411,7 +1411,7 @@ function runtimes() {
   ]
 }
 
-test.group('browser alerts | the holder is a visible tab (fix round 2)', (group) => {
+test.group('browser alerts | the holder is a visible tab', (group) => {
   // A failed assertion must not leave two tabs stealing from each other.
   group.each.teardown(() => {
     for (const election of running) election.stop()
@@ -1617,7 +1617,7 @@ test.group('browser alerts | the holder is a visible tab (fix round 2)', (group)
   })
 })
 
-test.group('browser alerts | fix round 2', () => {
+test.group('browser alerts | closing notifications on item changes', () => {
   test('completing an action item closes its system notification', async ({ assert }) => {
     const b = browser()
     const t = b.tab({ desktopNotifications: true })
@@ -1689,7 +1689,7 @@ test.group('browser alerts | fix round 2', () => {
   })
 })
 
-test.group('browser alerts | re-review 2', () => {
+test.group('browser alerts | user switch and alerts turned off', () => {
   test('alerts turned off, then a user switch: a dismissed notification’s click opens nothing', async ({
     assert,
   }) => {
@@ -1724,7 +1724,7 @@ test.group('browser alerts | re-review 2', () => {
   })
 })
 
-test.group('browser alerts | through the push worker (decision 6 of Stage 5)', () => {
+test.group('browser alerts | through the push worker', () => {
   /** The push worker's registration: what it shows, and the tags the alerts looked up. */
   function workerRegistration() {
     const shown: Array<{
@@ -1892,7 +1892,7 @@ test.group('browser alerts | through the push worker (decision 6 of Stage 5)', (
   })
 })
 
-test.group('browser alerts | fix round 1 of Task 6', () => {
+test.group('browser alerts | notifications shown across a user switch', () => {
   /** A worker registration whose `showNotification` waits for the test. */
   function slowRegistration() {
     const shown: Array<{ tag: string; data: unknown; closed: boolean; close(): void }> = []
@@ -1919,7 +1919,7 @@ test.group('browser alerts | fix round 1 of Task 6', () => {
     return registration
   }
 
-  // M3: a user switch while the registration shows it.
+  // a user switch while the registration shows it.
   test('a notification still being shown when the user switches is closed once it shows', async ({
     assert,
   }) => {
@@ -1967,7 +1967,7 @@ test.group('browser alerts | fix round 1 of Task 6', () => {
     assert.isTrue(registration.shown[0].closed)
   })
 
-  // M4: by the item, never by the thread's tag.
+  // by the item, never by the thread's tag.
   test('two notifications of one thread: reading the older one leaves the newer one', async ({
     assert,
   }) => {
@@ -1989,7 +1989,7 @@ test.group('browser alerts | fix round 1 of Task 6', () => {
   })
 })
 
-test.group('browser alerts | announcements (Task 5 review m-6)', () => {
+test.group('browser alerts | announcements', () => {
   const ANN = '0192f1c0-7a3b-7c1e-9d4f-000000000005'
   const ANN2 = '0192f1c0-7a3b-7c1e-9d4f-000000000006'
 

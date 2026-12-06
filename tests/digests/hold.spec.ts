@@ -27,12 +27,10 @@ import {
 } from './hold_app.js'
 
 /**
- * Holding a mail on send (Task 5 of Stage 6), after the reference's
- * `REF/src/Listeners/HoldForDigest.php`, `REF/src/Digest.php:78-104` and
- * `REF/tests/DigestTest.php:1-140,260,638`: `withInboxRules()` keeps the
- * mail of a category received in a digest, or of a person paused or
- * outside their notification hours, in `inbox_digest_items`, while the
- * inbox stores the notification at once under the send's id.
+ * Holding a mail on send: `withInboxRules()` keeps the mail of a category
+ * received in a digest, or of a person paused or outside their notification
+ * hours, in `inbox_digest_items`, while the inbox stores the notification at
+ * once under the send's id.
  */
 
 const UTC_SCHEDULE = { time: '08:00', weekday: 'monday' as const }
@@ -146,7 +144,7 @@ test.group('hold | the decision', () => {
     )
   })
 
-  // Review Focus 5: pause, hours and digest together.
+  // Pause, hours and digest together.
   test('a pause that ends outside the hours, with and without a digest', async ({ assert }) => {
     const base = {
       pausedUntil: '2027-01-13T23:30:00Z',
@@ -365,7 +363,7 @@ test.group('hold | on send', (group) => {
     })
   })
 
-  // Review Focus 5: pause, hours and a digest on one send.
+  // Pause, hours and a digest on one send.
   test('pause, hours and digest together', async ({ assert }) => {
     const { facteur, manager, items, mail, hoursOn, pauseUntil } = await holdApp()
     await hoursOn()
@@ -512,12 +510,12 @@ test.group('hold | on send', (group) => {
   })
 })
 
-// Final review I-3. On MySQL a deadlock rolls back the victim's whole
+// On MySQL a deadlock rolls back the victim's whole
 // transaction, savepoints included: a hold or a mark that meets one in the
 // app's transaction must not fail open (the mail sent at once while the
 // app's transaction is gone), it must reach the app. Simulated with the
 // driver's error: the lock order itself is MySQL's (verified by reading).
-test.group('hold | a deadlock in the app transaction (final review I-3)', (group) => {
+test.group('hold | a deadlock in the app transaction', (group) => {
   group.each.teardown(closeHoldApps)
 
   const mysqlDeadlock = () =>
@@ -596,10 +594,10 @@ test.group('hold | a deadlock in the app transaction (final review I-3)', (group
   })
 })
 
-// Final review Minor 4. Fails if the hold decision, or the quiet arrival,
+// Fails if the hold decision, or the quiet arrival,
 // is read from a replica that has not seen the save: a send right after a
 // frequency save or a pause would mail at once, or arrive with sound.
-test.group('hold | read on the primary (final review Minor 4)', (group) => {
+test.group('hold | read on the primary', (group) => {
   group.each.teardown(closeHoldApps)
 
   test('a frequency saved or a pause just begun hold the mail, whatever the replica says', async ({
@@ -632,7 +630,7 @@ test.group('hold | read on the primary (final review Minor 4)', (group) => {
   })
 })
 
-test.group('hold | whether the inbox row was stored (Task 4 review I-1)', (group) => {
+test.group('hold | whether the inbox row was stored', (group) => {
   group.each.teardown(closeHoldApps)
 
   // Fails if an item whose row was stored is not marked, whichever channel
@@ -688,7 +686,7 @@ test.group('hold | whether the inbox row was stored (Task 4 review I-1)', (group
     )
   })
 
-  // Stage 7 Task 4, carried item (a): the race behind the Postgres flake of
+  // The race behind the Postgres flake of
   // unless_read.spec.ts. The hold reads "no row yet", then store() writes
   // the row and marks (no item yet: zero rows), then the hold inserts.
   // Fails if the item is then born unmarked: its row, removed afterwards,
@@ -849,7 +847,7 @@ test.group('hold | what is never held', (group) => {
     return made
   }
 
-  // Review Focus 4: a locked category.
+  // A locked category.
   test('a locked category', async ({ assert }) => {
     const { facteur, mail, items } = await daily()
     await facteur.notification(InvoicePaid).params({ category: 'account' }).to(member).send()
@@ -857,7 +855,7 @@ test.group('hold | what is never held', (group) => {
     assert.lengthOf(await items(), 0)
   })
 
-  // Review Focus 4: Facteur's critical.
+  // Facteur's critical.
   test('a critical class', async ({ assert }) => {
     const { facteur, mail, items } = await daily()
     await facteur.notification(CardDeclined).params({}).to(member).send()
@@ -865,7 +863,7 @@ test.group('hold | what is never held', (group) => {
     assert.lengthOf(await items(), 0)
   })
 
-  // Review Focus 4: a class without the mixin (decision 2).
+  // A class without the mixin.
   test('a class without withInboxRules()', async ({ assert }) => {
     const { facteur, mail, items, rows } = await daily()
     await facteur.notification(InvoicePaidWithoutRules).params({}).to(member).send()
@@ -874,7 +872,7 @@ test.group('hold | what is never held', (group) => {
     assert.lengthOf(await rows(), 1)
   })
 
-  // Review Focus 4: a class without an inbox message (decision 9).
+  // A class without an inbox message.
   test('a class without an inbox message, or whose builder answers null', async ({ assert }) => {
     const { facteur, mail, items } = await daily()
     await facteur.notification(MailOnly).params({}).to(member).send()
@@ -883,7 +881,7 @@ test.group('hold | what is never held', (group) => {
     assert.lengthOf(await items(), 0)
   })
 
-  // Review Focus 4: a repeated once() is skipped whole, not held.
+  // A repeated once() is skipped whole, not held.
   test('a repeated once()', async ({ assert }) => {
     const { facteur, mail, items } = await daily()
     await facteur.notification(InvoicePaid).params({ once: 'trial-7' }).to(member).send()
@@ -892,7 +890,7 @@ test.group('hold | what is never held', (group) => {
     assert.lengthOf(await items(), 1)
   })
 
-  // Review Focus 4: a muted thread is skipped whole, not held.
+  // A muted thread is skipped whole, not held.
   test('a muted thread', async ({ assert }) => {
     const { facteur, manager, mail, items } = await daily()
     await manager.mute(me, 'invoices')
@@ -927,7 +925,7 @@ test.group('hold | what is never held', (group) => {
     assert.lengthOf(await rows(), 1)
   })
 
-  // Off = zero cost (decision 3): without digests, nothing is read or written for holding.
+  // Off = zero cost: without digests, nothing is read or written for holding.
   test('without digests the mail goes out during a pause, and nothing new is read', async ({
     assert,
   }) => {
@@ -944,14 +942,14 @@ test.group('hold | what is never held', (group) => {
     const [row] = await rows()
     assert.isTrue(row.quiet)
     assert.isFalse(sql.some((statement) => statement.includes('inbox_digest_items')))
-    // The Stage 5 reads: the choices (no settings), then the pause.
+    // The preference reads: the choices (no settings), then the pause.
     const reads = sql.filter((statement) => statement.includes('inbox_preferences'))
     assert.lengthOf(reads, 2)
     assert.notInclude(reads[0], 'settings')
   })
 })
 
-test.group('hold | a pause and the hours hold every category (Task 5 review I-1)', (group) => {
+test.group('hold | a pause and the hours hold every category', (group) => {
   group.each.teardown(closeHoldApps)
 
   /** `chat` is in the table but offers only the inbox column. */
@@ -960,7 +958,7 @@ test.group('hold | a pause and the hours hold every category (Task 5 review I-1)
     categories: { ...HOLD.categories, chat: { label: 'Chat', channels: ['inbox'] } },
   }
 
-  // Fails if a send without a category mails during a pause (decision 11).
+  // Fails if a send without a category mails during a pause.
   test('no category: the mail waits for the end of the pause', async ({ assert }) => {
     const { facteur, items, mail, pauseUntil } = await holdApp(WITH_CHAT)
     await pauseUntil('2027-01-13T12:00:00Z')
@@ -1033,7 +1031,7 @@ test.group('hold | a pause and the hours hold every category (Task 5 review I-1)
   })
 })
 
-test.group('hold | the zone is asked only for a held channel (Task 5 review m-8)', (group) => {
+test.group('hold | the zone is asked only for a held channel', (group) => {
   group.each.teardown(closeHoldApps)
 
   // Fails if the app's zone hook runs for a daily category whose mail is off.
@@ -1059,7 +1057,7 @@ test.group('hold | the zone is asked only for a held channel (Task 5 review m-8)
   })
 })
 
-test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
+test.group('hold | a class that opts out', (group) => {
   group.each.teardown(closeHoldApps)
 
   /** Sent with its own mail target through `.via()`: its mail must never wait. */
@@ -1104,7 +1102,7 @@ test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
     assert.lengthOf(await rows(), 1)
   })
 
-  // Final review, ruling on Task 5 I-2. Fails if a holding class sent with
+  // Fails if a holding class sent with
   // its own mail target through `.via()` holds that mail: it would go, in
   // the owner's digest, to the owner's own address, and the address named
   // would get nothing. Facteur's "sending" event names the target.
@@ -1145,7 +1143,7 @@ test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
     assert.lengthOf(await items(), 3)
   })
 
-  // Re-review Minor 2. Fails if clearing the emitter's listeners (a test
+  // Fails if clearing the emitter's listeners (a test
   // teardown, say) turns the `.via()` detection off for good: the next
   // send with its own mail target would be held for the owner's address.
   test('the .via() mail target is still seen after the emitter is cleared', async ({ assert }) => {
@@ -1209,7 +1207,7 @@ test.group('hold | a class that opts out (Task 5 review I-2)', (group) => {
   })
 })
 
-test.group('hold | the row of a send that got a fresh id (Task 5 review m-2)', (group) => {
+test.group('hold | the row of a send that got a fresh id', (group) => {
   group.each.teardown(closeHoldApps)
 
   const marked = (id: string, build: (m: InboxMessage) => InboxMessage) =>
@@ -1257,7 +1255,7 @@ test.group('hold | the row of a send that got a fresh id (Task 5 review m-2)', (
   })
 })
 
-test.group('hold | the stamps follow the manager clock (Task 5 review m-10)', (group) => {
+test.group('hold | the stamps follow the manager clock', (group) => {
   group.each.teardown(closeHoldApps)
 
   // Fails if a row stored under a send id is stamped with the real clock

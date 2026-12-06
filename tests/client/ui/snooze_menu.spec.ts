@@ -196,7 +196,7 @@ test.group('createSnoozeMenu', (group) => {
     assert.strictEqual(document.activeElement, t.button)
   })
 
-  // Task 1 review m3: the selection bar's owner moves the focus in
+  // the selection bar's owner moves the focus in
   // `onDone`; a stop on the button first would announce a stale state.
   test('focusOnChoose false: a choice leaves the focus where it is, for the owner to move', ({
     assert,
@@ -217,7 +217,7 @@ test.group('createSnoozeMenu', (group) => {
     assert.strictEqual(document.activeElement, t.button)
   })
 
-  // Task 1 review m7: a layer that lags behind a close catches up.
+  // a layer that lags behind a close catches up.
   test('close() when already closed reports the same state again', ({ assert }) => {
     const t = make()
     t.menu.toggle()

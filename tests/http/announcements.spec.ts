@@ -11,10 +11,9 @@ import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { DIALECT, replicaBehind, setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The routes that read announcements (Stage 7, Task 2): the list and
+ * The routes that read announcements: the list and
  * `GET /:id`, which finds an announcement the person sees and says
- * whether its alerts are quiet now (decision 6), after the reference's
- * `REF/src/Concerns/ReadsInboxWithSummary.php:59-61`.
+ * whether its alerts are quiet now.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -242,12 +241,11 @@ test.group('HTTP | announcements', (group) => {
 })
 
 /**
- * The routes that act on an announcement (Stage 7, Task 3): each action
+ * The routes that act on an announcement: each action
  * route takes an announcement id the person sees, writes their state and
  * answers the change like a notification's; complete, mute and unmute
- * answer 404 (decision 8), and so does every route for an announcement
- * they do not see (decision 20). After the reference's
- * `REF/src/Concerns/RunsBatchActions.php:76,123-127`.
+ * answer 404, and so does every route for an announcement
+ * they do not see.
  */
 test.group('HTTP | acting on announcements', (group) => {
   group.each.teardown(async () => {
@@ -285,7 +283,7 @@ test.group('HTTP | acting on announcements', (group) => {
     assert.deepEqual(again.body.change.ids, [])
   })
 
-  // Stage 7, Task 5. Fails if the list sends an ended snooze: the client
+  // Fails if the list sends an ended snooze: the client
   // would hold the announcement as snoozed in the inbox list.
   test('an ended snooze is not sent: the announcement is back, unsnoozed', async ({ assert }) => {
     const { get, post, publish, setNow } = await setup(CONFIG, { realClock: true })
@@ -431,7 +429,7 @@ test.group('HTTP | acting on announcements', (group) => {
   }).skip(DIALECT === 'sqlite', 'SQLite runs one writer: the withdrawal would wait for the action')
 })
 
-test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
+test.group('HTTP | acting on announcements, concurrency and scopes', (group) => {
   group.each.teardown(async () => {
     for (const server of servers.splice(0)) server.close()
     for (const app of apps.splice(0)) await teardownApp(app)
@@ -451,7 +449,7 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     return queries
   }
 
-  // m-5. Fails if opening a notification reads the announcements' scope for nothing.
+  // Fails if opening a notification reads the announcements' scope for nothing.
   test('open of a notification reads nothing of the announcements', async ({ assert }) => {
     const { db, get, publish, notify } = await setup()
     await publish('live')
@@ -461,7 +459,7 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     assert.notInclude(sql.join('\n'), 'inbox_announcement')
   })
 
-  // m-7. Fails if snooze or /seen/items reach an announcement the person does not see.
+  // Fails if snooze or /seen/items reach an announcement the person does not see.
   test('snooze and /seen/items leave an announcement I do not see alone', async ({ assert }) => {
     const { post, publish, states } = await setup()
     const forAdmins = await publish('admins', { audience: 'admins' })
@@ -476,7 +474,7 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     assert.lengthOf(await states(), 0)
   })
 
-  // m-7. Fails if two actions at once on the same announcements error out
+  // Fails if two actions at once on the same announcements error out
   // (a duplicate key, a deadlock) or leave more than one state row each.
   test('actions at once on the same announcements: one state row each, no error', async ({
     assert,
@@ -498,8 +496,8 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     for (const row of rows) assert.isNotNull(row.read_at)
   })
 
-  // m-8. Fails if a failing scope read fails an action on a notification.
-  // Final re-review m-5: an announcement is then a 503, not a 404 (which
+  // Fails if a failing scope read fails an action on a notification.
+  // an announcement is then a 503, not a 404 (which
   // the client takes as "gone" and drops), and so is its GET /:id.
   test('a scope read that fails: a notification is still acted on, an announcement is a 503, logged once', async ({
     assert,
@@ -527,7 +525,7 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     assert.notInclude(JSON.stringify(failures), 'live')
   })
 
-  // Final re-review m-5. Fails if an audience that could not answer (it
+  // Fails if an audience that could not answer (it
   // threw, or timed out) is taken as "not for you": the action and the
   // client's read again answered 404, the row left the lists and "Remove"
   // counted as done though nothing was written. A definite `false` stays
@@ -565,7 +563,7 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     assert.lengthOf(await states(), 0)
   })
 
-  // Final re-review 2, m-2. Fails if an id that is a definite "no" (ended,
+  // Fails if an id that is a definite "no" (ended,
   // half withdrawn, removed by the person, its category switched off)
   // answers 503 while its audience fails: only one the person might see is
   // undecided. The client took the 503 as a failure and kept the row.
@@ -622,7 +620,7 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
     }
   })
 
-  // m-9. Fails if an action looks the announcement up on a replica that
+  // Fails if an action looks the announcement up on a replica that
   // has not seen it yet: published a moment ago, it would answer 404.
   test('an action reads the scope and the announcement on the primary', async ({ assert }) => {
     const { db, post, publish, states } = await setup()
@@ -642,13 +640,13 @@ test.group('HTTP | acting on announcements (Task 3 review)', (group) => {
   })
 })
 
-test.group('HTTP | GET /:id right after a write (Task 4 review m-2, m-3)', (group) => {
+test.group('HTTP | GET /:id right after a write', (group) => {
   group.each.teardown(async () => {
     for (const server of servers.splice(0)) server.close()
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
-  // m-2. Fails if the fetch a realtime message triggers reads the scope or
+  // Fails if the fetch a realtime message triggers reads the scope or
   // the announcement on a replica that has not replayed the publish yet: the
   // tab would take the 404 as "not for me" and drop it for good.
   test('an announcement is read on the primary', async ({ assert }) => {
@@ -664,7 +662,7 @@ test.group('HTTP | GET /:id right after a write (Task 4 review m-2, m-3)', (grou
     }
   })
 
-  // m-2. Fails if the plain notification path pays a read on the primary.
+  // Fails if the plain notification path pays a read on the primary.
   test('a notification asks for no write connection', async ({ assert }) => {
     const { db, get, notify, publish } = await setup()
     await publish('live')
@@ -684,7 +682,7 @@ test.group('HTTP | GET /:id right after a write (Task 4 review m-2, m-3)', (grou
     }
   })
 
-  // m-4. Fails if `open` of an unknown id builds a write client while
+  // Fails if `open` of an unknown id builds a write client while
   // announcements are off (nothing to read there).
   test('open of an unknown id with announcements off asks for no write connection', async ({
     assert,
@@ -705,7 +703,7 @@ test.group('HTTP | GET /:id right after a write (Task 4 review m-2, m-3)', (grou
     }
   })
 
-  // m-3. Fails if an edit that moves an announcement to another tenant
+  // Fails if an edit that moves an announcement to another tenant
   // still answers the old tenant's people (who are told on their channel
   // exactly so they fetch it and drop it).
   test('moved to another tenant: a 404 to the old one, found in the new one', async ({
@@ -723,15 +721,15 @@ test.group('HTTP | GET /:id right after a write (Task 4 review m-2, m-3)', (grou
   })
 })
 
-test.group('HTTP | GET /:id builds one scope (Task 5 review I-1, m-1)', (group) => {
+test.group('HTTP | GET /:id builds one scope', (group) => {
   group.each.teardown(async () => {
     for (const server of servers.splice(0)) server.close()
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
-  // I-1. Fails if the fetch every open tab makes within a second of a
+  // Fails if the fetch every open tab makes within a second of a
   // publish runs an audience's predicate, or reads the preferences, twice
-  // (decision 19: one scope per entry point).
+  // (one scope per entry point).
   test('an announcement fetch calls each audience once and reads the preferences once', async ({
     assert,
   }) => {
@@ -773,7 +771,7 @@ test.group('HTTP | GET /:id builds one scope (Task 5 review I-1, m-1)', (group) 
     assert.lengthOf(reads, 1)
   })
 
-  // m-1. Fails if the counts answered with an announcement found on the
+  // Fails if the counts answered with an announcement found on the
   // primary are read on a replica that may not have it yet (the bell one
   // too low): they are read again on the primary.
   test('an announcement found on the primary is counted on the primary', async ({ assert }) => {
@@ -792,7 +790,7 @@ test.group('HTTP | GET /:id builds one scope (Task 5 review I-1, m-1)', (group) 
     assert.equal(res.body.counts.unread, 2)
   })
 
-  // Task 6 review m-8. Fails if the counts are read on the replica first,
+  // Fails if the counts are read on the replica first,
   // then thrown away for the primary's: the fetch every open tab makes
   // within the spread of a broadcast pays one counts read, not two.
   test('an announcement fetch reads the counts once', async ({ assert }) => {
@@ -810,7 +808,7 @@ test.group('HTTP | GET /:id builds one scope (Task 5 review I-1, m-1)', (group) 
     assert.equal(res.body.counts.unread, 1)
   })
 
-  // Task 6 review m-7. Fails if the preferences read on a replica that has
+  // Fails if the preferences read on a replica that has
   // not replayed a switch-off decide what the primary's scope shows.
   test('the preferences of an announcement fetch are read on the primary', async ({ assert }) => {
     const { db, get, publish } = await setup({
@@ -841,7 +839,7 @@ test.group('HTTP | GET /:id builds one scope (Task 5 review I-1, m-1)', (group) 
     }
   })
 
-  // Final review A, m-8. Fails if `GET /:id` of a notification whose snooze
+  // Fails if `GET /:id` of a notification whose snooze
   // is still running looks it up twice (only a due snooze can be woken by
   // the counts read): with announcements off, it costs what it did before
   // them, the same statements as a notification without a snooze.

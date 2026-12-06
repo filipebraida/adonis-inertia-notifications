@@ -267,7 +267,7 @@ test.group('the push service worker', () => {
     assert.notMatch(source, /^\s*(import|export)\b/m)
   })
 
-  // Fix round 1, M2: one rejected step never ends with nothing shown.
+  // One rejected step never ends with nothing shown.
   const shownTitles = (self: ReturnType<typeof worker>['self']) =>
     self.registration.showNotification.calls.map(({ args }) => args[0])
 
@@ -358,7 +358,7 @@ test.group('the push service worker', () => {
     ])
   })
 
-  // Fix round 1, M1: only a link of the worker's own origin is visited or opened.
+  // Only a link of the worker's own origin is visited or opened.
   test('a link of another origin opens the site root instead, in a window or a new one', async ({
     assert,
   }) => {
@@ -379,7 +379,7 @@ test.group('the push service worker', () => {
     assert.deepEqual(none.self.clients.openWindow.calls[0].args, ['https://app.acme.test/'])
   })
 
-  // Fix wave A, A3: the last resort names the site and replaces itself.
+  // The last resort names the site and replaces itself.
   test('the last-resort notification: the site’s hostname, under one fixed tag', async ({
     assert,
   }) => {
@@ -433,7 +433,7 @@ test.group('the push service worker', () => {
     )
   })
 
-  // Fix wave A, A5: a same-origin link carrying a user name or password is refused.
+  // A same-origin link carrying a user name or password is refused.
   test('a link of this origin with a user name or a password opens the site root', async ({
     assert,
   }) => {

@@ -135,7 +135,7 @@ function teardown() {
 }
 
 function editorScenarios(fw: Framework) {
-  // Task 6 review m2: fails if a field that sends only `change` (a picker
+  // Fails if a field that sends only `change` (a picker
   // that commits that way) is not an edit, or if the `change` a browser
   // sends after the `input` of the same value saves (or waits) again.
   test(`${fw.name}: a time field that sends only change is saved; the change after an input adds nothing`, async ({
@@ -261,13 +261,13 @@ function editorScenarios(fw: Framework) {
     assert.deepEqual(hoursBody(posts()[1].req.data), { enabled: false })
   })
 
-  // Task 9 review I-1: fails if the switch over an empty week does nothing
+  // Fails if the switch over an empty week does nothing
   // without saying why (the server would refuse it).
   test(`${fw.name}: an empty week while off: the switch says why it cannot turn on`, async ({
     assert,
   }) => {
     // What the editor asks the store: the store refuses this change too, so
-    // only a spy shows the editor itself does not ask (Task 11).
+    // only a spy shows the editor itself does not ask.
     const asked: unknown[] = []
     const { main, posts } = await editor(
       fw,
@@ -381,7 +381,7 @@ function editorScenarios(fw: Framework) {
     assert.strictEqual(document.activeElement, add('monday'))
   })
 
-  // Task 10 review m-9: fails if the focus after removing a middle range
+  // Fails if the focus after removing a middle range
   // does not go to the remove button now in its place.
   test(`${fw.name}: removing a middle range of three: the focus on the remove now in its place`, async ({
     assert,
@@ -399,7 +399,7 @@ function editorScenarios(fw: Framework) {
     assert.equal(removes('monday')[1].getAttribute('aria-label'), 'Remove 12:00 to 13:00 on Monday')
   })
 
-  // Task 10 review m-9: fails if the typed order outlives the focus leaving
+  // Fails if the typed order outlives the focus leaving
   // the day (the server's order never shows), is lost while the focus moves
   // within the day, or a range being typed is lost when the focus leaves.
   test(`${fw.name}: the typed order holds while the focus is in the day, the saved one once it leaves`, async ({
@@ -525,7 +525,7 @@ function editorScenarios(fw: Framework) {
     assert.lengthOf(starts('monday'), 1)
   })
 
-  // Task 10 review m-1, m-9: fails if the refusal of a day that is off is
+  // Fails if the refusal of a day that is off is
   // shown but tied to no control (its switch is the only one there).
   test(`${fw.name}: a refused day left off: its error is its switch’s description`, async ({
     assert,
@@ -542,7 +542,7 @@ function editorScenarios(fw: Framework) {
     assert.include(describedBy(daySwitch('saturday')), error.textContent)
   })
 
-  // Task 10 review m-1, m-9: fails if the editor's own error (hours on over
+  // Fails if the editor's own error (hours on over
   // an empty week) or a refused browser zone is not rendered, announced and
   // tied to the hours switch.
   test(`${fw.name}: the editor error and a refused zone: shown, announced, the switch’s description`, async ({
@@ -584,7 +584,7 @@ function editorScenarios(fw: Framework) {
     assert.include(describedBy(main()), zone.textContent)
   })
 
-  // Task 10 review m-7: fails if, while the hours are off, nothing on the
+  // Fails if, while the hours are off, nothing on the
   // editor says the days below apply only once they are on.
   test(`${fw.name}: while off, the editor says its days apply once the hours are on`, async ({
     assert,
@@ -601,7 +601,7 @@ function editorScenarios(fw: Framework) {
     assert.isNull($('[data-inbox-hours-off-note]'))
   })
 
-  // Task 10 review m-8: fails if the last saved day's switch looks live
+  // Fails if the last saved day's switch looks live
   // because another day shows a range being typed that the store never
   // saved (a click would then do nothing).
   test(`${fw.name}: the last saved day with hours stays disabled while another day is a draft`, async ({
@@ -625,7 +625,7 @@ function editorScenarios(fw: Framework) {
     assert.deepEqual(describedBy(daySwitch('monday')), ['At least one day keeps its hours.'])
   })
 
-  // Task 10 review I-2: fails if a typed range the server refused (or a
+  // Fails if a typed range the server refused (or a
   // save that failed) keeps showing while the focus stays in its day, is
   // sent again with the next edit, or goes back without a word.
   test(`${fw.name}: a typed range that is refused or fails goes back at once, said by its day`, async ({
@@ -666,10 +666,9 @@ function editorScenarios(fw: Framework) {
     assert.isNull(error())
   })
 
-  // Task 12 review M-8: fails if a day switch whose save fails is told
+  // Fails if a day switch whose save fails is told
   // twice (the store's onFailure once, one error toast under its stable id).
-  // GREEN from the start: the real kit page also shows one toast (Task 13,
-  // X6a), and the story that showed two passes with exactly one.
+  // The real kit page also shows one toast, and the story that showed two passes with exactly one.
   test(`${fw.name}: a day switch whose save fails: back, one error toast`, async ({ assert }) => {
     const { client, daySwitch, posts } = await editor(fw, digestTable())
     await fw.act(async () => fireEvent.click(daySwitch('saturday')))
@@ -684,7 +683,7 @@ function editorScenarios(fw: Framework) {
     )
   })
 
-  // Task 9 review m-1: fails if the editor does not say the zone the hours
+  // Fails if the editor does not say the zone the hours
   // run in, or a browser zone the server refused.
   test(`${fw.name}: the zone the hours run in`, async ({ assert }) => {
     const { $ } = await editor(fw, { ...digestTable(), timezone: 'America/Sao_Paulo' })
@@ -771,7 +770,7 @@ function editorScenarios(fw: Framework) {
     assert.equal(add('monday').textContent, 'Add hours')
   })
 
-  // Final review B, m-1: fails if every value a typed field passes through
+  // Fails if every value a typed field passes through
   // is saved (an end of "17" passing through 01:00, a range past midnight),
   // instead of the value the user stops on, or if leaving the day or the
   // page loses the last one.
@@ -806,7 +805,7 @@ function editorScenarios(fw: Framework) {
     assert.lengthOf(posts(), 2)
   })
 
-  // Final review B, m-1: fails if a typed time waiting for its pause is
+  // Fails if a typed time waiting for its pause is
   // lost when the editor unmounts (the user navigates away).
   test(`${fw.name}: a typed time still waiting is saved when the editor unmounts`, async ({
     assert,
@@ -819,7 +818,7 @@ function editorScenarios(fw: Framework) {
     assert.deepEqual(hoursBody(posts()[0].req.data), { days: { monday: ['09:00-16:00'] } })
   })
 
-  // Re-review Minor 6: fails if a typed time waiting for its pause is lost
+  // Fails if a typed time waiting for its pause is lost
   // when the page goes away without a React unmount (a closed tab, a
   // reload, a plain link): sent on `pagehide`, and when the page is hidden.
   test(`${fw.name}: a typed time still waiting is saved when the page is hidden or left`, async ({
@@ -854,7 +853,7 @@ function editorScenarios(fw: Framework) {
     assert.lengthOf(posts(), 2)
   })
 
-  // Final review B, m-1: fails if a valid value typed on the way to an
+  // Fails if a valid value typed on the way to an
   // invalid one is saved after the pause (only the last value counts).
   test(`${fw.name}: a typed time that ends invalid sends nothing`, async ({ assert }) => {
     const { ends, posts } = await editor(fw, digestTable())
@@ -864,7 +863,7 @@ function editorScenarios(fw: Framework) {
     assert.lengthOf(posts(), 0)
   })
 
-  // Final review B, m-2: fails if the switch's description (what the hours
+  // Fails if the switch's description (what the hours
   // do) is tied to nothing, so a screen reader hears only its name.
   test(`${fw.name}: the switch is described by what the hours do`, async ({ assert }) => {
     const { main } = await editor(fw, digestTable())
@@ -874,7 +873,7 @@ function editorScenarios(fw: Framework) {
     )
   })
 
-  // Final review B, m-3: fails if a day says "could not be saved" because
+  // Fails if a day says "could not be saved" because
   // the table was read again with another device's change of that day,
   // while nothing of this editor failed.
   test(`${fw.name}: a day changed elsewhere and read again is shown without an error`, async ({
@@ -902,7 +901,7 @@ function editorScenarios(fw: Framework) {
     assert.isNull(day('monday').querySelector('[data-inbox-hours-day-error]'))
   })
 
-  // Final review B, m-12: fails if the window losing the focus (alt-tab)
+  // Fails if the window losing the focus (alt-tab)
   // counts as leaving the day, re-sorting the ranges under the field the
   // focus comes back to.
   test(`${fw.name}: the window losing the focus keeps the typed order`, async ({
@@ -933,7 +932,7 @@ function editorScenarios(fw: Framework) {
     )
   })
 
-  // Final review B, m-9: fails if a standalone editor whose first load
+  // Fails if a standalone editor whose first load
   // failed leaves the page blank, with no word and no way to try again.
   test(`${fw.name}: standalone, a failed first load says so, with a retry`, async ({ assert }) => {
     const booted = await boot(fw)

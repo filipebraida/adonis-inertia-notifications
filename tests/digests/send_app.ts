@@ -8,7 +8,7 @@ import type { InboxConfig, InboxDigest, InboxDigestSent, NotifiableRef } from '.
 import { holdApp } from './hold_app.js'
 
 /**
- * A booted app for the tests of the sender (Task 6 of Stage 6): the hold
+ * A booted app for the tests of the sender: the hold
  * app's Facteur (the inbox and a `TestChannel('mail')`) handed to
  * `inbox.digests`, people 1 to 4 as notifiables, and a digest class that
  * hands the mail channel its digest along with the mail.

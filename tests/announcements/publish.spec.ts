@@ -12,11 +12,8 @@ import type { AnnouncementMessage } from '../../src/wire.js'
 import { DIALECT, setupApp, teardownApp } from '../helpers.js'
 
 /**
- * Publishing, editing and withdrawing an announcement (Stage 7, Task 1),
- * after the reference's `REF/src/Announcement.php:84-382` and the
- * publishing tests of `REF/tests/AnnouncementTest.php` (an audience that
- * is not defined, a parameter with a comma, an action with a result). The
- * reference has no edit nor withdrawal in its API (decision 9 adds them).
+ * Publishing, editing and withdrawing an announcement (an audience that is not
+ * defined, a parameter with a comma, an action with a result).
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -152,7 +149,7 @@ test.group('announcements | publish', (group) => {
     const expiresAt = new Date(T0 + 3 * 86_400_000)
     const announcement = await manager.announcements.publish(InboxMessage.make('hello'), {
       audience: ['role', 'admin', 'owner'],
-      // Final review B, m-11: `tenantId`, as everywhere else in the package.
+      // `tenantId`, as everywhere else in the package.
       tenantId: 42,
       expiresAt,
       key: 'maintenance-2027-03',
@@ -225,7 +222,7 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(await rows(), 1)
   })
 
-  // Task 6 review m-10. Fails if an end past the year 9999 reaches the
+  // Fails if an end past the year 9999 reaches the
   // database: a DATETIME refuses it there with a raw driver error.
   test('refuses an end after the year 9999, on publish and update', async ({ assert }) => {
     const { manager, rows } = await setup()
@@ -307,7 +304,7 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(await rows(), 0)
   })
 
-  // Final review A, m-4. Fails if an empty key (an optional form field
+  // Fails if an empty key (an optional form field
   // posted as '') is stored: every later publish with it would answer the
   // first one, silently.
   test('refuses an empty or blank key, writing nothing', async ({ assert }) => {
@@ -323,7 +320,7 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(announced, 0)
   })
 
-  // Final re-review m-4. Fails if an option the method does not know is
+  // Fails if an option the method does not know is
   // ignored: a leftover `tenant:` (spread from a form, or JavaScript)
   // published to every tenant, and an edit's `key:` was dropped silently.
   test('refuses an option it does not know, naming it, writing nothing', async ({ assert }) => {
@@ -365,7 +362,7 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(announced, 1)
   })
 
-  // Task 0 review M-1: the key is global across tenants, so a loop that
+  // the key is global across tenants, so a loop that
   // publishes one key per tenant fails loudly instead of handing tenant B
   // the announcement of tenant A.
   test('a key already used in another tenant (or for every tenant) throws', async ({ assert }) => {
@@ -412,7 +409,7 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(announced, 1)
   })
 
-  // Task 1 review m-1: the unique index settles two publishes of one key at once.
+  // the unique index settles two publishes of one key at once.
   test('two publishes of one key at once store one row and announce it once', async ({
     assert,
   }) => {
@@ -426,7 +423,7 @@ test.group('announcements | publish', (group) => {
     assert.lengthOf(announced, 1)
   })
 
-  // Task 1 review m-2: in an app's transaction whose snapshot predates the other publish
+  // in an app's transaction whose snapshot predates the other publish
   // (MySQL's REPEATABLE READ), the key's row is read with a lock, so it is seen.
   test('a key published elsewhere after the transaction read is answered, not a 500', async ({
     assert,
@@ -475,7 +472,7 @@ test.group('announcements | publish', (group) => {
     )
   })
 
-  // Task 2 review m-10. Fails if the key read that finds nothing (the key's
+  // Fails if the key read that finds nothing (the key's
   // row committed after the transaction's snapshot) throws an error an app
   // can only match by its text: it must carry a code to retry on.
   test('a key taken by a row the read cannot see throws E_INBOX_ANNOUNCEMENT_KEY_BUSY', async ({
@@ -580,7 +577,7 @@ test.group('announcements | update, withdraw, find', (group) => {
     assert.equal(byId!.expiresAt!.toMillis(), T0 + 7200_000)
   })
 
-  // Task 1 review I-1: an option passed as `undefined` (an optional form field) keeps the
+  // an option passed as `undefined` (an optional form field) keeps the
   // stored value; only `null` clears it, so an edit never widens who sees it by accident.
   test('update keeps {$self} when it is passed as undefined')
     .with(['audience', 'tenantId', 'expiresAt'] as const)
@@ -677,10 +674,10 @@ test.group('announcements | update, withdraw, find', (group) => {
     assert.lengthOf(announced, count)
   })
 
-  // Task 4's note for Task 6. Fails if withdraw locks a read by the key
+  // Fails if withdraw locks a read by the key
   // (or by an id that is not there): on MySQL a locking read that finds
   // nothing locks the gap, and holds every publish up for the withdrawal.
-  // Final review A, m-5. Fails if withdraw deletes every state of an
+  // Fails if withdraw deletes every state of an
   // announcement in one statement under the row's lock (500 000 readers:
   // one long delete holding next-key locks), as prune no longer does.
   test('withdraw deletes the states in bounded batches, each after the lock on the row', async ({
@@ -726,7 +723,7 @@ test.group('announcements | update, withdraw, find', (group) => {
     }
   })
 
-  // Final re-review I-1. Fails if the batches delete states while the
+  // Fails if the batches delete states while the
   // announcement is still live: a person whose state went sees it again,
   // unread (archived and removed undone), and for good when the withdrawal
   // stops midway; or if the half-withdrawn one is still found, edited back
@@ -766,7 +763,7 @@ test.group('announcements | update, withdraw, find', (group) => {
     const again = await manager.announcements.publish(InboxMessage.make('again'), { key: 'gone' })
     assert.notEqual(again.id, gone.id)
 
-    // Final re-review 2, m-4: told once, and the prune that finishes it
+    // told once, and the prune that finishes it
     // tells nothing.
     const told = () =>
       announced.filter(
@@ -784,7 +781,7 @@ test.group('announcements | update, withdraw, find', (group) => {
     assert.lengthOf(told(), 1)
   })
 
-  // Final re-review 2, m-4. Fails if a withdrawal over several batches of
+  // Fails if a withdrawal over several batches of
   // states tells it withdrawn more than once (or not at all), or if a
   // later prune tells it again.
   test('a withdrawal over three batches is told once; a later prune tells nothing', async ({

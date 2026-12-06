@@ -117,7 +117,7 @@ test.group('InboxMessage', () => {
     assert.deepEqual(data.actor, { name: 'Bia', avatar: '/a.png' })
   })
 
-  // Fails if collapse() is missing or its default is not the reference's 60 minutes.
+  // Fails if collapse() is missing or its default is not 60 minutes.
   test('collapse() keeps its minutes, 60 by default, none without it', ({ assert }) => {
     assert.isNull(InboxMessage.make('T').getCollapseMinutes())
     assert.equal(InboxMessage.make('T').collapse().getCollapseMinutes(), 60)
@@ -221,7 +221,6 @@ test.group('InboxMessage | toRoute without an app', () => {
   })
 })
 
-// Task 8 of Stage 6 (REF InboxMessage.php:378-389, 560-563).
 test.group('InboxMessage | unlessReadWithin', () => {
   // Fails if a waiting channel is not answered with its minutes, or another channel is.
   test('getReadDelay answers the minutes of a waiting channel, null for the others', ({

@@ -219,7 +219,7 @@ test.group('Vue NotificationList', (group) => {
     assert.deepEqual(run.warnings, [])
   })
 
-  // Review list of Task 4 (4): fails if a deactivated page keeps listening to the
+  // Fails if a deactivated page keeps listening to the
   // window (back and forward, the scroll's hold) or keeps its claim on failed actions.
   test('under KeepAlive: deactivated, the page hears nothing; activated, it follows the url again', async ({
     assert,
@@ -262,7 +262,7 @@ test.group('Vue NotificationList', (group) => {
     )
   })
 
-  // Review I1 of Task 4, for the list page: fails if a page brought back by KeepAlive
+  // Fails if a page brought back by KeepAlive
   // keeps the view the store released while another page's list took the name.
   test('under KeepAlive: two pages’ lists on one view; back on the first, it loads and follows', async ({
     assert,
@@ -295,7 +295,7 @@ test.group('Vue NotificationList', (group) => {
     assert.equal(gets().at(-1), '?filter=unread')
     assert.isNotNull(itemEl(ID1))
     assert.isNull(page().querySelector('[role="status"]'))
-    // Task 5 review m4: back and forward reach the list's own controller,
+    // back and forward reach the list's own controller,
     // which holds the view resolved again (not only the header's).
     window.history.replaceState({}, '', '/notifications?filter=archived')
     window.dispatchEvent(new PopStateEvent('popstate'))
@@ -307,7 +307,7 @@ test.group('Vue NotificationList', (group) => {
     )
   })
 
-  // Task 5 review m2: fails if the list sees its own write only through an
+  // Fails if the list sees its own write only through an
   // incidental render: Inertia writes the history entry a moment after the
   // list's `setUrl` (history encryption). Once it is written, a visit back
   // to the address the list wrote from is the page's, not the stale write.
@@ -341,7 +341,7 @@ test.group('Vue NotificationList', (group) => {
     )
   })
 
-  // Task 5 review m9: fails if the page keeps listening to the page events
+  // Fails if the page keeps listening to the page events
   // of the client a hot reload replaced.
   test('after a hot reload (a new client), the page hears the new bindings’ page events', async ({
     assert,
@@ -405,7 +405,7 @@ test.group('Vue NotificationList', (group) => {
       revision: 'r1',
     }
     await nextTick()
-    // Task 5 review m3: the render of the new props reads the moved
+    // the render of the new props reads the moved
     // address (`onBeforeUpdate`) before Inertia's page event comes.
     await flush()
     assert.deepEqual(gets(), ['?filter=unread'])

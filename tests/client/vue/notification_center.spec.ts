@@ -306,7 +306,7 @@ test.group('Vue NotificationCenter', (group) => {
     assert.lengthOf(bindings.visits, 0)
   })
 
-  // Review list of Task 3 (2): an app's attributes on the center go on its root, around
+  // An app's attributes on the center go on its root, around
   // the bell (the panel is teleported elsewhere), without a warning.
   test('an app’s class and attributes go on the root around the bell', async ({ assert }) => {
     await boot()
@@ -339,12 +339,12 @@ test.group('Vue NotificationCenter', (group) => {
     const icon = bell().querySelector<HTMLElement>('[data-vue-bell]')!
     assert.isNotNull(icon)
     assert.isTrue(icon.classList.contains('size-5'))
-    // Review m8 of Task 4: the resolver draws what `icons` lacks (the empty list's).
+    // The resolver draws what `icons` lacks (the empty list's).
     await openPanel()
     assert.isNotNull(panel().querySelector('[data-inbox-empty] [data-resolved-empty]'))
   })
 
-  // Review m5 of Task 4: fails if a render of the center (a prop of its own changed)
+  // Fails if a render of the center (a prop of its own changed)
   // renders the header, the list and its rows again though nothing of theirs changed:
   // empty or fresh slots objects make Vue render a child each time.
   test('a center render leaves the header, the list and the rows alone when theirs did not change', async ({
@@ -385,7 +385,7 @@ test.group('Vue NotificationCenter', (group) => {
     }
   })
 
-  // The other half of m5: a slot the app hands anew (a template's dynamic slot) still
+  // A slot the app hands anew (a template's dynamic slot) still
   // reaches the rows.
   test('a new item slot from the app renders the rows again', async ({ assert }) => {
     await boot()
@@ -404,7 +404,7 @@ test.group('Vue NotificationCenter', (group) => {
     assert.equal(panel().querySelector('[data-custom]')!.textContent, 'second')
   })
 
-  // Review I1 of Task 4: fails if a center brought back by KeepAlive keeps reading the
+  // Fails if a center brought back by KeepAlive keeps reading the
   // view it held before, which the store released while another page's center took the
   // name: the panel would spin forever.
   test('under KeepAlive: two pages’ centers on one view; back on the first, its panel loads', async ({
@@ -441,7 +441,7 @@ test.group('Vue NotificationCenter', (group) => {
     assert.isNull(panel().querySelector('[role="status"]'))
   })
 
-  // Review m5 of Task 2: fails if a deactivated center leaves its panel's host in the
+  // Fails if a deactivated center leaves its panel's host in the
   // page, or an activated one does not bring it back working.
   test('under KeepAlive: deactivated, the host leaves; activated, the panel works again', async ({
     assert,
@@ -471,7 +471,7 @@ test.group('Vue NotificationCenter', (group) => {
     const trigger = bell()
     shown.value = false
     await flush()
-    // Review m8 of Task 4: deactivating an open panel reports the close, as unmounting does.
+    // Deactivating an open panel reports the close, as unmounting does.
     assert.isNull(document.querySelector('[data-inbox-panel]'))
     assert.isFalse(isOpen.value)
     assert.equal(trigger.getAttribute('aria-expanded'), 'false')

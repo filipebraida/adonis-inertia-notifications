@@ -1,7 +1,7 @@
 /**
  * Compile-only (`pnpm typecheck`, tsconfig.types.json): the announcements
  * options are typed for an app's `config/inbox.ts` without a cast, what
- * they resolve to can be read without one, and the wire types of Stage 7
+ * they resolve to can be read without one, and the announcements wire types
  * are public from the root entry and `./wire`. It is never executed.
  */
 import { defineConfig, errors } from 'adonis-inertia-notifications'
@@ -78,7 +78,7 @@ export const counts: wire.InboxCounts = {
 }
 export const answer: Pick<wire.ItemResponse, 'quiet'> = { quiet: true }
 
-// Task 2: an entry of the center is a notification or an announcement, told apart by `kind`.
+// an entry of the center is a notification or an announcement, told apart by `kind`.
 export function entryTitle(entry: import('adonis-inertia-notifications').InboxEntry): string {
   return entry.kind === 'announcement' ? entry.row.data.title : entry.row.data.title
 }

@@ -13,8 +13,8 @@ import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/typ
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The snooze routes, after the reference's (`REF/tests/InboxTest.php`:
- * snooze, unsnooze, the batch, the lists while the action is off).
+ * The snooze routes: snooze, unsnooze, the batch, the lists while the action is
+ * off.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }

@@ -12,9 +12,8 @@ import { TRANSMIT_UID_HEADER } from '../../src/wire.js'
 import { DIALECT, setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The mute routes, after the reference's `REF/tests/MuteTest.php`. One
- * difference: an item without a group answers 404 here (the reference
- * answers 422), the same status as a disabled action or a foreign item.
+ * The mute routes. An item without a group answers 404, the same status as a
+ * disabled action or a foreign item.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }

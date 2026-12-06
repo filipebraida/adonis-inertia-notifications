@@ -270,7 +270,7 @@ test.group('build output', (group) => {
     )
   })
 
-  // Task 13 (d), Task 11 review m-7: fails if the testing entry keeps its
+  // Fails if the testing entry keeps its
   // own copy of the inbox's `{name}` formatting instead of sharing it.
   test('the digest helpers format titles with the inbox’s own interpolate', async ({ assert }) => {
     const helpers = await readFile(new URL('src/testing/digests.ts', BASE_URL), 'utf8')
@@ -419,7 +419,7 @@ test.group('build output', (group) => {
   })
 
   /**
-   * The Vue entry (decision 2): its own subpath, Vue and its Inertia adapter
+   * The Vue entry: its own subpath, Vue and its Inertia adapter
    * as optional peers kept external, nothing of React. The core it shares
    * with `./client` and `./react` is one chunk, so `toast` and the stores'
    * facade are one object whichever entry an app imports.

@@ -21,14 +21,11 @@ import { closeHoldApps } from './hold_app.js'
 import { Note, person, SEND, sendApp, sendConfig } from './send_app.js'
 
 /**
- * `unlessReadWithin(minutes, channels)` (Task 8 of Stage 6, decision 8),
- * after the reference's `REF/tests/DeliveryTest.php:72-270` and
- * `REF/tests/DigestTest.php:260`: the inbox stores at once, and each
- * waiting channel goes out only if the row is still unread when the wait
- * ends. A push waits as a held `push` item that `inbox.digests.sendDue()`
- * hands to the push's job runner; a mail waits as a `redeliver` item, and
- * the app's own class is sent again through that channel only. The clock
- * is the manager's.
+ * `unlessReadWithin(minutes, channels)`: the inbox stores at once, and each
+ * waiting channel goes out only if the row is still unread when the wait ends.
+ * A push waits as a held `push` item that `inbox.digests.sendDue()` hands to
+ * the push's job runner; a mail waits as a `redeliver` item, and the app's own
+ * class is sent again through that channel only. The clock is the manager's.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -157,7 +154,7 @@ test.group('unlessReadWithin | push', (group) => {
     ])
   })
 
-  // The clock test of the plan. Fails if the push goes before the wait
+  // Fails if the push goes before the wait
   // ends, or not once it ended; or if it goes twice.
   test('still unread: nothing at 29 minutes, one push at 31, the item gone', async ({ assert }) => {
     const { manager, device, pushedTo, items, sendDue } = await pushWaits()
@@ -178,7 +175,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.lengthOf(pushedTo(phone), 1)
   })
 
-  // REF DeliveryTest: fails if a push of a row read during the wait is sent.
+  // Fails if a push of a row read during the wait is sent.
   test('read before the wait ends: nothing pushed, the item gone', async ({ assert }) => {
     const { manager, device, service, items, sendDue } = await pushWaits()
     await device(me)
@@ -221,7 +218,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.equal(pushed[0].notification.data.id, later!.id)
   })
 
-  // Task 12 review M-3 (ruling). Fails if a later store of the key that
+  // Fails if a later store of the key that
   // pushed nothing (quiet: the throttle, `.quiet()`, a pause) drops the
   // waiting push: the row is unread and nobody else pushes it.
   test('a later quiet store of its key keeps the waiting push', async ({ assert }) => {
@@ -238,7 +235,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.equal(pushed[0].notification.data.id, later!.id)
   })
 
-  // Task 9 review m-5. Fails if two sends of one key, stored in the other
+  // Fails if two sends of one key, stored in the other
   // order than their send ids were minted (the row then takes a third id),
   // both push when their waits end: one push for the row, the later send's.
   test('two sends of one key stored in the other order: exactly one push', async ({ assert }) => {
@@ -265,7 +262,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.equal(pushed[0].notification.data.id, row!.id)
   })
 
-  // Task 8 review I-1. Fails if a row woken from snooze during the wait
+  // Fails if a row woken from snooze during the wait
   // (a new id, no later send) loses its held push.
   test('snoozed and woken before the wait ends: the push goes, for the woken row', async ({
     assert,
@@ -291,7 +288,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.deepEqual(await items(), [])
   })
 
-  // Task 8 review m-1 (ruling). Fails if a held push goes for a row still
+  // Fails if a held push goes for a row still
   // snoozed when the wait ends.
   test('still snoozed when the wait ends: nothing pushed, the item gone', async ({ assert }) => {
     const { manager, device, service, items, sendDue } = await pushWaits()
@@ -305,7 +302,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.deepEqual(await items(), [])
   })
 
-  // Task 8 review m-1 (ruling). Fails if a held push goes in a thread
+  // Fails if a held push goes in a thread
   // muted during the wait, or a mention there is held back.
   test('a thread muted meanwhile: nothing pushed, but a mention still goes', async ({ assert }) => {
     const { manager, device, pushedTo, items, sendDue } = await pushWaits()
@@ -325,7 +322,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.deepEqual(await items(), [])
   })
 
-  // Task 8 review m-1 (ruling). Fails if a held push goes once the
+  // Fails if a held push goes once the
   // category's push is switched off.
   test("the category's push switched off meanwhile: nothing pushed", async ({ assert }) => {
     const { manager, device, service, sendDue } = await pushWaits()
@@ -338,7 +335,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.lengthOf(service.received, 0)
   })
 
-  // Task 8 review m-6 (ruling). Fails if a `{ hold: false }` class still
+  // Fails if a `{ hold: false }` class still
   // holds its push: none of its channels wait, push included, said so.
   test('{ hold: false }: the push goes at once, and the logger says why', async ({ assert }) => {
     const { app, manager, device, pushedTo, items, logged } = await pushWaits()
@@ -370,7 +367,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.deepInclude(warning!.args[0] as object, { channel: 'push' })
   })
 
-  // Decision 25: fails if a quiet arrival (outside the hours) keeps a push for later.
+  // Fails if a quiet arrival (outside the hours) keeps a push for later.
   test('a quiet arrival holds no push', async ({ assert }) => {
     const { manager, device, service, items, setNow, sendDue } = await pushWaits()
     await device(me)
@@ -384,7 +381,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.lengthOf(service.received, 0)
   })
 
-  // Decision 25: fails if a push due during a pause is sent, or kept for its end.
+  // Fails if a push due during a pause is sent, or kept for its end.
   test('a pause running when the wait ends drops the push', async ({ assert }) => {
     const { manager, device, service, items, sendDue, pauseUntil } = await pushWaits()
     await device(me)
@@ -465,7 +462,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.deepEqual(await items(), [])
   })
 
-  // Fails if a critical message or a locked category waits (never held, Review Focus 4).
+  // Fails if a critical message or a locked category waits (never held).
   test('critical and locked pushes never wait: pushed at once', async ({ assert }) => {
     const { manager, device, service, items } = await pushWaits()
     await device(me)
@@ -483,7 +480,7 @@ test.group('unlessReadWithin | push', (group) => {
     assert.deepEqual(await items(), [])
   })
 
-  // Decision 8: fails if, without digests, the push is lost or waits
+  // Fails if, without digests, the push is lost or waits
   // silently: it goes at once and the logger says what to configure.
   test('without digests the push goes at once, and the logger says why', async ({ assert }) => {
     const withoutDigests: InboxConfig = { ...PUSH_WAITS, digests: false }
@@ -587,7 +584,7 @@ export class SkipsSuperReply extends withInboxRules(Notification<any, ReplyParam
   }
 }
 
-/** Calls `super.shouldSend()`, then refuses: the app's own decision (re-review Minor 3). */
+/** Calls `super.shouldSend()`, then refuses: the app's own decision. */
 export class RefusesAfterSuperReply extends withInboxRules(Notification<any, ReplyParams>) {
   static options = { name: 'reply', deliverBy: { mail: true } as Record<string, boolean> }
 
@@ -765,7 +762,7 @@ test.group('unlessReadWithin | mail', (group) => {
     })
   })
 
-  // The clock test of the plan. Fails if the mail goes before the wait
+  // Fails if the mail goes before the wait
   // ends; if it is not the app's own class, sent once, through mail only;
   // or if the inbox gets it again or it is held again.
   test('still unread: nothing at 29 minutes; at 31 the class goes once, by mail only', async ({
@@ -790,7 +787,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
-  // Task 8 review m-10. Fails if the send again stores or announces
+  // Fails if the send again stores or announces
   // anything in the inbox: no second row, no arrival, no `inbox:*` event.
   test('the send again stores no row, announces no arrival and emits no inbox event', async ({
     assert,
@@ -822,7 +819,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(events, [])
   })
 
-  // Decision 8: fails if the re-sent class is held again (here the person
+  // Fails if the re-sent class is held again (here the person
   // switched the category to a daily digest during the wait).
   test('the class sent again is not held again', async ({ assert }) => {
     const app = await mailWaits()
@@ -834,7 +831,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(await app.items(), [])
   })
 
-  // REF DeliveryTest: fails if the mail of a row read during the wait goes.
+  // Fails if the mail of a row read during the wait goes.
   test('read before the wait ends: nothing sent, the item gone', async ({ assert }) => {
     const app = await mailWaits()
     await app.send({ n: 1 })
@@ -846,7 +843,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(await app.items(), [])
   })
 
-  // REF sending-notifications.md:114: seeing or archiving is no reading.
+  // Seeing or archiving is no reading.
   // Fails if an archived, seen or snoozed row stops its mail.
   test('archived, seen or snoozed meanwhile: the mail still goes', async ({ assert }) => {
     const app = await mailWaits()
@@ -862,7 +859,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.sameMembers(app.subjects(), ['Reply 1', 'Reply 2', 'Reply 3'])
   })
 
-  // REF ApplyDeliveryRules:80-87: fails if the mail of a removed row goes.
+  // Fails if the mail of a removed row goes.
   test('removed or retracted meanwhile: nothing sent', async ({ assert }) => {
     const app = await mailWaits()
     await app.send({ n: 1 })
@@ -875,7 +872,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), [])
   })
 
-  // REF ApplyDeliveryRules: a later send with the key supersedes. Fails if
+  // A later send with the key supersedes. Fails if
   // the first mail goes, or the later one does not go at its own time.
   test('replaced by its key meanwhile: only the later mail goes, at its time', async ({
     assert,
@@ -892,7 +889,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 2'])
   })
 
-  // Task 9 review m-4. Fails if a later store of the same key that mails
+  // Fails if a later store of the same key that mails
   // nothing (a direct `store()`, or a class without a mail channel) counts
   // as "a later send took over": nobody else mails, and the mail is lost.
   test('a later store of its key that mails nothing keeps the waiting mail', async ({ assert }) => {
@@ -911,7 +908,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
-  // Task 10 review m-3. Fails if a later send of the key whose mail
+  // Fails if a later send of the key whose mail
   // Facteur leaves out (`deliverBy.mail.if` false) counts as "a later
   // mail took over": nothing mails, and the waiting mail is lost.
   test('a later send of its key that does not mail (deliverBy if) keeps the waiting mail', async ({
@@ -933,7 +930,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
-  // Task 11 review I-1. Fails if a later send of the key whose mail never
+  // Fails if a later send of the key whose mail never
   // ran (`.via()` left it out, or Facteur's own preferences did) counts
   // as "a later mail took over": nothing would mail. Superseded needs the
   // later send's own held mail as evidence.
@@ -956,7 +953,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
-  // Task 12 review M-1. Fails if a third send that mails nothing (here
+  // Fails if a third send that mails nothing (here
   // `.via({ inbox: true })`) hides the second send, whose mail waits: the
   // evidence is the held rows, not the row's newest send, so S1 is dropped
   // and only S2 goes.
@@ -983,7 +980,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 2'])
   })
 
-  // Task 11 review I-1, the documented cost. Fails if a later send of the
+  // Fails if a later send of the
   // key that mailed at once (here `critical`, which never waits) drops the
   // waiting mail: without a held mail of that send as evidence, both go.
   test('a later send of its key that mailed at once: the waiting mail still goes, two mails', async ({
@@ -1000,7 +997,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 2', 'Reply 1'])
   })
 
-  // Task 10 review m-3 (nit of Task 11's review). Fails if the mixin asks
+  // Fails if the mixin asks
   // `deliverBy.mail.if` again (Facteur asks it, without awaiting), or if a
   // later send whose `if` throws, which fails in Facteur, loses the
   // waiting mail.
@@ -1022,7 +1019,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
-  // Task 10 review m-3 (nit of Task 11's review). Fails if a class without
+  // Fails if a class without
   // `deliverBy` (its channels from `.via()`) loses a waiting mail to a later
   // send of its key that mails nothing.
   test('no deliverBy: a later .via({ inbox: true }) send keeps the waiting mail', async ({
@@ -1042,7 +1039,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
-  // Task 8 review I-1. Fails if a row that changed id without a later
+  // Fails if a row that changed id without a later
   // send (a wake from snooze) counts as superseded: the unread row's mail
   // would never go.
   test('snoozed and woken before the wait ends: the mail still goes, once', async ({ assert }) => {
@@ -1064,7 +1061,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(await app.items(), [])
   })
 
-  // Task 8 review I-1. Fails if two sends of one key stored in the other
+  // Fails if two sends of one key stored in the other
   // order than their ids (the row then takes a third id) send no mail at
   // all, or both: exactly the later send's mail goes.
   test('two sends of one key stored in the other order: exactly the later send mails', async ({
@@ -1101,7 +1098,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 2'])
   })
 
-  // Review Focus 5: fails if a mail due during a pause goes, or does not
+  // Fails if a mail due during a pause goes, or does not
   // go when the pause ends.
   test('a pause during the wait pushes the mail to its end', async ({ assert }) => {
     const app = await mailWaits()
@@ -1127,7 +1124,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.equal(item.sendAt, '2027-01-13T12:00:00.000Z')
   })
 
-  // Review Focus 5, Task 7's reschedule: fails if a resume during the wait
+  // Fails if a resume during the wait
   // leaves the mail at the old pause end instead of the end of its wait,
   // or if a frequency change sends it into a digest.
   test('a resume during the wait brings the mail back to the end of its wait', async ({
@@ -1149,7 +1146,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.subjects(), ['Reply 1'])
   })
 
-  // Decision 8: fails if an unregistered class waits (it could never be
+  // Fails if an unregistered class waits (it could never be
   // sent again) or goes silently; the log names the class and the channel only.
   test('a class missing from digests.redeliver mails at once, and the logger says how to fix it', async ({
     assert,
@@ -1166,7 +1163,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.notInclude(app.logText(), 'Reply 1')
   })
 
-  // Task 8 review I-2. Fails if a subclass that inherits its parent's
+  // Fails if a subclass that inherits its parent's
   // `options.name` is held: it would come back as the parent with its params.
   test("a subclass under its parent's name mails at once, and the logger says why", async ({
     assert,
@@ -1183,7 +1180,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.notInclude(app.logText(), 'Reply 1')
   })
 
-  // Task 9 review m-7. Fails if a loader that throws when the mail is held
+  // Fails if a loader that throws when the mail is held
   // logs the subclass message, which sends the developer to the wrong fix.
   test('a registry loader that throws at hold time mails at once, and the logger says the loader failed', async ({
     assert,
@@ -1213,7 +1210,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepInclude(warning!.args[0] as object, { notification: 'Reply', channel: 'mail' })
   })
 
-  // Task 8 review m-5. Fails if the scope of a send again skips the rules
+  // Fails if the scope of a send again skips the rules
   // for more than the one instance it is for: another send made inside it
   // (by the class's builder, or a listener) must keep its rules.
   test('inside a send again, only that class is let through once; another send keeps its rules', async ({
@@ -1232,7 +1229,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepInclude(items[0].data as object, { params: { n: 2 } })
   })
 
-  // Task 8 review m-7 (ruling). Fails if a name that no longer resolves
+  // Fails if a name that no longer resolves
   // when the wait ends is tried again until prune, with an error each time:
   // it is forgotten, with one error naming the class and the channel.
   test('a name no longer in digests.redeliver when the wait ends: forgotten, one error', async ({
@@ -1253,7 +1250,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.notInclude(app.logText(), 'Reply 1')
   })
 
-  // Task 8 review m-7 (ruling). Fails if the app's own `shouldSend()`
+  // Fails if the app's own `shouldSend()`
   // refusing the send again is retried or logged: the app decided.
   test("the app's shouldSend() refusing the send again: forgotten quietly", async ({ assert }) => {
     const app = await mailWaits()
@@ -1269,7 +1266,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.logged, [])
   })
 
-  // Final review Minor 2. Fails if a send again that ran no channel, by a
+  // Fails if a send again that ran no channel, by a
   // class that is no `withInboxRules()` class any more, is forgotten without
   // a word: nothing tells the app's refusal from a configuration slip.
   test('a class without withInboxRules() that sends nothing again: forgotten, warned', async ({
@@ -1289,7 +1286,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.notInclude(app.logText(), 'x.test')
   })
 
-  // Final review Minor 2. Fails if an override of shouldSend() that skips
+  // Fails if an override of shouldSend() that skips
   // `super` (the mixin never runs) and a notifiable without a mail target
   // are taken for the app's refusal: the send went through, no channel ran,
   // so it waits and warns as any send again that ran no channel.
@@ -1314,7 +1311,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.match(String(warning.args[1]), /no channel/)
   })
 
-  // Re-review Minor 3. Fails if an override that calls `super.shouldSend()`
+  // Fails if an override that calls `super.shouldSend()`
   // and then refuses is retried until prune: Facteur never went past
   // shouldSend() (no afterSend), so it is the app's refusal.
   test('an override that refuses after super: forgotten quietly', async ({ assert }) => {
@@ -1328,7 +1325,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.deepEqual(app.logged, [])
   })
 
-  // Task 8 review m-8. Fails if an owner's sends again run past the lease
+  // Fails if an owner's sends again run past the lease
   // without renewing it before each: an item another run took over
   // meanwhile would be sent by both.
   test('each send again renews the lease first; an item taken over meanwhile is left', async ({
@@ -1360,7 +1357,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.equal(left.claimedBy, other)
   })
 
-  // Decision 8: fails if params that JSON changes are held (the class
+  // Fails if params that JSON changes are held (the class
   // would be sent again with other params) or logged.
   test('params that do not survive JSON mail at once, and the logger says why', async ({
     assert,
@@ -1374,7 +1371,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.notInclude(app.logText(), '2027-01-13T09')
   })
 
-  // Decision 8 and decision 3: fails if, without digests, the mail is held
+  // Fails if, without digests, the mail is held
   // or goes silently.
   test('without digests the mail goes at once, and the logger says why', async ({ assert }) => {
     const app = await mailWaits({ ...SEND, digests: false })
@@ -1385,7 +1382,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.match(String(warning!.args[1]), /"digests"/, String(warning!.args[1]))
   })
 
-  // Review Focus 4: fails if a critical class waits.
+  // Fails if a critical class waits.
   test('a critical class never waits', async ({ assert }) => {
     const app = await mailWaits()
     await app.send({ n: 1 }, UrgentReply)
@@ -1416,7 +1413,7 @@ test.group('unlessReadWithin | mail', (group) => {
     assert.equal(digest.digest.count, 1)
   })
 
-  // Task 8 review m-2. Fails if the person's own change of frequency
+  // Fails if the person's own change of frequency
   // during the wait lets a digest item that waits to be read go before the
   // wait ends (instant: at once; hourly from daily: the next hour).
   test('a frequency change during the wait never sends a waiting digest item before the wait ends', async ({
@@ -1488,8 +1485,7 @@ test.group('unlessReadWithin | mail', (group) => {
 
   // Fails if a registry entry that cannot be loaded loses the mail.
   test('a registry entry that fails to load: kept and tried again', async ({ assert }) => {
-    // It loads when the mail is held (the class is checked then, Task 8
-    // review I-2), and fails when the wait ends.
+    // It loads when the mail is held (the class is checked then), and fails when the wait ends.
     let broken = false
     const app = await mailWaits(
       sendConfig({

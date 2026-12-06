@@ -122,7 +122,7 @@ test.group('InboxHeader', (group) => {
     assert.equal(chip('security').textContent, 'Security')
   })
 
-  // Final review M4: fails if the header root takes a tabindex while pausing is off: its
+  // Fails if the header root takes a tabindex while pausing is off: its
   // markup must be what it was before the pause existed.
   test('without pausing the header root has no tabindex', async ({ assert }) => {
     await boot()
@@ -830,7 +830,7 @@ test.group('InboxHeader | pause', (group) => {
     assert.equal(snoozeTime(until, Date.now(), undefined), shown)
   })
 
-  // Final review M9: fails if a menu left open across the end "Until tomorrow" showed
+  // Fails if a menu left open across the end "Until tomorrow" showed
   // (8:00) sends that past instant, which the server refuses: counted again from now.
   test('"Until tomorrow" left open past its end sends the next one', async ({ assert }) => {
     const { posts } = await pauseOn()
@@ -936,7 +936,7 @@ test.group('InboxHeader | pause', (group) => {
   })
 })
 
-test.group('InboxHeader | pause, fix round 1', (group) => {
+test.group('InboxHeader | pause announcements and render props', (group) => {
   group.each.teardown(() => {
     cleanup()
     getNotificationsClient()?.destroy()

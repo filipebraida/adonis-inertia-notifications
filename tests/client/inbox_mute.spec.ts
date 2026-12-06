@@ -7,8 +7,7 @@ import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
 /**
- * Muting a thread in the client store, after the reference's
- * `js/mute.test.ts`: by group, in every list at once, with no count
+ * Muting a thread in the client store, by group, in every list at once, with no count
  * moving; rolled back on failure; a copy read before the mute does not
  * undo it; the change of another tab or session applies.
  */

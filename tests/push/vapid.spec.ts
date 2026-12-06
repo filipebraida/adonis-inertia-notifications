@@ -6,10 +6,9 @@ import { vapidHeader } from '../../src/push/vapid.js'
 import { verifiedVapid } from './web_push.js'
 
 /**
- * VAPID (RFC 8292), after the reference's
- * `REF/tests/WebPushEncryptionTest.php:92-126`: an ES256 JWT whose `aud` is
- * the endpoint's origin, `exp` at most 24 hours ahead and `sub` the
- * configured subject, verified here with the public key alone.
+ * VAPID (RFC 8292): an ES256 JWT whose `aud` is the endpoint's origin, `exp` at
+ * most 24 hours ahead and `sub` the configured subject, verified here with the
+ * public key alone.
  */
 
 function pushConfig() {

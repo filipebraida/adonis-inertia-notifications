@@ -10,7 +10,7 @@ import type { AnnouncementMessage, InboxCounts, InboxItem } from '../../src/wire
 import { BASE, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
 /**
- * Announcements in the client store (Stage 7): the message of a shared
+ * Announcements in the client store: the message of a shared
  * channel names one; each tab waits a random part of the spread, fetches
  * it (`GET /:id`, a 404 meaning "not for me") and lists it like an
  * arrival; it leaves every list at its end, by a timer.
@@ -250,7 +250,7 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.deepEqual(ids(state().items), [A, B, C])
   })
 
-  // Final review B, m-12. Fails if an edit that brings back someone who had
+  // Fails if an edit that brings back someone who had
   // archived the announcement leaves a loaded Archived list without it (a
   // new arrival is never archived; an announcement's state is the person's).
   test('updated: an archived copy enters a loaded Archived list, not the inbox', async ({
@@ -274,7 +274,7 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.deepEqual(ids(state().items), [A, B])
   })
 
-  // Task 5 review m-8. Fails if a 404 seen through an action's re-read (the
+  // Fails if a 404 seen through an action's re-read (the
   // generic item fetch) leaves a tombstone that keeps the announcement out
   // when a later edit brings the person back into its audience.
   test('a 404 on a generic fetch leaves nothing that hides it after a later edit', async ({
@@ -351,7 +351,7 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.sameMembers(ids(arrivals), [ANN, ANN2])
   })
 
-  // Final review B, m-3. Fails if a burst of announcements is fetched all
+  // Fails if a burst of announcements is fetched all
   // at once when the wait ends (a seed of 20: 20 requests per tab at one
   // instant, each running the audiences): one after the other.
   test('a burst within one wait is fetched one at a time', async ({ assert }) => {
@@ -377,7 +377,7 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.deepEqual(ids(state().items), [NEW, ANN2, ANN, A, B])
   })
 
-  // Task 5 review m-3. Fails if an edit told before the withdrawal of the
+  // Fails if an edit told before the withdrawal of the
   // same id in one wait is still fetched, or brings it back.
   test('updated then withdrawn, same id, one wait: out, no fetch', async ({ assert }) => {
     const { api, state, urls, clock } = await loaded(
@@ -400,7 +400,7 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.deepEqual(ids(state().items), [A])
   })
 
-  // Task 5 review m-3. Fails if a fetch in flight when the withdrawal comes
+  // Fails if a fetch in flight when the withdrawal comes
   // puts the announcement back for good.
   test('withdrawn while its fetch is in flight: it ends out', async ({ assert }) => {
     let release!: (res: HttpResponseLike) => void
@@ -423,7 +423,7 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.notInclude(ids(state().items), ANN)
   })
 
-  // Task 5 review m-3. Fails if a server error on the fetch shows as an
+  // Fails if a server error on the fetch shows as an
   // error, is retried, or places anything.
   test('a 5xx on the fetch is silent: no error, no retry, nothing placed', async ({ assert }) => {
     const { api, state, urls, clock, arrivals } = await loaded({
@@ -442,7 +442,7 @@ test.group('Inbox store | announcements told in real time', () => {
     assert.deepEqual(arrivals, [])
   })
 
-  // Final review B, m-13. Fails if a malformed 200 (no `item`) rejects the
+  // Fails if a malformed 200 (no `item`) rejects the
   // shared fetch and surfaces as an unhandled rejection, or places anything.
   test('a 200 without an item: nothing placed, no unhandled rejection', async ({ assert }) => {
     const unhandled: unknown[] = []
@@ -501,7 +501,7 @@ test.group('Inbox store | announcements told in real time', () => {
   })
 })
 
-// D-1 (browser evidence, A7). Chrome fires a hidden page's timers on
+// Chrome fires a hidden page's timers on
 // aligned one-second wake-ups, the same instant in every process: a draw
 // under one second puts every hidden tab of everyone on one or two of them.
 test.group('Inbox store | the spread of a hidden tab', () => {
@@ -606,9 +606,9 @@ test.group('Inbox store | announcements without their broadcast', () => {
     return { ...ctx, clock, arrivals, serve }
   }
 
-  // Final review B, I-1. Fails if a counts read whose newest entry is an
+  // Fails if a counts read whose newest entry is an
   // announcement no list holds raises the bell and leaves the open list
-  // without it (decision 10: "on the next page or counts read"), or if it
+  // without it ("on the next page or counts read"), or if it
   // comes with an arrival (alert or toast).
   test('a counts read naming an untold announcement brings it into the open list', async ({
     assert,
@@ -633,7 +633,7 @@ test.group('Inbox store | announcements without their broadcast', () => {
     assert.deepEqual(ctx.urls().slice(before), [`get ${BASE}/counts`])
   })
 
-  // Final review B, I-1. Fails if the counts of a realtime message (a read
+  // Fails if the counts of a realtime message (a read
   // made on another device) that name an untold announcement leave the
   // open list without it.
   test("a realtime message's counts naming an untold announcement bring it in", async ({
@@ -653,7 +653,7 @@ test.group('Inbox store | announcements without their broadcast', () => {
     assert.deepEqual(ctx.arrivals, [])
   })
 
-  // Final re-review m-6. Fails if an archived or snoozed item newer than
+  // Fails if an archived or snoozed item newer than
   // the announcement, loaded in another list (Archived, Snoozed), makes it
   // count as known: `latest` never ranges over those, and the open inbox
   // waited for its next page.
@@ -697,7 +697,7 @@ test.group('Inbox store | announcements without their broadcast', () => {
 })
 
 test.group('Inbox store | an action on an announcement no longer shown', () => {
-  // Final review B, I-2. Fails if an action on an announcement the server
+  // Fails if an action on an announcement the server
   // no longer shows the person (withdrawn, out of the audience, category
   // off: all a 404) puts the row back with an error instead of letting it
   // go quietly and reading the counts, as a `withdrawn` message does.
@@ -722,7 +722,7 @@ test.group('Inbox store | an action on an announcement no longer shown', () => {
   }
 
   // Fails if a 404 of an action the server refuses on a shown announcement
-  // (complete, mute: decision 8) drops the row or hides the error.
+  // (complete, mute:) drops the row or hides the error.
   test('a 404 whose re-read finds it: put back, the error kept', async ({ assert }) => {
     const { api, state } = await loaded(
       {
@@ -738,7 +738,7 @@ test.group('Inbox store | an action on an announcement no longer shown', () => {
     assert.isNotNull(state().actionError)
   })
 
-  // Final re-review m-5. Fails if an answer that is no "no" (the server
+  // Fails if an answer that is no "no" (the server
   // could not read the audience: 503, on the action or on its re-read)
   // drops the row as gone, with "Remove" counted as done.
   for (const [name, routes] of [
@@ -828,7 +828,7 @@ test.group('Inbox store | announcements end', () => {
     assert.equal(state().counts.unread, 2)
   })
 
-  // Final review B, m-4. Fails if a counts read that fails at an end leaves
+  // Fails if a counts read that fails at an end leaves
   // the badge counting the ended announcement with nothing to try again:
   // it is read again after the wake's backoff (5 s, then twice as long).
   test('a counts read that fails at an end is tried again after a backoff', async ({ assert }) => {
@@ -888,7 +888,7 @@ test.group('Inbox store | announcements end', () => {
     assert.deepEqual(ids(state().items), [A])
   })
 
-  // Task 5 review m-3. Fails if newer counts naming a closer end leave the
+  // Fails if newer counts naming a closer end leave the
   // timer on the later one, or if counts naming none leave it armed.
   test('the timer moves to a closer end, and goes when no end is named', async ({ assert }) => {
     const far = START + DAY
@@ -915,7 +915,7 @@ test.group('Inbox store | announcements end', () => {
     assert.equal(clock.pending(), 0)
   })
 
-  // Task 5 review m-3. Fails if counts bringing a closer end than the one
+  // Fails if counts bringing a closer end than the one
   // armed do not move the timer (no item of it is loaded).
   test('counts with a closer nextExpiry re-arm the timer earlier', async ({ assert }) => {
     const far = START + DAY
@@ -954,7 +954,7 @@ test.group('Inbox store | announcements end', () => {
     assert.isTrue(clock.delays.every((d) => d <= 2 ** 31 - 1))
   })
 
-  // Final review B, I-3. Fails if a timer that slept through the end (a
+  // Fails if a timer that slept through the end (a
   // laptop asleep, no realtime) is kept as it is: the ended row would stay
   // listed for the rest of the old wait.
   test('a timer that slept through the end is armed again on the next read', async ({ assert }) => {
@@ -972,7 +972,7 @@ test.group('Inbox store | announcements end', () => {
     assert.deepEqual(ids(state().items), [A])
   })
 
-  // Final review B, I-3 (m-14). Fails if the page coming back to the front
+  // Fails if the page coming back to the front
   // keeps a timer that slept through the end.
   test('the page coming back to the front arms a timer that slept through the end', async ({
     assert,
@@ -1087,7 +1087,7 @@ test.group('Inbox store | an announcement snooze ends', () => {
     assert.lengthOf(urls(), before + 1)
   })
 
-  // Task 5 review m-5. Fails if the snooze ends by the browser's clock: a
+  // Fails if the snooze ends by the browser's clock: a
   // browser an hour ahead would put it back in the inbox while the server
   // still holds it snoozed (shown, and not counted).
   test("the snooze ends by the server's clock, as the end of an announcement", async ({
@@ -1142,7 +1142,7 @@ test.group('Inbox store | an announcement snooze ends', () => {
   })
 })
 
-// D-2 (browser evidence, A2d). An unsnooze or an unarchive made outside
+// An unsnooze or an unarchive made outside
 // this store (another browser, a script) names an id no list of it holds:
 // nothing could put the row back, and with realtime live the rise of
 // `visible` reloaded nothing. The same for a notification and an

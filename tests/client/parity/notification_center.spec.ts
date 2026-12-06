@@ -1278,7 +1278,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.include(m.titles(), 'Checked')
   })
 
-  // Review m7 of Task 4 (ported from the React spec): fails if the scroll frame's position
+  // Fails if the scroll frame's position
   // check trusts a row taken out of the document: its box is all zeros, "above" any
   // scroll root whose top is below the page's, and the check would start early.
   test(`${fw.name}: a row taken out of the document does not start the check on a scroll`, async ({
@@ -1610,7 +1610,7 @@ test.group('NotificationCenter parity', (group) => {
 
   for (const fw of frameworks) scenarios(fw, () => restore)
 
-  // Review m6 of Task 3: fails if the driver's Vue server render lets a warning pass.
+  // Fails if the driver's Vue server render lets a warning pass.
   test('the driver fails a Vue server render that warns', async ({ assert }) => {
     const vue = frameworks.find((fw) => fw.name === 'vue')!
     await assert.rejects(
@@ -1619,7 +1619,7 @@ test.group('NotificationCenter parity', (group) => {
     )
   })
 
-  // Review m6 of Task 4: fails if the markup check hides a checkbox checked in one
+  // Fails if the markup check hides a checkbox checked in one
   // framework and not in the other (Vue writes `checked` as an attribute too, React not).
   test('the markup check sees a checkbox’s state, whoever wrote the attribute', ({ assert }) => {
     const draw = (checked: boolean, attribute: boolean) => {

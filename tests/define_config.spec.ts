@@ -81,7 +81,7 @@ test.group('defineConfig', () => {
     assert.equal(defineConfig({ mutesTable: 'app_mutes' }).mutesTable, 'app_mutes')
   })
 
-  // Final review M8: fails if the preferences table name stops defaulting or ignores the
+  // Fails if the preferences table name stops defaulting or ignores the
   // config, as the inbox and mutes tables are configurable.
   test('the preferences table defaults to inbox_preferences', ({ assert }) => {
     assert.equal(defineConfig().preferencesTable, 'inbox_preferences')
@@ -142,9 +142,9 @@ test.group('defineConfig', () => {
     }
   })
 
-  // Stage 7 Task 6 review m-4: the rule of prune(days) and --days.
+  // the rule of prune(days) and --days.
   test('throws when pruneAfterDays is not a positive number', ({ assert }) => {
-    // Final review A, m-3: 100000001 days overflows a Date.
+    // 100000001 days overflows a Date.
     for (const days of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, '30', 365_001, 100_000_001]) {
       assert.throws(
         () => defineConfig({ pruneAfterDays: days as number }),
@@ -461,7 +461,7 @@ test.group('defineConfig | preferences', () => {
   })
 
   // Fails if `locked` is dropped without a `preferences` block: the mute
-  // and the pause read it from the categories (decision 9 of Stage 4).
+  // and the pause read it from the categories.
   test('keeps locked on the categories without preferences', ({ assert }) => {
     const config = defineConfig({
       categories: { account: { label: 'Account', locked: true }, billing: { label: 'Billing' } },
@@ -641,7 +641,7 @@ test.group('defineConfig | preferences', () => {
     assert.throws(() => defineConfig({ categories, preferences: 'yes' as any }), /preferences/)
   })
 
-  // Final review M2: fails if two preference channels covering one Facteur channel boot:
+  // Fails if two preference channels covering one Facteur channel boot:
   // only the first would ever decide, and the user's choice in the other does nothing.
   test('two preference channels covering one Facteur channel fail at boot, naming both', ({
     assert,
@@ -919,7 +919,7 @@ test.group('defineConfig | push', () => {
       [{ url: 'acme.test' }, 'push.url'],
       [{ url: 'ftp://acme.test' }, 'push.url'],
       [{ icon: 42 }, 'push.icon'],
-      // Fix round 2 (N5): an absolute https url without a user name, checked at boot.
+      // an absolute https url without a user name, checked at boot.
       [{ icon: '/icon-192.png' }, 'push.icon'],
       [{ icon: 'http://cdn.acme.test/icon.png' }, 'push.icon'],
       [{ icon: 'https://user:pw@cdn.acme.test/icon.png' }, 'push.icon'],
@@ -959,7 +959,7 @@ test.group('defineConfig | push', () => {
     )
   })
 
-  // Task 2 review M3 (the controller's ruling): a machine without the keys
+  // A machine without the keys
   // boots with push off; a block with only some of them is a mistake.
   test('is off when the keys and the subject are all missing', ({ assert }) => {
     for (const block of [
@@ -1010,7 +1010,7 @@ test.group('defineConfig | push', () => {
     assert.isNull(config.push)
   })
 
-  // Task 2 review M7: a Stage 4 app with a column or a Facteur channel named
+  // an app with preferences and a column or a Facteur channel named
   // "push" learns how to get out of it.
   test('says how to rename a column or a Facteur channel named "push"', ({ assert }) => {
     const preferences = { channels: { inbox: { label: 'In the app' }, push: { label: 'Push' } } }
@@ -1032,7 +1032,7 @@ test.group('defineConfig | push', () => {
   })
 })
 
-// Stage 6, Task 0: the person's language is the config's, not push's (the
+// the person's language is the config's, not push's (the
 // digest needs it too); `push.localeOf` stays as an alias.
 test.group('defineConfig | localeOf', () => {
   test('is null without a hook', ({ assert }) => {
@@ -1093,7 +1093,6 @@ test.group('defineConfig | localeOf', () => {
   })
 })
 
-// Stage 6, Task 1: digests (decisions 3, 5, 17 and 19).
 test.group('defineConfig | digests', () => {
   const columns = { inbox: { label: 'In the app' }, mail: { label: 'E-mail' } }
   const categories = {
@@ -1122,7 +1121,7 @@ test.group('defineConfig | digests', () => {
     assert.equal(config.digestTable, 'inbox_digest_items')
   })
 
-  // Task 1 review, M-8: false is off, as for notificationHours and push.
+  // false is off, as for notificationHours and push.
   test('is off with digests: false, and digest is then ignored', ({ assert }) => {
     const config = defineConfig({
       categories,
@@ -1135,7 +1134,7 @@ test.group('defineConfig | digests', () => {
     assert.isNull(defineConfig({ digests: false }).digests)
   })
 
-  test('fills in the defaults (decision 17)', ({ assert }) => {
+  test('fills in the defaults', ({ assert }) => {
     const config = defineConfig(base)
     assert.deepEqual(config.digests, {
       channels: ['mail'],
@@ -1160,7 +1159,7 @@ test.group('defineConfig | digests', () => {
 
   test('keeps what is given', ({ assert }) => {
     const notification = async () => ({ default: class extends InboxDigestNotification {} })
-    // Keyed by the notification's `options.name` (Task 1 review, M-6).
+    // Keyed by the notification's `options.name`.
     const redeliver = { invite: async () => ({ default: class {} }) }
     const config = defineConfig({
       ...base,
@@ -1203,8 +1202,8 @@ test.group('defineConfig | digests', () => {
     assert.isTrue(config.preferences!.categories[0].digest)
   })
 
-  // Task 6 review m-4. Fails if the links cannot be a function of the
-  // owner, which a multi-tenant app needs (decision 1).
+  // Fails if the links cannot be a function of the
+  // owner, which a multi-tenant app needs.
   test('digests: inboxUrl and preferencesUrl may be functions of the owner', ({ assert }) => {
     const inboxUrl = (owner: { tenantId: string | null }) => `/${owner.tenantId}/inbox`
     const preferencesUrl = async () => null
@@ -1216,7 +1215,7 @@ test.group('defineConfig | digests', () => {
     assert.strictEqual(config.digests!.preferencesUrl, preferencesUrl)
   })
 
-  test('needs preferences (decision 3)', ({ assert }) => {
+  test('needs preferences', ({ assert }) => {
     assert.include(problemOf({ categories, digests: DIGESTS }), '"digests" needs "preferences"')
     // A table nobody is offered is no table either.
     assert.include(
@@ -1257,7 +1256,7 @@ test.group('defineConfig | digests', () => {
       problemOf({ ...base, digests: { ...DIGESTS, channels: [] } }),
       '"digests.channels"'
     )
-    // The default `['mail']` with no mail column (Task 1 review, M-7):
+    // The default `['mail']` with no mail column:
     // says it is the default, for a key the app never wrote.
     assert.include(
       problemOf({ ...base, preferences: { channels: { inbox: {}, sms: {} } } }),
@@ -1265,7 +1264,7 @@ test.group('defineConfig | digests', () => {
     )
   })
 
-  // Task 1 review, M-7: a category without the default mail channel says so.
+  // a category without the default mail channel says so.
   test('a category without the default digest channel says the default', ({ assert }) => {
     const message = problemOf({
       ...base,
@@ -1340,7 +1339,7 @@ test.group('defineConfig | digests', () => {
     assert.include(problemOf({ ...base, timezoneOf: 'UTC' }), '"timezoneOf"')
   })
 
-  // Task 1 review, M-1: the zone is kept as Intl spells it, so a stored
+  // the zone is kept as Intl spells it, so a stored
   // zone compares equal to the same zone written another way.
   test('keeps the canonical spelling of the zone', ({ assert }) => {
     for (const [given, canonical] of [
@@ -1348,9 +1347,9 @@ test.group('defineConfig | digests', () => {
       ['america/sao_paulo', 'America/Sao_Paulo'],
       ['UTC', 'UTC'],
       ['Asia/Kolkata', 'Asia/Kolkata'],
-      // A valid IANA name (UTC-3, no daylight saving): accepted, a ruling.
+      // A valid IANA name (UTC-3, no daylight saving): accepted.
       ['Etc/GMT+3', 'Etc/GMT+3'],
-      // Task 2 review M-1: every segment in its case, an alias included.
+      // every segment in its case, an alias included.
       ['asia/kolkata', 'Asia/Kolkata'],
       ['ASIA/CALCUTTA', 'Asia/Calcutta'],
       ['Asia/Calcutta', 'Asia/Calcutta'],
@@ -1389,8 +1388,8 @@ test.group('defineConfig | digests', () => {
     }
   })
 
-  // Fails if an app of Stage 5 must change its config for Stage 6.
-  test('a Stage 5 config stays valid, with digests and hours off', ({ assert }) => {
+  // Fails if an app with push must change its config for digests and hours.
+  test('a config without digests or hours stays valid', ({ assert }) => {
     const config = defineConfig({
       categories: {
         account: { label: 'Account', locked: true },
@@ -1412,7 +1411,7 @@ test.group('defineConfig | digests', () => {
   })
 })
 
-// Stage 6, Task 1: notification hours (decision 18).
+// notification hours.
 test.group('defineConfig | notificationHours', () => {
   const EVERY_DAY = ['07:00-22:00']
   const week = (ranges: string[]) => ({
@@ -1451,7 +1450,7 @@ test.group('defineConfig | notificationHours', () => {
     })
   })
 
-  // Final review B, I-2: fails if the hours boot without the preferences
+  // Fails if the hours boot without the preferences
   // table, where nobody can ever turn them on (the routes answer 404, the
   // editor renders nothing), and nothing says so.
   test('needs preferences, as digests do', ({ assert }) => {
@@ -1474,7 +1473,7 @@ test.group('defineConfig | notificationHours', () => {
     assert.isNull(defineConfig({ notificationHours: false }).notificationHours)
   })
 
-  // Re-review Minor 5. Fails if the message names "at least one category"
+  // Fails if the message names "at least one category"
   // when the categories exist but none offers a channel of the table, or
   // adds the hours line on top of a preferences block that is itself wrong.
   test('the preferences error names the real gap, and only once', ({ assert }) => {
@@ -1542,7 +1541,6 @@ test.group('defineConfig | notificationHours', () => {
   })
 })
 
-// Stage 7, Task 0: announcements (decisions 2, 10, 11 and 18).
 test.group('defineConfig | announcements', () => {
   const admins = () => true
   const team = async (_owner: unknown, id: string) => id === '1'
@@ -1558,8 +1556,8 @@ test.group('defineConfig | announcements', () => {
     throw new Error(`accepted ${JSON.stringify(config)}`)
   }
 
-  // Fails if an app that never asked for announcements pays for them
-  // (decision 11): off is null, and every read checks only that.
+  // Fails if an app that never asked for announcements pays for them:
+  // off is null, and every read checks only that.
   test('is off without the block, or with false', ({ assert }) => {
     assert.isNull(defineConfig({}).announcements)
     assert.isNull(defineConfig({ announcements: false }).announcements)
@@ -1614,7 +1612,7 @@ test.group('defineConfig | announcements', () => {
 
   // Fails if `__proto__` vanishes into the object's prototype without a
   // word, or a name of Object.prototype (`constructor`) is taken for an
-  // audience the app defined (Task 0 review M-5).
+  // audience the app defined.
   test('refuses an audience named after Object.prototype, such as __proto__ or constructor', ({
     assert,
   }) => {
@@ -1652,7 +1650,7 @@ test.group('defineConfig | announcements', () => {
     }
   })
 
-  // Final review A, I-1: a predicate that never answers would stall every
+  // a predicate that never answers would stall every
   // read; its wait is bounded, and the bound is checked at boot.
   test('refuses an audienceTimeout that is not whole milliseconds from 1 to 60000', ({
     assert,
@@ -1680,7 +1678,7 @@ test.group('defineConfig | announcements', () => {
     assert.include(problemOf({ announcements: { broadcast: 'yes' } }), '"announcements.broadcast"')
   })
 
-  // Decision 18: two tables of their own, named at the top like digestTable.
+  // Two tables of their own, named at the top like digestTable.
   test('names its tables, by default or as given', ({ assert }) => {
     const defaults = defineConfig({})
     assert.equal(defaults.announcementsTable, 'inbox_announcements')
@@ -1694,8 +1692,8 @@ test.group('defineConfig | announcements', () => {
     assert.equal(given.announcementStatesTable, 'notice_states')
   })
 
-  // Fails if an app of Stage 6 must change its config for Stage 7.
-  test('a Stage 6 config stays valid, with announcements off', ({ assert }) => {
+  // Fails if an app with digests and hours must change its config for announcements.
+  test('a config with digests and hours stays valid, with announcements off', ({ assert }) => {
     const config = defineConfig({
       categories: { team: { label: 'Team', digest: true }, account: { label: 'Account' } },
       preferences: { channels: { inbox: {}, mail: { label: 'E-mail' } } },

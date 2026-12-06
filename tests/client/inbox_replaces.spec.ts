@@ -527,7 +527,7 @@ test.group('Inbox store | an arrival that replaces an id', () => {
     assert.deepEqual(heard, [])
   })
 
-  // Stage 2 leftover: fails if an arrival older than the loaded pages jumps to the top (or never shows).
+  // Fails if an arrival older than the loaded pages jumps to the top (or never shows).
   test('an arrival older than the last loaded row stays out until loadMore brings it', async ({
     assert,
   }) => {

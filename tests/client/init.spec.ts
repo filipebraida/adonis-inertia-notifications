@@ -630,7 +630,7 @@ test.group('initNotifications | arrival toasts', (group) => {
     assert.equal(toasts()[0]?.type, 'default')
   })
 
-  // Stage 7, decision 6. Fails if an announcement shows an arrival toast in
+  // Fails if an announcement shows an arrival toast in
   // any mode, or is not told to `onArrival` (the browser alerts).
   test('an announcement never shows an arrival toast, even with all', async ({ assert }) => {
     for (const toast of [null, 'success'] as const) {

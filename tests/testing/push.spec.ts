@@ -18,8 +18,7 @@ import { pushApp, type PushApp } from '../push/push_app.js'
 import { decryptPush } from '../push/web_push.js'
 
 /**
- * The push helpers of `./testing`, after the reference's
- * `REF/src/Testing/PushFake.php` and `InteractsWithNotificationCenter.php`
+ * The push helpers of `./testing`
  * (`fakePush`, `createPushSubscription`, `assertPushed`, `assertNotPushed`,
  * `assertNothingPushed`). The fake replaces the sending of each push with a
  * record of it, once the push is dispatched (its transaction committed),
@@ -263,7 +262,7 @@ test.group('testing: fakePush', (group) => {
     assert.notInclude(message, 'global transaction')
   })
 
-  // Fix wave A, B1: a global transaction that commits (a seeder, a script,
+  // A global transaction that commits (a seeder, a script,
   // a suite that commits on purpose) pushes the savepoint send then.
   test('a global transaction that commits: the send in a transaction of its own is recorded then', async ({
     assert,
@@ -446,7 +445,7 @@ function translatorOf(messages: Record<string, string>): NonNullable<Translator>
   }
 }
 
-// Review of Task 7, I-1: a string is matched against what the push was
+// A string is matched against what the push was
 // built FROM (the message's title as it gave it, and that title with its
 // values, untranslated) as well as the title sent, so a negative assertion
 // cannot pass for a push sent under a generic or translated title.
@@ -530,7 +529,7 @@ test.group('testing: what a push was built from', (group) => {
   })
 })
 
-// Review of Task 7, m-4: one generated pair per process, one fake at a time.
+// One generated pair per process, one fake at a time.
 test.group('testing: fakePush without keys, and one fake at a time', (group) => {
   group.each.teardown(teardown)
 
@@ -582,7 +581,7 @@ test.group('testing: fakePush without keys, and one fake at a time', (group) => 
   })
 })
 
-// Review of Task 7, m-3: the documentation's "Testing push" example, run on the
+// The documentation's "Testing push" example, run on the
 // config of "Turn it on" step 3 exactly (no pause), with step 5's message
 // (stored here directly: the package's suite has no Facteur notification).
 test.group('testing: the documentation example on the "Turn it on" config', (group) => {

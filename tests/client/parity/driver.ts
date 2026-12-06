@@ -18,7 +18,7 @@ import * as vueEntry from '../../../src/client/vue/index.ts'
 import { assertNoWarnings, flush, withoutWindow } from '../vue/harness.ts'
 
 /**
- * One scenario suite, both frameworks (decision 12): a scenario names a
+ * One scenario suite, both frameworks: a scenario names a
  * component of the public entries (`'Toaster'`) and framework-neutral props
  * (plain data: no elements, no components, no render props), and asserts on
  * the DOM with `@testing-library/dom`. Anything framework-specific (slots,

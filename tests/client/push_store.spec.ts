@@ -1,7 +1,6 @@
 // Adapted from inertiaui/notifications (js/push.test.ts, js/pushArrivals.test.ts), MIT, © Protone Media B.V.
 //
-// Where it departs from the reference, on purpose (the binding rule of the
-// server task's re-review): the page never subscribes a device by itself
+// Where it departs from it, on purpose: the page never subscribes a device by itself
 // (only `enable()` and a rotated key of a device the server knows do), it
 // re-saves any subscription the browser holds with `refresh: true`, and it
 // releases one only when THAT answer says the server does not know it as
@@ -230,7 +229,7 @@ test.group('push store | the state of push on this device', () => {
     )
   })
 
-  // Task 8 review, Important 1: without a manifest, the Home Screen opens a
+  // Without a manifest, the Home Screen opens a
   // Safari tab again, so the instruction could never succeed.
   test('without a web app manifest, an iPhone or iPad is told push is not available', ({
     assert,
@@ -499,7 +498,7 @@ test.group('push store | turning push on and off', () => {
       'post /push/unsubscribe',
       `browser unsubscribe ${subscription.endpoint}`,
     ])
-    // Final review M-2: the browser's own subscription, so the server also
+    // the browser's own subscription, so the server also
     // removes the device its cookie names (an endpoint renewed since).
     assert.deepEqual(t.requests.at(-1)?.data, { endpoint: subscription.endpoint, current: true })
     assert.deepInclude(t.state(), { subscribed: false, busy: false, reason: null })
@@ -633,7 +632,7 @@ test.group('push store | the check of each page', () => {
     const t = tab(b, settings(true))
     await settle()
     const current = b.registration()!.subscription!
-    // Fix wave A, A6: no `/push/unsubscribe` first. The server keeps the
+    // No `/push/unsubscribe` first. The server keeps the
     // old device (and the cookie) until the new subscription is saved,
     // which replaces it through the cookie.
     assert.deepEqual(b.log, [
@@ -641,7 +640,7 @@ test.group('push store | the check of each page', () => {
       `browser unsubscribe ${previous.endpoint}`,
       'browser subscribe',
       'post /push/subscribe',
-      // Saved: the old endpoint's row goes (round 2 of Task 7's fixes).
+      // Saved: the old endpoint's row goes.
       'post /push/unsubscribe',
     ])
     assert.equal(t.requests[0].data?.refresh, true)
@@ -1350,8 +1349,8 @@ test.group('push store | initNotifications', (group) => {
   })
 })
 
-test.group('push store | fix round 1', () => {
-  // I1: only a well-formed `{ subscribed: false }` releases.
+test.group('push store | key rotation and releasing', () => {
+  // only a well-formed `{ subscribed: false }` releases.
   const ambiguous: Array<[string, HttpResponseLike | (() => never)]> = [
     ['a 200 HTML page', { status: 200, headers: {}, data: '<!doctype html><title>Log in</title>' }],
     [
@@ -1430,7 +1429,7 @@ test.group('push store | fix round 1', () => {
     assert.deepInclude(t.state(), { subscribed: false, reason: null })
   })
 
-  // I2: the previous user's pushes on screen close.
+  // the previous user's pushes on screen close.
   test('a release closes every notification of the registration, the previous user’s', async ({
     assert,
   }) => {
@@ -1485,7 +1484,7 @@ test.group('push store | fix round 1', () => {
     )
   })
 
-  // M4: by the item, never by the thread's tag alone; a push without an id stays.
+  // by the item, never by the thread's tag alone; a push without an id stays.
   test('reading an older item of a thread closes neither the newer one nor the test push', async ({
     assert,
   }) => {
@@ -1509,7 +1508,7 @@ test.group('push store | fix round 1', () => {
     assert.deepEqual([newer.closed, testPush.closed], [false, false])
   })
 
-  // M1: only our worker, and only links of this origin.
+  // only our worker, and only links of this origin.
   const message = (data: unknown, source: unknown) => {
     const answered: unknown[] = []
     const port = { postMessage: (value: unknown) => void answered.push(value) }
@@ -1598,7 +1597,7 @@ test.group('push store | fix round 1', () => {
     assert.isFalse(push.closed)
   })
 
-  // M5: a worker that never activates does not hold the lock for good.
+  // a worker that never activates does not hold the lock for good.
   test('a worker that never activates: failed with a retry, and the lock is free again', async ({
     assert,
   }) => {
@@ -1616,7 +1615,7 @@ test.group('push store | fix round 1', () => {
   })
 })
 
-test.group('push store | fix wave A', () => {
+test.group('push store | worker origin and tenant switch', () => {
   const ID = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
   const OPEN = `https://app.test${BASE}/${ID}/open`
   const message = (data: unknown, fields: { source?: unknown; origin?: string }) => {
@@ -1628,7 +1627,7 @@ test.group('push store | fix wave A', () => {
     }
   }
 
-  // A2: a visit needs our worker AND the page's origin.
+  // A visit needs our worker AND the page's origin.
   test('a visit from our worker’s script but another origin, or none, is ignored', async ({
     assert,
   }) => {
@@ -1648,7 +1647,7 @@ test.group('push store | fix wave A', () => {
     assert.deepEqual(t.bindings.visits, [])
   })
 
-  // A2: `shown` can only close a push: a missing source is accepted, another worker is not.
+  // `shown` can only close a push: a missing source is accepted, another worker is not.
   test('a shown message without a source closes the push whose toast shows; another worker’s does not', async ({
     assert,
   }) => {
@@ -1673,7 +1672,7 @@ test.group('push store | fix wave A', () => {
     assert.deepEqual([first.closed, second.closed], [true, false])
   })
 
-  // A5: a link of this origin carrying credentials is refused.
+  // A link of this origin carrying credentials is refused.
   test('a link of this origin with a user name or a password is ignored', async ({ assert }) => {
     const b = browser()
     const t = tab(b)
@@ -1696,7 +1695,7 @@ test.group('push store | fix wave A', () => {
     assert.deepEqual(b.assigned, [])
   })
 
-  // A1: devices and pushes are the person's; the inbox's identity is per tenant.
+  // Devices and pushes are the person's; the inbox's identity is per tenant.
   test('a tenant switch of the same person closes nothing and keeps the device as it was', async ({
     assert,
   }) => {
@@ -1811,7 +1810,7 @@ test.group('push store | fix wave A', () => {
   })
 })
 
-test.group('push store | fix wave A, the client', (group) => {
+test.group('push store | the client across a tenant switch', (group) => {
   group.each.teardown(() => {
     getNotificationsClient()?.destroy()
     setPushEnvironment(null)
@@ -1841,7 +1840,7 @@ test.group('push store | fix wave A, the client', (group) => {
     return { client, page }
   }
 
-  // A1: the inbox's switch aborts the inbox's requests, never the device's.
+  // The inbox's switch aborts the inbox's requests, never the device's.
   test('a tenant switch while the page’s check is on its way: its answer still lands', async ({
     assert,
   }) => {
@@ -1862,7 +1861,7 @@ test.group('push store | fix wave A, the client', (group) => {
     assert.isTrue(client.push.getSnapshot().subscribed)
   })
 
-  // A1, through `initNotifications`: the inbox resets on a tenant switch, push does not.
+  // The inbox resets on a tenant switch, push does not.
   test('a tenant switch with a push on screen: the push stays', async ({ assert }) => {
     const b = browser({ permission: 'granted' })
     const registration = b.installed()
@@ -1880,7 +1879,7 @@ test.group('push store | fix wave A, the client', (group) => {
     assert.isTrue(push.closed)
   })
 
-  // A4: destroying the client is no sign-out.
+  // Destroying the client is no sign-out.
   test('destroying the client closes no push', async ({ assert }) => {
     const b = browser({ permission: 'granted' })
     const registration = b.installed()
@@ -1897,7 +1896,7 @@ test.group('push store | fix wave A, the client', (group) => {
   })
 })
 
-test.group('push store | fix wave A, key rotation', () => {
+test.group('push store | the key a subscription was made with', () => {
   const NEW_KEY = encode(Array.from({ length: 65 }, (_, index) => (index * 13 + 4) % 256))
   const keyChanged = (publicKey = NEW_KEY): HttpResponseLike => ({
     status: 409,
@@ -1905,7 +1904,7 @@ test.group('push store | fix wave A, key rotation', () => {
     data: { message: 'another key', reason: 'vapid-key-changed', publicKey },
   })
 
-  // B3: the server stores the key the browser subscribed with.
+  // The server stores the key the browser subscribed with.
   test('a subscribe carries the key its subscription was made with', async ({ assert }) => {
     const b = browser({ permission: 'granted' })
     const held = b.installed().subscribed()
@@ -1932,7 +1931,7 @@ test.group('push store | fix wave A, key rotation', () => {
     assert.equal(clicked.requests.at(-1)?.data?.applicationServerKey, KEY)
   })
 
-  // B3 + A6: the server's 409 replaces the subscription with ITS key.
+  // The server's 409 replaces the subscription with ITS key.
   test('a refresh answered "vapid-key-changed" replaces the subscription with the server’s key', async ({
     assert,
   }) => {
@@ -1949,7 +1948,7 @@ test.group('push store | fix wave A, key rotation', () => {
       `browser unsubscribe ${previous.endpoint}`,
       'browser subscribe',
       'post /push/subscribe',
-      // Saved: the old endpoint's row goes (round 2 of Task 7's fixes).
+      // Saved: the old endpoint's row goes.
       'post /push/unsubscribe',
     ])
     assert.deepEqual(new Uint8Array(current.options.applicationServerKey), base64UrlBytes(NEW_KEY))
@@ -1973,7 +1972,7 @@ test.group('push store | fix wave A, key rotation', () => {
     assert.isTrue(t.state().subscribed)
   })
 
-  // A6: a failed save during a rotation never turns push off by itself.
+  // A failed save during a rotation never turns push off by itself.
   for (const [name, answer] of [
     ['fails', failed],
     ['answers ambiguously', { status: 200, headers: {}, data: '<html>login</html>' }],
@@ -2011,7 +2010,7 @@ test.group('push store | fix wave A, key rotation', () => {
   }
 })
 
-// Task 7 fix round, F-1: a page loaded before a key rotation whose user
+// A page loaded before a key rotation whose user
 // turns push on: the save's 409 `vapid-key-changed` is handled as the check
 // of each page handles it, with the key the answer carries.
 test.group('push store | turning push on after a key rotation', () => {
@@ -2088,7 +2087,7 @@ test.group('push store | turning push on after a key rotation', () => {
   })
 })
 
-// Re-review of fix wave A, N1: once the server told this page its current
+// Once the server told this page its current
 // key (a 409 `vapid-key-changed`), the store uses it, not the prop's, for
 // the rest of the page; a retry never posts `/push/unsubscribe` for the
 // subscription the browser now holds: it saves it again.
@@ -2188,7 +2187,7 @@ test.group('push store | the key the server told this page', () => {
   })
 })
 
-// Re-review of fix wave A, N3: the last known person is remembered across
+// The last known person is remembered across
 // pages without the prop, so the next person's page still compares.
 test.group('push store | the person across pages without push', () => {
   for (const [name, owner, closed] of [
@@ -2216,7 +2215,7 @@ test.group('push store | the person across pages without push', () => {
   }
 })
 
-// Task 7 fix round 2: after a `vapid-key-changed` replacement, the old
+// after a `vapid-key-changed` replacement, the old
 // endpoint's row goes once the new subscription is saved (without a device
 // cookie nothing else replaces it): never before, never the new one, and a
 // failure of that cleanup changes nothing.

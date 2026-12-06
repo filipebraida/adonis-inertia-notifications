@@ -8,9 +8,8 @@ import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The preference routes, after the reference's `REF/tests/PreferencesTest.php`
- * (listing, saving, validation). Unlike the reference, the routes answer 404
- * while preferences are off (decision 7 of the stage), like a disabled action.
+ * The preference routes (listing, saving, validation). They answer 404 while
+ * preferences are off, like a disabled action.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -148,7 +147,7 @@ test.group('HTTP | preferences', (group) => {
     assert.equal(logged, 1)
   })
 
-  // Final review B, m-8: fails if a save that kept conflicting (nothing
+  // Fails if a save that kept conflicting (nothing
   // written) is not answered 503 as JSON, which the client retries.
   test('POST /preferences answers 503 as JSON when the save stays busy', async ({ assert }) => {
     const { api, manager } = await setup()
@@ -222,7 +221,7 @@ test.group('HTTP | preferences', (group) => {
   })
 })
 
-/** Task 3 of Stage 6: digests, notification hours and the time zone on the routes. */
+/** digests, notification hours and the time zone on the routes. */
 const DIGESTS: InboxConfig = {
   ...PREFERENCES,
   categories: {
@@ -307,7 +306,7 @@ test.group('HTTP | preferences with digests and hours', (group) => {
   })
 
   // Fails if a key of a feature that is off is accepted, while the rest of
-  // the route works as in Stage 5.
+  // the rest of the route is unaffected.
   test('POST refuses the keys of a feature that is off with 422', async ({ assert }) => {
     const { api, count } = await setup()
     for (const [body, field] of [
@@ -326,8 +325,10 @@ test.group('HTTP | preferences with digests and hours', (group) => {
   })
 
   // Fails if an app without digests and hours sees any change in the
-  // answers (off = zero cost; Review Focus 6): the Stage 5 table exactly.
-  test('without digests and hours, the answers are those of Stage 5', async ({ assert }) => {
+  // answers (off = zero cost): the answer has only the choices and the pause.
+  test('without digests and hours, the answers carry no frequency, hours or zone', async ({
+    assert,
+  }) => {
     const { api } = await setup()
     const stage5 = (mail: boolean) => ({
       channels: [

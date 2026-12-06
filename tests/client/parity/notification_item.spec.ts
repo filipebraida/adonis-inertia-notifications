@@ -19,7 +19,7 @@ import { canonical, withKeyboardBrowser, withPopover, withZone } from './dom.ts'
 
 /**
  * `NotificationItem` and `ItemGroup` without render props, run once per
- * framework through the driver (decision 12). Listeners are plain functions
+ * framework through the driver. Listeners are plain functions
  * in both: React's `onSelect`/`onItemClick`/`onAction` props are the Vue
  * events of the same names (Vue's `item-click` and `action` pass the click
  * first: `onItemClick`/`onAction` below adapt).

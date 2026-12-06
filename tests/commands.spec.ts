@@ -36,7 +36,7 @@ test.group('commands | index', () => {
 })
 
 test.group('commands | inbox:prune', () => {
-  // Final review A, m-2 (decision 5, kept): --days also ends announcements
+  // --days also ends announcements
   // older than that, whether or not they have an end; the help says so.
   test('--days says in its help that it also deletes older announcements', ({ assert }) => {
     const days = InboxPrune.flags.find((flag) => flag.name === 'days')!
@@ -87,10 +87,10 @@ test.group('commands | inbox:prune', () => {
     await teardownApp(app)
   })
 
-  // Stage 7 Task 6 review m-4. Fails if --days 0 runs: it would delete
+  // Fails if --days 0 runs: it would delete
   // every read notification and, with announcements, every live one.
-  // Final review A, m-3: a count that overflows a Date is refused too.
-  // Final re-review I-2: 400 000 days put the cutoff in the year 931,
+  // a count that overflows a Date is refused too.
+  // 400 000 days put the cutoff in the year 931,
   // which SQLite compared as text, after every row: everything went.
   for (const days of ['0', '-1', '-0.5', '365001', '400000', '100000001']) {
     test(`--days ${days} is refused with exit 1 and nothing deleted`, async ({
@@ -124,7 +124,7 @@ test.group('commands | inbox:prune', () => {
     })
   }
 
-  // Final re-review I-2: the bound itself runs, and deletes nothing recent.
+  // the bound itself runs, and deletes nothing recent.
   test('--days 365000 runs and keeps every recent row', async ({ assert, cleanup }) => {
     const { app, db } = await setupApp({ inbox: { announcements: {} } })
     cleanup(() => teardownApp(app))

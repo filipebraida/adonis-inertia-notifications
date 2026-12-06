@@ -7,10 +7,9 @@ import { HOSTS, ORIGIN, pushApp, SUBJECT, type PushApp } from './push_app.js'
 import { verifiedVapid } from './web_push.js'
 
 /**
- * Sending a push to a person's devices, after the reference's
- * `REF/tests/PushSenderTest.php:52-268`, against a fake push service on
- * 127.0.0.1 that checks the VAPID header with the public key and decrypts
- * the body with each device's keys, so the bytes on the wire are proved.
+ * Sending a push to a person's devices, against a fake push service on
+ * 127.0.0.1 that checks the VAPID header with the public key and decrypts the
+ * body with each device's keys, so the bytes on the wire are proved.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -134,7 +133,7 @@ test.group('web push | sender', (group) => {
     assert.equal(pushedTo(there)[0].notification.navigate, 'https://other.acme.test/open')
   })
 
-  // Task 2 review M5: push.url wins over the origin a request stored.
+  // push.url wins over the origin a request stored.
   test('prefers push.url to the stored origin, and skips a device with neither', async ({
     assert,
   }) => {
@@ -223,7 +222,7 @@ test.group('web push | sender', (group) => {
     assert.deepEqual(reasons, ['BadJwtToken', 'm', 'plain text'])
   })
 
-  // The review of Task 2: never follow a push service's redirect, which
+  // Never follow a push service's redirect, which
   // would reach a host outside the list.
   test('does not follow a redirect', async ({ assert }) => {
     const { manager, db, device, service } = await open({
@@ -262,7 +261,7 @@ test.group('web push | sender', (group) => {
     assert.deepEqual(await rowsOf(slow.db), [tablet.id])
   })
 
-  // Review I1: a refusal's body is read up to a small cap, then cancelled:
+  // a refusal's body is read up to a small cap, then cancelled:
   // a huge or never-ending body costs nothing beyond it.
   test('reads at most a few kilobytes of a refusal, however long the body', async ({ assert }) => {
     const chunk = 'x'.repeat(64 * 1024)
@@ -302,7 +301,7 @@ test.group('web push | sender', (group) => {
     assert.equal(none.status, 502)
   })
 
-  // Review m4: a push service quoting the token alone, not the whole URL.
+  // a push service quoting the token alone, not the whole URL.
   test('keeps the token of an endpoint out of the logs, even quoted on its own', async ({
     assert,
   }) => {
@@ -347,7 +346,7 @@ test.group('web push | sender', (group) => {
     assert.deepEqual(await rowsOf(db), [rotated.id])
   })
 
-  // Review m3: a key rotation must not stop pushes silently. One line per
+  // a key rotation must not stop pushes silently. One line per
   // send, naming the devices; no key in it.
   test('logs the devices made with another VAPID key once per send, with no key', async ({
     assert,

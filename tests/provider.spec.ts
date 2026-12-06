@@ -32,7 +32,7 @@ test.group('NotificationsProvider', () => {
     await teardownApp(app)
   })
 
-  // Stage 7, Task 0: the announcements model follows the configured table,
+  // the announcements model follows the configured table,
   // as the digest items one does.
   test('points the announcements model at the configured table', async ({ assert }) => {
     const { app } = await setupApp({ inbox: { announcementsTable: 'notices' } })
@@ -174,7 +174,7 @@ test.group('NotificationsProvider | preference channels and Facteur', () => {
   const categories = { billing: { label: 'Billing' } }
   const facteur = { channels: { inbox: {}, mail: {} } }
 
-  // Final review M2: fails if a column whose `via` names no Facteur channel boots
+  // Fails if a column whose `via` names no Facteur channel boots
   // silently: its switches save and never skip a send.
   test('a preference channel naming an unknown Facteur channel logs one warning naming it', async ({
     assert,
@@ -205,7 +205,7 @@ test.group('NotificationsProvider | preference channels and Facteur', () => {
 test.group('NotificationsProvider | web push', () => {
   const subject = 'mailto:ops@acme.test'
 
-  // Decision 14 of Stage 5: `push` in a column's via is web push, not a Facteur channel.
+  // `push` in a column's via is web push, not a Facteur channel.
   test('a column covering "push" warns nothing while push is configured', async ({ assert }) => {
     const warnings = await warningsAtBoot(
       {
@@ -218,7 +218,7 @@ test.group('NotificationsProvider | web push', () => {
     assert.isEmpty(warnings.filter((w) => w.includes('adonis-inertia-notifications')))
   })
 
-  // Decision 18 of Stage 5: keys that are not one pair stop the boot, with
+  // Keys that are not one pair stop the boot, with
   // the fix, and no message quotes a key.
   test('VAPID keys that are not one P-256 pair stop the boot, saying how to fix them', async ({
     assert,
@@ -247,7 +247,7 @@ test.group('NotificationsProvider | web push', () => {
     await assert.doesNotReject(() => bootWith('better-sqlite3', { push: { ...keys, subject } }))
   })
 
-  // Task 2 review M3: a machine without the keys boots, push off, and says so once.
+  // a machine without the keys boots, push off, and says so once.
   test('a push block without keys and subject boots with push off and one warning', async ({
     assert,
   }) => {
@@ -401,7 +401,7 @@ test.group('NotificationsProvider | throttle and @adonisjs/limiter', () => {
   })
 })
 
-// Stage 6, Task 1 (decision 10): luxon is an optional peer, imported only
+// luxon is an optional peer, imported only
 // while digests or notification hours are on.
 test.group('NotificationsProvider | luxon', (group) => {
   group.each.teardown(() => setLuxonImporter(null))
@@ -452,7 +452,7 @@ test.group('NotificationsProvider | luxon', (group) => {
     const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
     assert.equal(pkg.peerDependencies.luxon, '^3.0.0')
     assert.deepEqual(pkg.peerDependenciesMeta.luxon, { optional: true })
-    // Decision 24: mail only to test the default digest mail.
+    // Mail only to test the default digest mail.
     assert.property(pkg.devDependencies, '@adonisjs/mail')
     assert.notProperty(pkg.dependencies, '@adonisjs/mail')
   })
@@ -461,7 +461,7 @@ test.group('NotificationsProvider | luxon', (group) => {
     await assert.doesNotReject(() => bootWithLimiter({ ...digests, notificationHours: {} }))
   })
 
-  // Stage 6, Task 2: the manager keeps the time math made at boot, only
+  // the manager keeps the time math made at boot, only
   // while digests or hours are on.
   test('the manager holds the time math only while digests or hours are on', async ({ assert }) => {
     const seen: Array<unknown> = []

@@ -60,7 +60,7 @@ function fits(pattern: string, channel: string): boolean {
   )
 }
 
-test.group('announcement channels (Stage 7)', () => {
+test.group('announcement channels', () => {
   test('exposes the two announcement patterns', ({ assert }) => {
     assert.deepEqual(ANNOUNCEMENT_CHANNEL_PATTERNS, [
       'notifications/announcements',

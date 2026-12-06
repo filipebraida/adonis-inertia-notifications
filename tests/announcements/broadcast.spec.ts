@@ -7,11 +7,9 @@ import type { InboxBroadcaster, InboxConfig } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * Telling the open pages about an announcement (Stage 7, Task 4, decision
- * 10), after the reference's `REF/src/Events/AnnouncementPublished.php`:
- * with `announcements.broadcast`, a publication, an edit and a withdrawal
- * send one message, id and action only, on everyone's channel or the
- * tenant's, once committed. Off by default.
+ * Telling the open pages about an announcement: with `announcements.broadcast`,
+ * a publication, an edit and a withdrawal send one message, id and action only,
+ * on everyone's channel or the tenant's, once committed. Off by default.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -124,7 +122,7 @@ test.group('announcements | told on the announcement channels', (group) => {
     assert.lengthOf(announcements(), 1)
   })
 
-  // Task 4 review I-1. Fails if a savepoint's release tells the pages: they
+  // Fails if a savepoint's release tells the pages: they
   // would fetch before the outer commit, get a 404 and drop it for good.
   test('in a nested transaction: sent after the outermost commit, never at the release', async ({
     assert,
@@ -171,7 +169,7 @@ test.group('announcements | told on the announcement channels', (group) => {
     assert.lengthOf(announcements(), before)
   })
 
-  // Task 5 review m-2. Fails if each nested write adds its own listener on
+  // Fails if each nested write adds its own listener on
   // the root (past 10, Node warns MaxListenersExceededWarning), or if one is
   // left behind once the root settles.
   for (const end of ['commit', 'rollback'] as const) {

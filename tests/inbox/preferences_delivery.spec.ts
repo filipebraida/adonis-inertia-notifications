@@ -105,10 +105,8 @@ test.group('Facteur | a falsy builder skips its channel alone', () => {
 })
 
 /**
- * Preferences on delivery, after the reference's
- * `REF/src/Listeners/ApplyNotificationPreferences.php` (one channel skipped,
- * the others sent) and `REF/tests/PreferencesTest.php`. The inbox channel
- * applies the `inbox` choice by itself (`store()`); `withInboxRules()`
+ * Preferences on delivery (one channel skipped, the others sent). The inbox
+ * channel applies the `inbox` choice by itself (`store()`); `withInboxRules()`
  * reads every channel's verdict once in `shouldSend()` and turns each
  * switched-off builder into one that answers null.
  */
@@ -366,7 +364,7 @@ class AsyncCategory extends withInboxRules(Notification<any, DeliveryParams>) {
   }
 }
 
-/** Decision 3: `notificationCategory()`, else the message's, else Facteur's options. */
+/** `notificationCategory()`, else the message's, else Facteur's options. */
 class Flexible extends withInboxRules(Notification<any, DeliveryParams>) {
   static options = {
     name: 'Flexible',
@@ -577,7 +575,7 @@ test.group('Preferences | delivery', (group) => {
   })
 
   // Fails if a locked category or Facteur's `critical` follow the switches
-  // (decision 5: they always send).
+  // (they always send).
   test('a locked category and a critical class send with everything off', async ({ assert }) => {
     const { facteur, manager, sent, rows } = await setup()
     await manager.setPreferences(me, {
@@ -592,7 +590,7 @@ test.group('Preferences | delivery', (group) => {
     assert.sameMembers(await rows(), ['PasswordChanged', 'CardDeclined'])
   })
 
-  // Fails if the checks reach beyond the configured categories (decision 5).
+  // Fails if the checks reach beyond the configured categories.
   test('a category outside the config, or none, sends with every channel off', async ({
     assert,
   }) => {
@@ -607,7 +605,7 @@ test.group('Preferences | delivery', (group) => {
   })
 
   // Fails if a class with no inbox is not checked: its category comes from
-  // `notificationCategory()` (decision 3).
+  // `notificationCategory()`.
   test('a class with no inbox follows the category of notificationCategory()', async ({
     assert,
   }) => {
@@ -621,7 +619,7 @@ test.group('Preferences | delivery', (group) => {
     assert.deepEqual(sent, ['fake'])
   })
 
-  // Fails if the category is not taken in decision 3's order:
+  // Fails if the category is not taken in this order:
   // `notificationCategory()`, else the message's, else Facteur's options.
   test("the category is the class's, else the message's, else Facteur's", async ({ assert }) => {
     const { facteur, manager, sent, rows } = await setup()
@@ -647,7 +645,7 @@ test.group('Preferences | delivery', (group) => {
   })
 
   // Fails if the inbox channel relies on the mixin: a class without it must
-  // still keep a switched-off category out of the inbox (decision 1).
+  // still keep a switched-off category out of the inbox.
   test('without the mixin the inbox follows the choice and the other channel sends', async ({
     assert,
   }) => {
@@ -833,7 +831,7 @@ test.group('Preferences | delivery', (group) => {
     assert.lengthOf(reads, 1)
   })
 
-  // Fails if the mixin ignores the send's tenant (decision 2: per tenant).
+  // Fails if the mixin ignores the send's tenant (per tenant).
   test('a choice in one tenant does not hold in another', async ({ assert }) => {
     const { facteur, manager, sent } = await setup()
     await manager.setPreferences(me, { preferences: { billing: { fake: false } } })

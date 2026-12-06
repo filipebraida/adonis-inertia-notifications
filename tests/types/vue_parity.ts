@@ -1,10 +1,10 @@
-// Decision 12: every public type of `./react` is importable from `./vue`
+// Every public type of `./react` is importable from `./vue`
 // under the same name (checked by `pnpm typecheck`), apart from the icon
 // resolver each framework names after itself (`ReactIconResolver`,
 // `VueIconResolver`), and the Vue composables' return types (`UseNotifications`,
 // `UseToasts`, `UseNotificationLabels`, Vue only), and the `item` slot's payload
 // (`ItemSlotProps`, Vue only). `tests/client/vue/exports.spec.ts` keeps this list
-// complete; since Stage 8's last task nothing is pending.
+// complete; nothing is pending.
 import type {
   ActionClick,
   ActionData,

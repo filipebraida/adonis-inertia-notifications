@@ -1,5 +1,5 @@
 /**
- * Compile-only (final review B, m-7): an app that catches
+ * Compile-only: an app that catches
  * `E_INBOX_INVALID_PREFERENCES` reads the input it is about (`field`, such
  * as `notificationHours.days.monday`) without a cast. Never executed.
  */

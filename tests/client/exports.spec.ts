@@ -199,14 +199,14 @@ test.group('public exports', () => {
       'InboxHttpError',
       'InboxTimeoutError',
       'actorsText',
-      // The notification hours editor's logic (Stage 6, Task 9).
+      // The notification hours editor's logic.
       'addRange',
       'batchControls',
       'claimActionErrors',
       'createInertiaBindings',
       'createSeenTracker',
       'dayProblem',
-      // The frequency column (Stage 6, Task 9).
+      // The frequency column.
       'frequencyApplies',
       'frequencyCell',
       'frequencyColumn',
@@ -223,7 +223,7 @@ test.group('public exports', () => {
       'itemHref',
       'listHref',
       'listScope',
-      // Web push on this device: the device control's view model (Stage 5, Task 6).
+      // Web push on this device: the device control's view model.
       'otherPushDevices',
       'pauseChoices',
       'pauseEnd',
@@ -231,7 +231,7 @@ test.group('public exports', () => {
       'preferencesTable',
       'preferencesView',
       'pushDeviceView',
-      // The tag of an item on a device, shared with the server (Stage 5, decision 12).
+      // The tag of an item on a device, shared with the server.
       'pushTagOf',
       'receives',
       'removeRange',

@@ -420,7 +420,7 @@ test.group('serializeItem | collapsed actors', () => {
     assert.equal(serializeItem(row, null).title, 'The team commented')
   })
 
-  // Fails if a plain row loses the neutral values of Task 1, or {actors} is not its one actor.
+  // Fails if a plain row loses the neutral values, or {actors} is not its one actor.
   test('a plain row: its actor, or none', ({ assert }) => {
     const row = makeRow({ ...baseData, title: '{actors} paid', titleValues: {} })
     const item = serializeItem(row, null)
@@ -539,8 +539,8 @@ test.group('serializeItem and serializeAnnouncement | announcements on', () => {
     assert.isNull(serializeAnnouncement({ ...row, expiresAt: null }, null).expiresAt)
   })
 
-  // Stage 7, Task 5. Fails if an ended snooze is sent: the announcement is
-  // back in the inbox under its id (decision 8), and a client reading
+  // Fails if an ended snooze is sent: the announcement is
+  // back in the inbox under its id, and a client reading
   // `snoozedUntil` would hold it as snoozed (and wake it again and again).
   test('an announcement sends its snooze only while it runs', ({ assert }) => {
     const until = new Date('2027-01-01T10:00:00.000Z')

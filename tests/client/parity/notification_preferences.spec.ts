@@ -352,7 +352,7 @@ function tableScenarios(fw: Framework) {
     assert.equal(toasts[0].title, 'Your preferences could not be saved.')
   })
 
-  // Task 6 review: fails if a save answered after a newer one of another
+  // Fails if a save answered after a newer one of another
   // switch puts that newer switch back (each answer counts for its own cell).
   test(`${fw.name}: two switches saved, answered out of order: both stay as clicked`, async ({
     assert,
@@ -372,7 +372,7 @@ function tableScenarios(fw: Framework) {
     assert.equal(switchOf('billing.inbox').getAttribute('aria-checked'), 'false')
   })
 
-  // Task 6 review: fails if a busy server (503) that stays busy is not, in
+  // Fails if a busy server (503) that stays busy is not, in
   // the end, a switch put back and the error toast, in either framework.
   test(`${fw.name}: a save the server stays busy for (503) goes back with the error toast`, async ({
     assert,

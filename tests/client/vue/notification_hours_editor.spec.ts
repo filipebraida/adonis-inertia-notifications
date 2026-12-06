@@ -61,7 +61,7 @@ test.group('Vue NotificationHoursEditor', (group) => {
     getNotificationsClient()?.destroy()
   })
 
-  // Task 6 review m2 (was "answers input, not change"): fails if a time
+  // Fails if a time
   // field waits for `change` instead of reacting to each `input`, if a lone
   // `change` with another value (a picker that commits that way) is no
   // edit, or if a `change` with the value shown sends or waits again.
@@ -100,8 +100,8 @@ test.group('Vue NotificationHoursEditor', (group) => {
     })
   }).timeout(8000)
 
-  // Fails if a kept editor still listens to the page while away (Task 6
-  // review m3: the listeners themselves are checked, since deactivating
+  // Fails if a kept editor still listens to the page while away: the
+  // listeners themselves are checked, since deactivating
   // already sent what waited), or loses what waits.
   test('KeepAlive: leaving sends what waits; away, the editor does not listen to the page', async ({
     assert,
@@ -157,7 +157,7 @@ test.group('Vue NotificationHoursEditor', (group) => {
     }
   })
 
-  // Task 6 review (the twin of React's m1): fails if, after a hot reload
+  // Fails if, after a hot reload
   // (the old client destroyed, a new one started in the same task), a save
   // the server answered with the day put back is judged against the old
   // client's store, reset by its destroy(), and nothing is said.

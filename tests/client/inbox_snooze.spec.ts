@@ -11,11 +11,10 @@ import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
 /**
- * Snoozing in the client store, after the snooze tests of the reference's
- * `js/inbox.test.ts` (out of the inbox and its counts, into the Snoozed
+ * Snoozing in the client store, (out of the inbox and its counts, into the Snoozed
  * list, rolled back on failure; bulk reads leave snoozed items alone; a
- * snooze of another session), plus the wake timer, which the reference
- * leaves to a scheduled command.
+ * snooze of another session), plus the wake timer; the store leaves
+ * the sweep to a scheduled command.
  */
 
 // UUID v7-like ids that sort as strings: C < B (ID2) < A (ID1) < NEW.

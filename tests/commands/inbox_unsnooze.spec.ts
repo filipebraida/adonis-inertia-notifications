@@ -8,8 +8,7 @@ import type { NotifiableRef } from '../../src/types.ts'
 import { setupApp, teardownApp } from '../helpers.ts'
 
 /**
- * `node ace inbox:unsnooze`, after the reference's unsnooze command tests
- * (`REF/tests/InboxTest.php`): the optional sweep for apps that want ended
+ * `node ace inbox:unsnooze`: the optional sweep for apps that want ended
  * snoozes back on a schedule, without waiting for the user's next read.
  */
 

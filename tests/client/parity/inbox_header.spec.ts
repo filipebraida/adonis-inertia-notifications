@@ -417,7 +417,7 @@ function scenarios(fw: Framework) {
     assert.equal(view.container.querySelector('[data-inbox-tab="all"]')!.textContent, 'Tudo')
   })
 
-  // Stage 8 browser evidence D-2: a switch pt-BR → en without a reload, the
+  // A switch pt-BR → en without a reload, the
   // way an app does it: the provider's labels and locale, and the global
   // table for the texts made outside components (`replace`, since English
   // is `{}`). Every text is English again.
@@ -846,7 +846,7 @@ function pauseScenarios(fw: Framework) {
     assert.equal(root.querySelector('[data-inbox-header]')!.getAttribute('tabindex'), '-1')
   })
 
-  // Final re-review m5: a pause change that lands in the task of the mount,
+  // a pause change that lands in the task of the mount,
   // before the next tick, is a change made while the header is open: told,
   // not only remembered.
   test(`${fw.name}: a pause change right after the mount, in the same task, is announced`, async ({

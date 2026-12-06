@@ -21,7 +21,7 @@ import { hydrateVue, renderVueToString } from './harness.ts'
 
 /**
  * The Vue facts the layer builds on, checked in this runner before any of
- * it depends on them (they came from memory in the survey).
+ * it depends on them.
  */
 test.group('Vue in this runner', () => {
   test('the runner loads Vue 3.5 or newer, the development build', ({ assert }) => {
@@ -155,7 +155,7 @@ test.group('Vue in this runner', () => {
     container.remove()
   })
 
-  // The layer reads "this instance is being hydrated" from it (review I1):
+  // The layer reads "this instance is being hydrated" from it:
   // a component that hydrates after the provider mounted (Suspense, an async
   // component, lazy hydration) still starts from the server's state.
   test('(f) vnode.el in setup is set exactly while that instance hydrates', async ({ assert }) => {
@@ -208,7 +208,7 @@ test.group('Vue in this runner', () => {
     unmount()
   })
 
-  // Review m2 of Task 3: fails if a vnode an app keeps and mounts again (a cached `h(Bell)`
+  // Fails if a vnode an app keeps and mounts again (a cached `h(Bell)`
   // toggled by `v-if`) counts as hydrating: it carries its old, detached `el` into setup.
   test('(g) a kept vnode mounted again under the provider does not start from the server', async ({
     assert,
@@ -238,7 +238,7 @@ test.group('Vue in this runner', () => {
     container.remove()
   })
 
-  // Final review B m1: fails if a kept vnode whose ancestor was removed counts as
+  // Fails if a kept vnode whose ancestor was removed counts as
   // hydrating: its old element still sits in that detached ancestor.
   test('(g) a kept vnode under a removed ancestor, mounted again, does not start from the server', async ({
     assert,
@@ -267,7 +267,7 @@ test.group('Vue in this runner', () => {
     container.remove()
   })
 
-  // Review m6 of Task 3: fails if a server render that warns (an invalid prop) passes.
+  // Fails if a server render that warns (an invalid prop) passes.
   test('(h) the harness fails a server render that warns', async ({ assert }) => {
     const Strict = defineComponent({
       props: { count: { type: Number, required: true } },

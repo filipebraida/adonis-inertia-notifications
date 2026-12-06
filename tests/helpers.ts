@@ -17,8 +17,8 @@ export const BASE_URL = new URL('../', import.meta.url)
 
 /**
  * A new, empty folder under `tests/tmp` for one run of a test file, named
- * `<prefix>-<random>`. Two runs sharing the checkout at the same time (a
- * reviewer's and the controller's, or two databases in parallel) never
+ * `<prefix>-<random>`. Two runs sharing the checkout at the same time (two databases in
+ * parallel, say) never
  * write to each other's folder. It stays inside the checkout, so what is
  * written there still resolves the package's `node_modules`. The caller
  * removes it when done.

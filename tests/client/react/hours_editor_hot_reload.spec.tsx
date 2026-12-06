@@ -77,7 +77,7 @@ test.group('NotificationHoursEditor after a hot reload (React)', (group) => {
     getNotificationsClient()?.destroy()
   })
 
-  // Task 6 review m1, the other side: a save the new client's store took
+  // A save the new client's store took
   // says nothing.
   test('a save after initNotifications() again is judged by the new store', async ({ assert }) => {
     const first = await boot()
@@ -98,7 +98,7 @@ test.group('NotificationHoursEditor after a hot reload (React)', (group) => {
     assert.isNull(day().querySelector('[data-inbox-hours-day-error]'))
   })
 
-  // Task 6 review m1: fails if a settled save is judged against the store of
+  // Fails if a settled save is judged against the store of
   // the client that was there at the editor's first render. That client's
   // store was reset by its destroy(), so a save the server answered with the
   // day put back was never said to be unsaved.

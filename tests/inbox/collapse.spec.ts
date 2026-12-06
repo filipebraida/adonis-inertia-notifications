@@ -9,9 +9,8 @@ import type { InboxBroadcaster, NotifiableRef } from '../../src/types.js'
 import { blockedOrSettled, setupApp, teardownApp } from '../helpers.js'
 
 /**
- * Collapsing with actors, after the reference's `REF/tests/CollapseTest.php`.
- * Where the reference moves the collapsed row to the top by its
- * `created_at`, here it gets a new id (`replaces` names the old one).
+ * Collapsing with actors. The collapsed row gets a new id (`replaces` names the
+ * old one).
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -445,7 +444,7 @@ test.group('InboxManager | collapse', (group) => {
     assert.match(String(warned[0][1]), /collapse/)
   })
 
-  // Decision 4 of Stage 6: the window opens under the first send's id, and
+  // The window opens under the first send's id, and
   // each delivery that joins moves it to its own send id.
   test('a window opens and moves under the send ids, the earlier ones in collapsed.ids', async ({
     assert,

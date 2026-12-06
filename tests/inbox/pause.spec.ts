@@ -16,18 +16,16 @@ import { setupApp, teardownApp } from '../helpers.js'
 import { closeHoldApps, HOLD, holdApp, InvoicePaid, member } from '../digests/hold_app.js'
 
 /**
- * The pause on the server, after the reference's `REF/tests/PauseTest.php`
- * (the tests without digests: :140, :153, :204, :385, :408, :443, :460,
- * :479). Unlike the reference:
+ * The pause on the server:
  *
  * - the pause quiets everything but locked categories and critical
- *   messages, mentions included, with or without preferences (decision 9);
- * - the mail and other channels still go out without digests (decision 8
- *   of Stage 4, decision 3 of Stage 6); with digests, `withInboxRules()`
- *   holds them until the pause ends (see "Pause | mail" below);
- * - a pause ends at most 366 days ahead (decision 15);
+ *   messages, mentions included, with or without preferences;
+ * - the mail and other channels still go out without digests; with digests,
+ *   `withInboxRules()` holds them until the pause ends (see "Pause | mail"
+ *   below);
+ * - a pause ends at most 366 days ahead;
  * - the pause is the person's: it lives on the owner's `('*', '*')` row of
- *   tenant `''` and holds in every tenant (decision 2).
+ *   tenant `''` and holds in every tenant.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -183,7 +181,7 @@ test.group('Pause | pausing and resuming', (group) => {
     assert.isFalse(await manager.resume(me))
   })
 
-  // Fails if a time that is not ahead, or past the cap, is saved (REF :385).
+  // Fails if a time that is not ahead, or past the cap, is saved.
   test('refuses a time that is not in the future or more than 366 days ahead', async ({
     assert,
   }) => {
@@ -206,8 +204,7 @@ test.group('Pause | pausing and resuming', (group) => {
   })
 
   // Fails if the end is stored in the zone of the date given, or in another
-  // shape than ISO in UTC, or on another row than ('*', '*') of tenant ''
-  // (REF :408).
+  // shape than ISO in UTC, or on another row than ('*', '*') of tenant ''.
   test("stores the end in UTC on the owner's settings row, in no tenant", async ({ assert }) => {
     const { manager, settings, settingsRows } = await setup()
     const soon = from(2 * HOUR)
@@ -224,7 +221,7 @@ test.group('Pause | pausing and resuming', (group) => {
     assert.deepEqual(await settings(), { paused_until: null })
   })
 
-  // Fails if a pause overwrites the other settings of the row (REF :408, :422).
+  // Fails if a pause overwrites the other settings of the row.
   test('keeps the other settings of the owner', async ({ assert }) => {
     const { manager, settings, writeSettings } = await setup()
     await writeSettings(me, { timezone: 'America/New_York' })
@@ -238,7 +235,7 @@ test.group('Pause | pausing and resuming', (group) => {
     assert.deepEqual(await settings(), { timezone: 'America/New_York', paused_until: null })
   })
 
-  // Fails if an ended pause still reads as one (REF :204, decision 16).
+  // Fails if an ended pause still reads as one.
   test('a pause whose end has come reads as no pause', async ({ assert }) => {
     const { manager, writeSettings } = await setup()
     await writeSettings(me, { paused_until: from(-1000).toISOString() })
@@ -246,7 +243,7 @@ test.group('Pause | pausing and resuming', (group) => {
     assert.isFalse(await manager.resume(me))
   })
 
-  // Fails if the pause is per tenant, or reaches another owner (decision 2).
+  // Fails if the pause is per tenant, or reaches another owner.
   test('holds in every tenant of the owner and for no one else', async ({ assert }) => {
     const { manager } = await setup()
     const until = from(HOUR)
@@ -261,7 +258,7 @@ test.group('Pause | pausing and resuming', (group) => {
     assert.isNull(await manager.pausedUntil(meInOrg))
   })
 
-  // Fails if pausing needs the config, or the config off still reads it (REF :443).
+  // Fails if pausing needs the config, or the config off still reads it.
   test('saves a pause while pausing is off, and ignores it', async ({ assert }) => {
     const { manager, settings, arrived } = await setup({ ...PAUSE, pause: false })
     const until = from(HOUR)
@@ -314,7 +311,7 @@ test.group('Pause | events and announcements', (group) => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
-  // Fails if an event is missing, repeated, or carries the wrong end (REF :460).
+  // Fails if an event is missing, repeated, or carries the wrong end.
   test('inbox:paused on a pause or a new end, inbox:resumed on a resume', async ({ assert }) => {
     const { manager, paused, resumed } = await setup()
     const until = from(HOUR)
@@ -332,7 +329,7 @@ test.group('Pause | events and announcements', (group) => {
     assert.deepEqual(resumed, [{ target: meInOrg }])
   })
 
-  // Fails if a resume without an active pause is reported (REF :479).
+  // Fails if a resume without an active pause is reported.
   test('no inbox:resumed without an active pause', async ({ assert }) => {
     const { manager, resumed, writeSettings } = await setup()
     await manager.resume(me)
@@ -409,7 +406,7 @@ test.group('Pause | arrivals', (group) => {
   })
 
   // Fails if a paused arrival is dropped, not counted, or announced with
-  // sound (REF :153).
+  // sound.
   test('an arrival during a pause is stored, counted and announced quietly', async ({ assert }) => {
     const { manager, arrived, quietRow } = await setup()
     await manager.pause(me, from(HOUR))
@@ -430,7 +427,7 @@ test.group('Pause | arrivals', (group) => {
     assert.notProperty(arrived[1], 'quiet')
   })
 
-  // Fails if the pause quiets a locked category or a critical message (REF :140, decision 9).
+  // Fails if the pause quiets a locked category or a critical message.
   test('a locked category and a critical message arrive with sound', async ({ assert }) => {
     const { manager, arrived, quietRow } = await setup()
     await manager.pause(me, from(HOUR))
@@ -448,7 +445,7 @@ test.group('Pause | arrivals', (group) => {
     assert.notProperty(arrived[1], 'quiet')
   })
 
-  // Fails if a mention goes through the pause (decision 9).
+  // Fails if a mention goes through the pause.
   test('a mention arrives quietly', async ({ assert }) => {
     const { manager, arrived, quietRow } = await setup()
     await manager.pause(me, from(HOUR))
@@ -458,7 +455,7 @@ test.group('Pause | arrivals', (group) => {
   })
 
   // Fails if a message with no category, or with no categories configured,
-  // goes through the pause (decision 9: the pause works on its own).
+  // goes through the pause (the pause works on its own).
   test('a message without a category arrives quietly, with no categories configured', async ({
     assert,
   }) => {
@@ -505,7 +502,7 @@ test.group('Pause | arrivals', (group) => {
     )
   })
 
-  // Fails if an ended pause still quiets (REF :204).
+  // Fails if an ended pause still quiets.
   test('an ended pause does not quiet', async ({ assert }) => {
     const { manager, arrived, writeSettings } = await setup()
     await writeSettings(me, { paused_until: from(-1000).toISOString() })
@@ -766,7 +763,7 @@ test.group('Pause | locked without preferences', (group) => {
   })
 
   // Fails if `locked` needs a `preferences` block: a pause-only app's
-  // locked category goes through a mute and arrives with sound (decision 9).
+  // locked category goes through a mute and arrives with sound.
   test('a locked category of a pause-only config passes a mute and the pause', async ({
     assert,
   }) => {
@@ -789,8 +786,8 @@ test.group('Pause | mail', (group) => {
   group.each.teardown(closeHoldApps)
 
   // Fails if a paused person's mail goes out while digests are on, or does
-  // not wait for the hours once the pause is over (REF PauseTest.php:67-218,
-  // Review Focus 5); or if it is held while digests are off (decision 3).
+  // not wait for the hours once the pause is over; or if it is held while
+  // digests are off.
   test('with digests the mail waits for the end of the pause and the hours; without, it goes out', async ({
     assert,
   }) => {
@@ -814,12 +811,12 @@ test.group('Pause | mail', (group) => {
   })
 })
 
-// Task 7 review I-1: the pause follows the manager's clock (`testing.setClock`),
+// the pause follows the manager's clock (`testing.setClock`),
 // as the held items and the reschedule do. Fails if pause(), resume() or
 // pausedUntil() read the real clock: here the real clock is moved years
 // before the manager's. Before, not after: `v7()` never goes back from the
 // latest time it saw, so a real clock faked ahead would stamp every later
-// id of the run in that future (Task 2 review m-9).
+// id of the run in that future.
 test.group('Pause | the manager clock', (group) => {
   group.each.teardown(closeHoldApps)
 

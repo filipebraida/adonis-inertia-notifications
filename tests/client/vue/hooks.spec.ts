@@ -300,7 +300,7 @@ test.group('Vue composables', (group) => {
     assert.notStrictEqual(client.inbox.view('two'), two)
   })
 
-  // Final review B m5: fails if `initial` takes no ref or getter, so a `view`
+  // Fails if `initial` takes no ref or getter, so a `view`
   // getter that changes primes the new view with the old view's rows.
   test('initial as a getter follows the view a getter names', async ({ assert }) => {
     const { bindings } = boot()
@@ -332,7 +332,7 @@ test.group('Vue composables', (group) => {
     )
   })
 
-  // Final review B m8: `useNotifications` and `usePush` make one ref per key of
+  // `useNotifications` and `usePush` make one ref per key of
   // the first snapshot they read. Fails if a state gains a key that one of
   // its snapshots lacks (an optional key): a composable that started from
   // that snapshot would never have the field.
@@ -541,9 +541,9 @@ test.group('Vue composables', (group) => {
     assert.deepEqual(mounted.warnings, [])
   })
 
-  // Review m3: fails if a composable called outside setup (a Pinia store, an effectScope,
+  // Fails if a composable called outside setup (a Pinia store, an effectScope,
   // after an await) hands out refs that never update instead of saying so.
-  // Review m7: fails if a ref handed to the app can be written at runtime (plain JS).
+  // Fails if a ref handed to the app can be written at runtime (plain JS).
   test('useToasts().state is read-only at runtime too', async ({ assert }) => {
     const { client } = boot()
     let seen: ReturnType<typeof useToasts> | undefined
@@ -569,7 +569,7 @@ test.group('Vue composables', (group) => {
     assert.deepEqual(run.warnings, [])
   })
 
-  // Review m5: fails if a component kept by <KeepAlive> stays subscribed while
+  // Fails if a component kept by <KeepAlive> stays subscribed while
   // deactivated (a named view never released), or shows a stale state once back.
   test('under KeepAlive a reader lets go while deactivated and reads again when back', async ({
     assert,
@@ -614,7 +614,7 @@ test.group('Vue composables', (group) => {
     }
   })
 
-  // Review m5 of Task 3: fails if a composable called from a lifecycle hook (where Vue's
+  // Fails if a composable called from a lifecycle hook (where Vue's
   // instance is set, but a hook it registers never runs) returns refs that never follow
   // the store, instead of saying where it may be called.
   test('a composable called from a lifecycle hook throws, saying where it may be called', async ({
@@ -643,7 +643,7 @@ test.group('Vue composables', (group) => {
     )
   })
 
-  // Review m4 of Task 4: fails if onBeforeMount (where the instance is set and not
+  // Fails if onBeforeMount (where the instance is set and not
   // mounted yet, but the mounted hooks were already taken) lets a composable through.
   test('a composable called from onBeforeMount throws too', async ({ assert }) => {
     boot()
@@ -702,7 +702,7 @@ test.group('Vue composables', (group) => {
 
   // Fails if it returns one ref of `{ labels, locale }` (destructuring gives
   // `undefined` twice) instead of one read-only ref per field, as every other
-  // composable (decision 4).
+  // composable.
   test('useNotificationLabels: one ref per field, the provider’s texts and locale, reactive; nothing without it', async ({
     assert,
   }) => {

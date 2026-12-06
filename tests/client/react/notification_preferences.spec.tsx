@@ -373,7 +373,7 @@ test.group('NotificationPreferences', (group) => {
 
     const error = $('[data-inbox-preferences-error]')!
     assert.include(error.textContent, 'The preferences could not be loaded.')
-    // Said to a screen reader too (final review M5).
+    // Said to a screen reader too.
     assert.equal(
       error.querySelector('[role="alert"]')?.textContent,
       'The preferences could not be loaded.'
@@ -660,7 +660,7 @@ test.group('usePreferences', (group) => {
     }
     const { switchOf } = mount()
     render(<Own />)
-    // Mounted together, they share one load (Task 13 (b)).
+    // Mounted together, they share one load.
     assert.lengthOf(calls, 1)
     assert.equal(seen!.status, 'loading')
     assert.isTrue(seen!.enabled)
@@ -678,7 +678,7 @@ test.group('usePreferences', (group) => {
     assert.isTrue(seen!.reloading)
   })
 
-  // Fails if the hook leaves out the Stage 6 actions, or they are not the store's.
+  // Fails if the hook leaves out the frequency and hours actions, or they are not the store's.
   test('setFrequency and setNotificationHours are the store’s, and save through it', async ({
     assert,
   }) => {
@@ -727,7 +727,7 @@ function withoutWindow<T>(fn: () => T): T {
   }
 }
 
-// Web push on this device (Task 6 of Stage 5), after REF/react/src/NotificationPreferences.tsx:256-320.
+// Web push on this device.
 test.group('NotificationPreferences | push on this device', (group) => {
   group.each.teardown(() => {
     cleanup()
@@ -847,11 +847,11 @@ test.group('NotificationPreferences | push on this device', (group) => {
     assert.equal(b.calls.getRegistration, 0)
   })
 
-  // Stage 6, Task 10 (Review Focus 7): fails if a server with digests or
+  // Fails if a server with digests or
   // hours off, or one that offers digests with no category taking them,
   // gets a single new element, attribute or class: the markup must stay
-  // exactly Stage 5's.
-  test('digests and hours off: exactly the markup of before, whatever else the answer says', async ({
+  // exactly that of a server without digests or hours.
+  test('digests and hours off: exactly the markup of a server without them, whatever else the answer says', async ({
     assert,
   }) => {
     const pinned = readFileSync('tests/fixtures/preferences_markup.html', 'utf8').trim()
@@ -860,7 +860,7 @@ test.group('NotificationPreferences | push on this device', (group) => {
       ...over,
     })
     for (const answer of [
-      // A Stage 6 server with both features off (a `frequency: null` everywhere).
+      // A server with both features off (a `frequency: null` everywhere).
       PIN_TABLE,
       // Digests on, but no category takes one: no column.
       stage6({ frequencies: ['instant', 'daily'], timezone: null }),
@@ -1023,7 +1023,7 @@ test.group('NotificationPreferences | push on this device', (group) => {
     assert.equal(remove.textContent, 'Remove')
   })
 
-  // Fix round 1, M6: the list only renders in the browser, after mount: its first
+  // The list only renders in the browser, after mount: its first
   // render is already the browser's (zone and clock), whatever the provider says.
   test('the first render of the list: the browser’s zone, not the provider’s', async ({
     assert,
@@ -1132,7 +1132,7 @@ test.group('NotificationPreferences | push on this device', (group) => {
     assert.isFunction(seen!.removeDevice)
   })
 
-  // Fix wave A, B4: the four combinations of push and preferences.
+  // The four combinations of push and preferences.
   test('push on, preferences off: the device section alone, with the other devices, no table', async ({
     assert,
   }) => {
@@ -1213,7 +1213,7 @@ test.group('NotificationPreferences | push on this device', (group) => {
   })
 })
 
-// Stage 6, Task 10: the frequency column, after REF/react/src/NotificationPreferences.tsx:142-145,230-246.
+// The frequency column.
 test.group('NotificationPreferences | frequency', (group) => {
   group.each.teardown(() => {
     cleanup()
@@ -1266,7 +1266,7 @@ test.group('NotificationPreferences | frequency', (group) => {
     assert.equal($('th[scope="rowgroup"]')!.getAttribute('colspan'), '4')
   })
 
-  // Review Focus 7: fails if an older server, or digests off, gets anything new.
+  // Fails if an older server, or digests off, gets anything new.
   test('no column without `frequencies`', async ({ assert }) => {
     const { answer } = await boot()
     const { root, $ } = mount()
@@ -1345,7 +1345,7 @@ test.group('NotificationPreferences | frequency', (group) => {
       root.querySelector('[data-inbox-preference-category="billing"]')!.textContent,
       'Turn on Email to choose how often'
     )
-    // Task 10 review I-1: a native select ignores aria-disabled, so it
+    // a native select ignores aria-disabled, so it
     // offers only its current value: nothing to pick, nothing undone.
     assert.deepEqual(
       [...menu.options].map((option) => [option.value, option.textContent]),
@@ -1390,7 +1390,7 @@ test.group('NotificationPreferences | frequency', (group) => {
     return mounted
   }
 
-  // Task 10 review m-2: fails if, with digests and no hours editor on the
+  // Fails if, with digests and no hours editor on the
   // page, a browser zone the server refused is not said: the digests then
   // keep another zone, silently.
   test('a refused zone is said below the table when no hours editor shows', async ({ assert }) => {
@@ -1409,7 +1409,7 @@ test.group('NotificationPreferences | frequency', (group) => {
     assert.isNotNull(withEditor.$('[data-inbox-hours-zone-error]'))
   })
 
-  // Task 10 review m-6: fails if an app that places <NotificationHoursEditor>
+  // Fails if an app that places <NotificationHoursEditor>
   // elsewhere cannot keep the table from showing a second one.
   test('hoursEditor={false} leaves the hours editor out of the table', async ({ assert }) => {
     const { $ } = await zoneRefused({ hoursEditor: false }, true)
@@ -1417,7 +1417,7 @@ test.group('NotificationPreferences | frequency', (group) => {
     assert.isNotNull($('[data-inbox-preferences-zone-error]'))
   })
 
-  // Task 11 review m-11: fails if a page with the table's editor left out
+  // Fails if a page with the table's editor left out
   // and a standalone <NotificationHoursEditor> says a refused zone twice.
   test('hoursEditor={false} and a standalone editor: the refused zone is said once', async ({
     assert,
@@ -1430,7 +1430,7 @@ test.group('NotificationPreferences | frequency', (group) => {
     assert.isNotNull(root.querySelector('[data-inbox-hours-zone-error]'))
   })
 
-  // Task 13 (b): fails if a table and a standalone editor on one page each
+  // Fails if a table and a standalone editor on one page each
   // read the table on mount (two GETs for one page).
   test('a table and a standalone editor share one load on mount', async ({ assert }) => {
     const { calls, answer } = await boot()
@@ -1445,7 +1445,7 @@ test.group('NotificationPreferences | frequency', (group) => {
     assert.isNotNull(root.querySelector('[data-inbox-hours]'))
   })
 
-  // Task 10 review m-9: fails if the frequency column uses a physical side
+  // Fails if the frequency column uses a physical side
   // (it would not mirror right to left).
   test('right to left: the frequency column uses only logical sides', async ({ assert }) => {
     const { answer } = await boot()
@@ -1462,7 +1462,7 @@ test.group('NotificationPreferences | frequency', (group) => {
     }
   })
 
-  // Task 10 review m-9: fails if a frequency the server no longer offers
+  // Fails if a frequency the server no longer offers
   // disappears from the menu (the select would show another value).
   test('a current frequency no longer offered stays, marked', async ({ assert }) => {
     const { answer } = await boot()
@@ -1485,7 +1485,7 @@ test.group('NotificationPreferences | frequency', (group) => {
     )
   })
 
-  // Task 10 review m-10: fails if a category key with a space (or another
+  // Fails if a category key with a space (or another
   // character an IDREF list cannot hold) breaks the menu's description.
   test('a category key with a space still ties the reason to its menu', async ({ assert }) => {
     const { answer } = await boot()

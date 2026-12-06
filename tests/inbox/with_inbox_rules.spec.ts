@@ -10,9 +10,7 @@ import { setupApp, teardownApp } from '../helpers.js'
 
 /**
  * `withInboxRules()`: a muted thread skips every channel of a Facteur
- * notification, as the reference's `ApplyDeliveryRules` listener does for
- * Laravel's (`REF/tests/MuteTest.php`, "sends no channel of a later
- * notification in a muted thread").
+ * notification.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -342,7 +340,7 @@ test.group('withInboxRules', (group) => {
     assert.equal(built, 0)
   })
 
-  // Fails if the mixin's target ignores the send's tenant (decision 4: per tenant).
+  // Fails if the mixin's target ignores the send's tenant (per tenant).
   test('a mute in one tenant does not skip a send in another', async ({ assert }) => {
     const { facteur, manager, sent } = await setup()
     await manager.mute(me, 'thread:7')
@@ -397,7 +395,7 @@ test.group('withInboxRules', (group) => {
   })
 
   // Fails if a check that throws is not caught: the whole send would fail,
-  // mail included (the ruling: the mixin fails open and logs).
+  // Mail included (the mixin fails open and logs).
   test('a check that throws is logged and every channel still sends', async ({ assert }) => {
     const { app, facteur, manager, sent, rows } = await setup()
     const logged: unknown[] = []
@@ -416,7 +414,7 @@ test.group('withInboxRules', (group) => {
     assert.sameMembers(sent, ['inbox', 'fake'])
     assert.lengthOf(await rows(), 1)
     assert.lengthOf(logged, 1)
-    // Identifiers only (Task 5 review m-3): the error's name and code, never
+    // Identifiers only: the error's name and code, never
     // its message, which may quote the send's params or the SQL's values.
     const [fields] = logged[0] as [Record<string, unknown>]
     assert.deepEqual(fields.err, { name: 'Error', code: 'ECONNREFUSED' })
@@ -457,7 +455,7 @@ test.group('withInboxRules', (group) => {
   })
 
   // Fails if a locked category stops at a muted thread on the other
-  // channels (decision 6 of Stage 4: it goes through, like a critical send).
+  // channels (it goes through, like a critical send).
   test('a locked category goes through a muted thread on every channel', async ({ assert }) => {
     const { facteur, manager, sent, rows } = await setup({
       categories: { account: { label: 'Account', locked: true } },
@@ -472,7 +470,7 @@ test.group('withInboxRules', (group) => {
   })
 
   // Fails if the locked bypass needs the category on the message: the mixin
-  // marks it locked from the category it resolved (decision 3), like critical.
+  // marks it locked from the category it resolved, like critical.
   test('a class locked by its options or notificationCategory() goes through a mute', async ({
     assert,
   }) => {

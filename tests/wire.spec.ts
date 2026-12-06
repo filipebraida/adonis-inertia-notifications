@@ -98,7 +98,7 @@ export const preferences = {
 }
 
 /**
- * Compile-time: announcements (Stage 7, decision 15). An item an app built
+ * Compile-time: announcements. An item an app built
  * by hand before them (a fixture, a story) still compiles without the new
  * keys; an announcement message is not an owner channel's message, so
  * code that handles `RealtimeMessage` never takes one for it.

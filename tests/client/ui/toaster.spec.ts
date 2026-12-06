@@ -39,7 +39,7 @@ function fakeTimers() {
   }
   // A day in the past: advancing never takes the process clock ahead of
   // the real one, where a `v7()` minted meanwhile would keep every later id
-  // of the run ahead (Task 3 review m-10).
+  // of the run ahead.
   let time = real.now() - 24 * 60 * 60 * 1000
   let next = 1
   // Handles are objects of their own, so a timer set before the swap (such
@@ -86,7 +86,7 @@ const defaults: ToasterSettings = {
 }
 
 /**
- * A stand-in for the React Toaster of Task 6: it renders the markup the
+ * A stand-in for the React Toaster: it renders the markup the
  * controller expects into the host, reusing each toast's element so focus
  * survives a render, and calls `update()` afterwards like a layout effect.
  */
@@ -1033,7 +1033,7 @@ test.group('toaster: above modals', (group) => {
   })
 })
 
-// Task 3 review m-10. `v7()` never goes back: an id minted while `Date.now`
+// `v7()` never goes back: an id minted while `Date.now`
 // is faked ahead keeps every later id of the process ahead too. Fails if
 // the fake clock starts at the real now (an advance then runs ahead of it).
 test('the fake timers never run ahead of the real clock', ({ assert }) => {

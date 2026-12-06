@@ -54,7 +54,7 @@ test.group('Vue Tooltip', (group) => {
     assert.include(trigger.className, 'inline-flex')
   })
 
-  // Final review B m2: fails if a tooltip open when `<KeepAlive>` deactivates
+  // Fails if a tooltip open when `<KeepAlive>` deactivates
   // it comes back open (`aria-describedby` set, the popover hidden by the move).
   test('under KeepAlive, a deactivated tooltip closes', async ({ assert }) => {
     await withPopover(async () => {

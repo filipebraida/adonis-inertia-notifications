@@ -11,9 +11,7 @@ import type { InboxConfig } from '../../src/types.ts'
 import { setupApp, teardownApp } from '../helpers.ts'
 
 /**
- * `node ace inbox:announce` and `node ace inbox:announcements:withdraw`
- * (Stage 7, Task 6, decision 13), and the announcements in `inbox:prune`
- * (decision 5).
+ * `node ace inbox:announce` and `node ace inbox:announcements:withdraw`, and the announcements in `inbox:prune`.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -156,7 +154,7 @@ test.group('commands | inbox:announce', (group) => {
     })
   }
 
-  // Task 6 review m-10. Fails if a relative end past the year 9999 reaches
+  // Fails if a relative end past the year 9999 reaches
   // the database (a raw driver error and a stack trace).
   test('--expires 3000000d (past the year 9999) is refused with exit 1 and nothing published', async ({
     assert,

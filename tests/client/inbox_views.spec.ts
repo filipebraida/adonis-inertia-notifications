@@ -775,7 +775,7 @@ test.group('Inbox views | tab views', () => {
   })
 })
 
-test.group('Inbox views | fix round', () => {
+test.group('Inbox views | re-sends and held views', () => {
   test('a key() re-send shows the new content in every view', async ({ assert }) => {
     let title = 'First'
     const { api, all, unread, snap } = await twoViews({
@@ -1254,7 +1254,7 @@ test.group('Inbox views | open', () => {
   })
 })
 
-test.group('Inbox views | fix round 2', () => {
+test.group('Inbox views | re-sends across tabs and categories', () => {
   test('a key() re-send that changes tabs moves the row between tab views', async ({ assert }) => {
     const { api } = inboxWith({
       [`get ${BASE}?tab=x`]: list([item(A, { tabs: ['x'] })], counts(1, 1)),
@@ -1479,7 +1479,7 @@ test.group('Inbox views | fix round 2', () => {
   })
 })
 
-test.group('Inbox views | fix round 3', () => {
+test.group('Inbox views | reads and archives during an update fetch', () => {
   /** twoViews with A's item route answering on demand. */
   async function editing() {
     const answer = deferred<HttpResponseLike>()
@@ -1679,7 +1679,7 @@ test.group('Inbox views | fix round 3', () => {
   })
 })
 
-test.group('Inbox views | fix round 4', () => {
+test.group('Inbox views | failed writes around a fetch in flight', () => {
   const updated = (itemId: string, at = 5): RealtimeMessage => ({
     event: 'changed',
     change: { action: 'update', ids: [itemId] },

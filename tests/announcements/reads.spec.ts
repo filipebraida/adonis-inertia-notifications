@@ -11,12 +11,10 @@ import type { InboxBroadcaster, InboxConfig, InboxCounts, NotifiableRef } from '
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The merged reads of Stage 7 (Task 2): the list, the latest ids, the
- * lookup by id and `page()` combine the notifications with the
- * announcements the person sees, after the reference's
- * `REF/src/Concerns/IncludesAnnouncements.php:31-82` (one cursor here: the
- * shared v7 id). With announcements off, every read is the Stage 6 one,
- * query for query.
+ * The merged reads: the list, the latest ids, the lookup by id and `page()`
+ * combine the notifications with the announcements the person sees (one cursor:
+ * the shared v7 id). With announcements off, every read is the one without
+ * announcements, query for query.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -47,7 +45,7 @@ const CONFIG: InboxConfig = {
   },
 }
 
-/** The same config without announcements: Stage 6. */
+/** The same config without announcements. */
 const OFF: InboxConfig = { ...CONFIG, announcements: undefined }
 
 async function setup(inbox: InboxConfig = CONFIG) {
@@ -399,7 +397,7 @@ test.group('announcements | the merged list', (group) => {
     t.deepEqual(await walk(me, 2), [forAdmins, everyone])
   })
 
-  // Decision 22: the list judges a snooze by the manager's clock.
+  // The list judges a snooze by the manager's clock.
   test('list() ends a notification snooze by the manager clock (setClock)', async ({
     assert: t,
   }) => {
@@ -464,7 +462,7 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.isNull(await manager.findEntry(me, a))
   })
 
-  // Task 2 review m-9: fails if a stored notification's id (`v7()`) and a
+  // Fails if a stored notification's id (`v7()`) and a
   // published announcement's (`v7({ msecs })` of the manager clock) do not
   // sort by when they were made, on the real clock, in a full run.
   test('stored notifications and published announcements interleave by time', async ({
@@ -488,7 +486,7 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     )
   })
 
-  // Task 2 review m-5: fails if an announcement is looked for only after
+  // Fails if an announcement is looked for only after
   // the scan of the previous ids (an announcement id is never one of them).
   test('findEntry finds an announcement before scanning previous ids, and still finds a previous id', async ({
     assert: t,
@@ -542,7 +540,7 @@ test.group('announcements | latestIds, findEntry and page()', (group) => {
     t.match(queries[2], /union all/i)
   })
 
-  // Final review A, m-7. Fails if the revision writes the configured table
+  // Fails if the revision writes the configured table
   // name into raw SQL unquoted (a name that needs quoting, such as one with
   // capitals on Postgres, would break every page and the shared prop).
   test('the revision quotes the announcements table it names', async ({ assert: t }) => {
@@ -648,7 +646,7 @@ test.group('announcements | the counts of an arrival in a transaction', (group) 
   })
 })
 
-test.group('announcements | a scope is its owner’s (Task 2 review m-7)', (group) => {
+test.group('announcements | a scope is its owner’s', (group) => {
   group.each.teardown(async () => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })

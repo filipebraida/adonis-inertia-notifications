@@ -249,7 +249,7 @@ test.group('Toast flow', (group) => {
     assert.deepEqual(titles(await rendered(agent)), ['C'])
   })
 
-  test('a toast rendered in the same request shows once (Review Focus 5)', async ({ assert }) => {
+  test('a toast rendered in the same request shows once', async ({ assert }) => {
     const { agent } = await setup()
     const res = await agent.get('/render-with-toast')
     assert.deepEqual(titles(res.body), ['B'])

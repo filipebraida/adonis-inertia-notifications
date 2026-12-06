@@ -17,12 +17,8 @@ import { initApp, scratchDir, setupApp, teardownApp } from '../helpers.ts'
 import { ORIGIN, pushApp, type PushApp } from '../push/push_app.ts'
 
 /**
- * The push commands, after the reference's `REF/src/Console/VapidCommand.php`,
- * `CheckPushCommand.php` and `TestPushCommand.php` and their tests
- * (`REF/tests/CheckPushCommandTest.php`, `TestPushCommandTest.php`). Unlike
- * the reference, `inbox:push:vapid` prints the keys and writes no file
- * (decision 17 of Stage 5), and `inbox:push:test` takes the owner's id of
- * the configured `notifiableType`.
+ * The push commands. `inbox:push:vapid` prints the keys and writes no file, and
+ * `inbox:push:test` takes the owner's id of the configured `notifiableType`.
  */
 
 const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
@@ -226,7 +222,7 @@ test.group('commands | inbox:push:check', (group) => {
   }) => {
     const one = generateVapidKeys()
     const other = generateVapidKeys()
-    // The app cannot boot with these keys (decision 18): the command boots it itself.
+    // The app cannot boot with these keys: the command boots it itself.
     const app = await initApp({
       inbox: {
         push: {
@@ -244,7 +240,7 @@ test.group('commands | inbox:push:check', (group) => {
     await app.terminate().catch(() => {})
   })
 
-  // Fix round 1, M-4: a boot that fails for another reason is said as it is.
+  // A boot that fails for another reason is said as it is.
   test('reports a boot failure unrelated to push as what it is', async ({ assert }) => {
     // A throttle without @adonisjs/limiter stops the boot.
     const throttled = await initApp({
@@ -329,7 +325,7 @@ test.group('commands | inbox:push:check', (group) => {
     assert.include(output, 'in-app choice alone')
   })
 
-  // Final re-review N-3: a fresh deploy has no device yet. Without push.url
+  // A fresh deploy has no device yet. Without push.url
   // the links use each device's origin, which is right for most apps, so
   // nothing tells it to set push.url (only for a proxy's sub-path).
   test('without push.url nor a device yet, says the links will use each device origin; passes with an origin', async ({

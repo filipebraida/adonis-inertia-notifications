@@ -28,7 +28,7 @@ import { cleanupVue, flush, hydrateVue, mountVue, renderVueToString } from './ha
 
 /**
  * What a Vue server renders and what the browser hydrates must agree, as
- * in React (decision 7): under the provider, the first render follows the
+ * in React: under the provider, the first render follows the
  * page's prop even where the store moved on in between.
  */
 
@@ -107,7 +107,7 @@ test.group('Vue server render and hydration', (group) => {
     run.unmount()
   })
 
-  // Review I1: fails if a component that hydrates after the provider mounted (an async
+  // Fails if a component that hydrates after the provider mounted (an async
   // chunk, Suspense, lazy hydration) starts from the live store over the server's markup.
   test('a bell in an async component hydrates late from the page, then goes live', async ({
     assert,
@@ -171,7 +171,7 @@ test.group('Vue server render and hydration', (group) => {
     assert.equal(setups, 1)
   })
 
-  // Review m6: fails if `page: undefined`, which the prop's type allows, warns.
+  // Fails if `page: undefined`, which the prop's type allows, warns.
   test('the provider takes page: undefined and null without a warning', async ({ assert }) => {
     boot()
     const run = mountVue(() => [
@@ -251,7 +251,7 @@ test.group('Vue server render and hydration', (group) => {
     run.unmount()
   })
 
-  // Decision 7 for the list page: fails if the server does not draw the tabs, the chips
+  // Fails if the server does not draw the tabs, the chips
   // and the first page with its day (and the bell's count beside it), if the browser's
   // hydration of it warns or asks for the rows it has, or if a list mounted later on its
   // page (a client-side visit) takes those rows without the one reload they need.
@@ -366,7 +366,7 @@ test.group('Vue server render and hydration', (group) => {
     run.unmount()
   })
 
-  // Task 6 review: fails if the frequency menu, hydrated on the server's
+  // Fails if the frequency menu, hydrated on the server's
   // value (marked `selected` in the markup, which hydration does not
   // compare), keeps it when the live table brings another one.
   test('the frequency menu after hydration shows the value the live table brings', async ({

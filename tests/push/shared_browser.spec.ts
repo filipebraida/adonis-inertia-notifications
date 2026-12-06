@@ -15,9 +15,7 @@ import { fakePush } from '../../src/testing/push.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * A browser shared by several people (survey §7, decision 13 of Stage 5),
- * after the reference's `REF/src/Listeners/ForgetPushDevice.php` and its
- * tests (`REF/tests/PushSubscriptionTest.php:527-561`).
+ * A browser shared by several people.
  *
  * The routes below sign in and out as `@adonisjs/auth`'s session guard
  * does (10.1.1, `build/modules/session_guard/main.js:185-194,332-365`): it
@@ -282,7 +280,7 @@ test.group('Push | shared browser', (group) => {
 
     // The cookie still names Sophie's (now removed) device: the next page
     // of the user signed in says "not subscribed" and leaves the cookie to
-    // the routes that own it (fix round 1).
+    // the routes that own it.
     const page = await as('1', sophies.cookie).get('/page')
     assert.equal(page.status, 200)
     assert.isFalse(page.body.inbox.push.subscribed)
@@ -397,7 +395,7 @@ test.group('Push | shared browser', (group) => {
     assert.notInclude(logText(), 'fcm.googleapis.com')
   })
 
-  // Final review M-8: the cookie is gone at once, so the delete is the only
+  // the cookie is gone at once, so the delete is the only
   // link left between the browser and its row: it is tried again.
   test('a sign-out retries a failing delete, three attempts at most, then logs it once', async ({
     assert,
@@ -474,7 +472,7 @@ test.group('Push | shared browser', (group) => {
     assert.equal(on.emitter.listenerCount(LOGGED_OUT_EVENT as any), 1)
   })
 
-  // Task 8 (kit): a test suite whose environment has no keys (CI, a
+  // A test suite whose environment has no keys (CI, a
   // developer's machine) turns push on with a keyless fakePush(); the
   // sign-in and sign-out listeners and the worker route then work as with
   // keys, and do nothing again once the fake is restored.
@@ -528,7 +526,7 @@ test.group('Push | shared browser', (group) => {
     assert.equal(LOGGED_OUT_EVENT, 'session_auth:logged_out')
   })
 
-  // Fix round 1, I-2: an app that names its owners another way
+  // An app that names its owners another way
   // (`resolveNotifiableUsing`) tells the sign-in who the user is.
   test('push.ownerOf decides who signs in, for an app with its own notifiable rule', async ({
     assert,
@@ -581,7 +579,7 @@ test.group('Push | shared browser', (group) => {
     assert.lengthOf(warnings(), 1)
   })
 
-  // Fix round 1, M-2: a user the sign-in cannot name is someone else: the
+  // A user the sign-in cannot name is someone else: the
   // device of the cookie goes (fail towards privacy).
   test('a signing-in user that cannot be named removes the device', async ({ assert }) => {
     const long = 'x'.repeat(101)
@@ -637,7 +635,7 @@ test.group('Push | shared browser', (group) => {
     // the next test's setup failed on that lock.
   }).timeout(30_000)
 
-  // Fix round 1, M-4: not even a logger that throws gets out.
+  // Not even a logger that throws gets out.
   test('a logger that throws makes neither forgetDevice reject nor a listener escape', async ({
     assert,
   }) => {
@@ -669,7 +667,7 @@ test.group('Push | shared browser', (group) => {
     }
     assert.deepEqual(unhandled, [])
   })
-  // Re-review N-1: a resolver set in a preload (or a provider) is known
+  // A resolver set in a preload (or a provider) is known
   // once the app is ready, so the warning does not wait for a sign-in
   // with a device cookie, which development may never see.
   test('a custom notifiable resolver set before the app is ready is warned about at boot, once', async ({
@@ -716,7 +714,7 @@ test.group('Push | shared browser', (group) => {
     assert.lengthOf(about(early), 0)
   })
 
-  // Fix round 1 of Task 5, M-1: sign-ins happen in the web process only;
+  // Sign-ins happen in the web process only;
   // a command or a test suite booting the app is not told at boot (the
   // check command says it in its own output).
   test('the boot warning is for the web process only', async ({ assert }) => {
@@ -744,7 +742,7 @@ test.group('Push | shared browser', (group) => {
     )
   })
 
-  // Re-review N-2: every session guard emits the sign-in; the hook is told
+  // Every session guard emits the sign-in; the hook is told
   // which, so an app with an admin guard and a user guard tells them apart.
   test('push.ownerOf is given the guard of the sign-in', async ({ assert }) => {
     const calls: unknown[] = []
@@ -768,7 +766,7 @@ test.group('Push | shared browser', (group) => {
     assert.deepEqual(calls, ['web', 'admin'])
   })
 
-  // Re-review N-4: the stored owner id is a string; an id the hook or the
+  // The stored owner id is a string; an id the hook or the
   // user gives as a number or a bigint is the same owner.
   test('an owner id given as a number or a bigint is compared as a string', async ({ assert }) => {
     const cases: Array<[string, Partial<NonNullable<InboxConfig['push']>>, unknown]> = [
@@ -786,7 +784,7 @@ test.group('Push | shared browser', (group) => {
     }
   })
 
-  // Re-review N-5: a hook that throws removes the device (the user cannot
+  // A hook that throws removes the device (the user cannot
   // be named), and the log says so rather than "failed to forget".
   test('a hook that throws is logged as removing the device', async ({ assert }) => {
     const { subscribe, signIn, owners, logText } = await setup({

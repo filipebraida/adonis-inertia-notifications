@@ -27,7 +27,7 @@ export const counts = (unread: number, unseen: number, at = 0): InboxCounts => (
 export const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
 
 export function item(id: string, over: Partial<InboxItem> = {}): InboxItem {
-  // A plain item's tag is its id (decision 12 of Stage 5).
+  // A plain item's tag is its id.
   return {
     ...itemFixture,
     id,

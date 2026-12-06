@@ -15,8 +15,7 @@ import { fakeBindings, fakeClock, type RecordedRequest } from './helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from './inbox_setup.ts'
 
 /**
- * Pausing notifications in the client store, after the reference's pause
- * tests: the store reads the end of the pause from the counts (the newest
+ * Pausing notifications in the client store, the store reads the end of the pause from the counts (the newest
  * `at` wins) and the presets from the shared prop; `pause()` and `resume()`
  * show at once and settle with the server's answer; a failure goes back and
  * sets `actionError`, a timeout reads the counts again; a timer clears the
@@ -643,7 +642,7 @@ test.group('pauseEnd', (group) => {
   })
 })
 
-test.group('Inbox store | fix round 1: replaced operations, relay after a timeout', (group) => {
+test.group('Inbox store | replaced operations, relay after a timeout', (group) => {
   group.each.setup(() => FakeBroadcastChannel.reset())
 
   /** The first pause hangs (until its timeout), the second answers. */
@@ -728,7 +727,7 @@ test.group('Inbox store | fix round 1: replaced operations, relay after a timeou
   })
 })
 
-test.group('Inbox store | fix round 1: the server clock', () => {
+test.group('Inbox store | the server clock', () => {
   const HOUR = 60 * MINUTE
 
   // Fails if a browser clock behind the server makes a preset a past instant for the
@@ -856,7 +855,7 @@ test.group('Inbox store | fix round 1: the server clock', () => {
   })
 })
 
-test.group('Inbox store | fix round 1: a sleep through part of a pause', () => {
+test.group('Inbox store | a sleep through part of a pause', () => {
   /**
    * A browser whose timers (and monotonic clock) stop while the laptop
    * sleeps (`sleep`), while the wall clock goes on.

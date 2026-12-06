@@ -11,13 +11,10 @@ import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/typ
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * Importing past notifications, after the reference's
- * `REF/tests/DeliveryTest.php` ("imports a past notification with its
- * times, without delivering it, counting it against the throttle, or
- * collapsing it") and `Inbox::import` (`REF/src/Concerns/RecordsNotifications.php`).
- * Here the id is derived from the source id, `sentAt` and the recipient
- * (type, id and tenant) (decision 8), so an import sorts by its original
- * date and a re-import is skipped by the primary key.
+ * Importing past notifications without delivering them, counting them against
+ * the throttle or collapsing them (`Inbox::import`). The id is derived from the
+ * source id, `sentAt` and the recipient (type, id and tenant), so an import
+ * sorts by its original date and a re-import is skipped by the primary key.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -300,7 +297,7 @@ test.group('InboxManager | import', (group) => {
     assert.equal((await manager.find(me, exported!.id))!.data.title, 'Export')
   })
 
-  // Fails if an imported keyed or once row gets another state than store() gives it (Task 5's table).
+  // Fails if an imported keyed or once row gets another state than store() gives it.
   test('imported key() and once() rows behave like stored ones for later sends', async ({
     assert,
   }) => {
@@ -338,7 +335,7 @@ test.group('InboxManager | import', (group) => {
     assert.lengthOf(await listed(manager, inOrg), 1)
   })
 
-  // Fails if a mute is applied to an import (the reference imports past any mute).
+  // Fails if a mute is applied to an import.
   test('a muted group is still imported', async ({ assert }) => {
     const { manager } = await setup()
     await manager.mute(me, 'invoices')

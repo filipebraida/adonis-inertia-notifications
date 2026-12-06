@@ -221,7 +221,7 @@ test.group('testing: assertMuted / assertNotMuted', (group) => {
     const { manager } = await setup()
     await manager.mute(meInOrg, 'thread:7')
 
-    // Fails if the helpers stop scoping the mute to the tenant (decision 4).
+    // Fails if the helpers stop scoping the mute to the tenant.
     const message = await failure((fake) => assertMuted(fake, manager, me, 'thread:7'))
     assert.include(message ?? '', 'it is not muted')
     assert.isNull(await failure((fake) => assertMuted(fake, manager, meInOrg, 'thread:7')))

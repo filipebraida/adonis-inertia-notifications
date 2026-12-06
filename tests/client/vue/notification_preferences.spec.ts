@@ -341,7 +341,7 @@ test.group('Vue usePush and PushDevices', (group) => {
     assert.equal(section.getAttribute('data-testid'), 'push')
   })
 
-  // Task 6 review m4: fails if "Active … ago" is computed only when the
+  // Fails if "Active … ago" is computed only when the
   // device list changes: it follows the minute clock (which reads the time
   // again when a hidden page shows).
   test('PushDevices: the devices’ times follow the minute clock', async ({ assert }) => {
@@ -378,7 +378,7 @@ test.group('Vue usePush and PushDevices', (group) => {
     }
   })
 
-  // Task 6 review m5: fails if, back from the cache, the live region tells a
+  // Fails if, back from the cache, the live region tells a
   // change made while the section was away (a React remount says nothing
   // of it either); a change made once back is told.
   test('KeepAlive: back from the cache, a change made while away is not announced', async ({

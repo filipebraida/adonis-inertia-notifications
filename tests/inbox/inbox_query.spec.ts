@@ -101,7 +101,7 @@ test.group('tabCondition', () => {
   })
 })
 
-// Task 0 review I-1: the one date-column helper of the held items and the
+// the one date-column helper of the held items and the
 // announcements (and the one JSON reader of every model).
 test.group('instantColumn and parseJson', () => {
   /** A row whose model's query client writes like SQLite. */
@@ -160,7 +160,7 @@ test.group('instantColumn and parseJson', () => {
   })
 })
 
-// Final re-review I-2. Fails if a cutoff before the year 1000 is taken:
+// Fails if a cutoff before the year 1000 is taken:
 // SQLite and MySQL compare `931-10-07 …` as text, later than every
 // `2026-…` row, so `--days 400000` deleted every read notification and
 // every announcement; Postgres and MySQL refuse a year 0 or below.

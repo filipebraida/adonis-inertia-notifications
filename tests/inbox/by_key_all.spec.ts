@@ -8,13 +8,9 @@ import type { InboxBroadcaster, InboxChange, NotifiableRef } from '../../src/typ
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The by-key actions for every recipient, after the reference's
- * `REF/tests/UpdateAndRetractTest.php` ("replaces the message of the
- * notifications with a key for every user who received them", "builds the
- * new message for each user", "retracts the notifications with a key for
- * every user") and `Inbox::update/retract/complete/revertResult` without a
- * notifiable (`REF/src/Concerns/ChangesNotifications.php`). These four are
- * the only cross-owner writes of the manager.
+ * The by-key actions for every recipient:
+ * `Inbox::update/retract/complete/revertResult` without a notifiable. These
+ * four are the only cross-owner writes of the manager.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []

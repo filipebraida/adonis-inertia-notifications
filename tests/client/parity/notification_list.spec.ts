@@ -1176,7 +1176,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.deepEqual(m.current(), ['all', 'category:'])
   })
 
-  // Stage 8 browser evidence D-1: a preserveState visit (or `router.reload()`)
+  // A preserveState visit (or `router.reload()`)
   // that Inertia runs before it wrote the list's own address makes it drop
   // that write, so the address stays where it was. Once the write is over,
   // the list shows what the address says, and the tab works again.
@@ -1213,7 +1213,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.deepEqual(m.current(), ['unread', 'category:'])
   })
 
-  // Stage 8 re-review Mi1: another view makes a new controller while the
+  // Another view makes a new controller while the
   // old one's write is pending; the old write settling keeps the new one's.
   test(`${fw.name}: a replaced controller’s write settling keeps the new controller’s pending write`, async ({
     assert,
@@ -1264,7 +1264,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.deepEqual(m.current(), ['unread', 'category:'])
   })
 
-  // Task 5 review: React list behaviours no scenario drove on both frameworks.
+  // React list behaviours no scenario drove on both frameworks.
 
   test(`${fw.name}: another view while mounted: a new controller loads the url’s scope there and follows back and forward`, async ({
     assert,
@@ -1852,7 +1852,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     await settle()
     assert.include(m.page().className, 'my-page')
     assert.equal(m.page().querySelector('[data-inbox-empty] p')!.textContent, 'Nada aqui')
-    // The unread tab's count (5) past `maxCount` (Task 5 review m6: no fallback).
+    // The unread tab's count (5) past `maxCount` (no fallback).
     assert.match(m.tab('unread').textContent!, /3\+$/)
   })
 

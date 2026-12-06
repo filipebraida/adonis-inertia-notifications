@@ -6,8 +6,7 @@ import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/typ
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * Muting a thread on the server, after the reference's `REF/tests/MuteTest.php`.
- * Here a mute is per tenant (decision 4 of the stage): every other read is.
+ * Muting a thread on the server. A mute is per tenant: every other read is.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -136,7 +135,7 @@ test.group('InboxManager | mute', (group) => {
     assert.isTrue(await manager.isMuted(me, 'thread:7'))
   })
 
-  // Fails if a locked category stops at a mute (decision 6 of Stage 4: it
+  // Fails if a locked category stops at a mute (it
   // always reaches the user, like a mention or a critical send).
   test('a locked category reaches a muted thread', async ({ assert }) => {
     const { manager, groups } = await setup({
@@ -151,7 +150,7 @@ test.group('InboxManager | mute', (group) => {
     assert.deepEqual(await groups(me), ['thread:7'])
   })
 
-  // Fails if mutes are not scoped by owner and tenant (decision 4: per tenant).
+  // Fails if mutes are not scoped by owner and tenant (per tenant).
   test("a mute is the owner's, in its tenant only", async ({ assert }) => {
     const { manager, groups } = await setup()
     await manager.mute(me, 'thread:7')

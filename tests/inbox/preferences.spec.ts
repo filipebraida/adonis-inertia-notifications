@@ -10,11 +10,9 @@ import type { InboxConfig, InboxPreferencesChanged, NotifiableRef } from '../../
 import { blockedOrSettled, DIALECT, replicaBehind, setupApp, teardownApp } from '../helpers.js'
 
 /**
- * Preferences on the server, after the reference's
- * `REF/tests/PreferencesTest.php:73-535` (without digests, notification
- * hours and time zones). Here preferences are per owner and tenant
- * (decision 2 of the stage), and the category comes from the config's
- * `categories`, where the reference has its own `preferences.categories`.
+ * Preferences on the server (without digests, notification hours and time
+ * zones). Preferences are per owner and tenant, and the category comes from the
+ * config's `categories`.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -23,7 +21,7 @@ const me: NotifiableRef = { type: 'users', id: '1', tenantId: null }
 const sophie: NotifiableRef = { type: 'users', id: '2', tenantId: null }
 const meInOrg: NotifiableRef = { type: 'users', id: '1', tenantId: 'org-9' }
 
-/** The reference's categories and channels, with `inbox` also covering `database`. */
+/** The categories and channels, with `inbox` also covering `database`. */
 const PREFERENCES: InboxConfig = {
   categories: {
     billing: { label: 'Billing', description: 'Invoices and payments.' },
@@ -279,7 +277,7 @@ test.group('Preferences | saving', (group) => {
   })
 
   // Fails if a locked or unknown category, or an unoffered channel, is
-  // refused (the reference ignores them) or stored.
+  // refused or stored.
   test('ignores locked and unknown categories and unoffered channels', async ({ assert }) => {
     const { manager, rows } = await setup()
     const response = await manager.setPreferences(me, {
@@ -297,7 +295,7 @@ test.group('Preferences | saving', (group) => {
   })
 
   // Fails if a value equal to what is already stored is written again. A
-  // default with no row is written (Task 5 review m-1, below).
+  // Default with no row is written.
   test('writes nothing for what is already stored', async ({ assert }) => {
     const { manager, rows, insertRow } = await setup()
     await insertRow(me, 'billing', 'inbox', true)
@@ -359,7 +357,7 @@ test.group('Preferences | saving', (group) => {
       push: false,
     })
     assert.isTrue(await manager.allows(me, 'billing', 'mail'))
-    // `inbox` at its default is written, having no row (Task 5 review m-1).
+    // `inbox` at its default is written, having no row.
     assert.deepEqual(await rows(), ['*/inbox=true', '*/mail=false'])
   })
 
@@ -730,7 +728,7 @@ test.group('Preferences | off', (group) => {
   })
 })
 
-/** The app declares the push column itself (decision 14 of Stage 5). */
+/** The app declares the push column itself. */
 const WITH_PUSH: InboxConfig = {
   ...PREFERENCES,
   preferences: {
@@ -784,7 +782,7 @@ test.group('Preferences | the push column', (group) => {
     assert.isTrue(await manager.allows(sophie, 'billing', 'push'))
   })
 
-  // Task 8 follow-up: a user is never offered a switch that does nothing.
+  // A user is never offered a switch that does nothing.
   test('push off: the push-only column is not listed and a write to it is ignored', async ({
     assert,
   }) => {
@@ -877,12 +875,9 @@ test.group('Preferences | the push column', (group) => {
 })
 
 /**
- * Digests, notification hours and the time zone in the preferences
- * (Task 3 of Stage 6), after the reference's
- * `REF/src/Concerns/UpdatesPreferences.php` and
- * `REF/tests/NotificationHoursTest.php:415,447`. The frequency is per
- * owner and tenant, on the `(category, '*')` row; the hours and the zone
- * are the person's, on the `('*', '*')` row of tenant `''` (decision 1).
+ * Digests, notification hours and the time zone in the preferences. The
+ * frequency is per owner and tenant, on the `(category, '*')` row; the hours and the zone are the
+ * person's, on the `('*', '*')` row of tenant `''`.
  */
 const HOURS_DAYS = {
   monday: ['07:00-22:00'],
@@ -1025,7 +1020,7 @@ test.group('Preferences | digests and hours, listing', (group) => {
   })
 
   // Fails if a frequency the config no longer offers, or a garbled one, is
-  // listed instead of `instant` (REF `ChecksPreferences.php:83-90`).
+  // listed instead of `instant`.
   test('a stored frequency that is no longer offered reads as instant', async ({ assert }) => {
     const { manager, db } = await setup(DIGESTS)
     const now = sqlDateTime(db.connection(), new Date())
@@ -1099,7 +1094,7 @@ test.group('Preferences | digests and hours, saving', (group) => {
   })
 
   // Fails if the frequency leaks between tenants, or the hours do not
-  // follow the person into every tenant (decision 1).
+  // follow the person into every tenant.
   test('the frequency is per tenant, the hours and the zone are the person’s', async ({
     assert,
   }) => {
@@ -1135,8 +1130,7 @@ test.group('Preferences | digests and hours, saving', (group) => {
   })
 
   // Fails if turning the hours on does not start from the config's days,
-  // a day saved replaces the others, or the ranges are not sorted
-  // (REF `NotificationHoursTest.php:415`).
+  // a day saved replaces the others, or the ranges are not sorted.
   test('hours: on with the config’s days; a day saved keeps the others', async ({ assert }) => {
     const { manager, events } = await setup(DIGESTS)
     const on = await manager.setPreferences(me, { notificationHours: { enabled: true } })
@@ -1165,7 +1159,7 @@ test.group('Preferences | digests and hours, saving', (group) => {
   })
 
   // Fails if a save could leave the hours on with no range in the week, or
-  // stores ranges it should refuse, or half a save (REF :100-112).
+  // stores ranges it should refuse, or half a save.
   test('hours: refuses a week without a range while on, and saves nothing', async ({ assert }) => {
     const { manager, db } = await setup(DIGESTS)
     const empty = Object.fromEntries(Object.keys(HOURS_DAYS).map((day) => [day, []]))
@@ -1216,7 +1210,7 @@ test.group('Preferences | digests and hours, saving', (group) => {
     )
   })
 
-  // Fails if the flags Task 7 reschedules from miss a change, or report one
+  // Fails if the flags rescheduling reads miss a change, or report one
   // that did not happen.
   test('reports what changed, for rescheduling', async ({ assert }) => {
     const { manager } = await setup(DIGESTS)
@@ -1235,13 +1229,13 @@ test.group('Preferences | digests and hours, saving', (group) => {
   })
 
   // Fails if a zone saved while the app's hook answers one is reported as
-  // a change to reschedule from (decision 5: the hook's zone applies).
+  // a change to reschedule from (the hook's zone applies).
   test('a zone saved under the app’s hook is no change to reschedule from', async ({ assert }) => {
     const { manager, events } = await setup({ ...DIGESTS, timezoneOf: () => 'Asia/Tokyo' })
     const saved = await manager.savePreferences(me, { timezone: 'Europe/Paris' })
     assert.deepEqual(saved.changed, { frequencies: [], hours: false, timezone: false })
     const table = await manager.preferencesFor(me)
-    // The zone the hours run in (final review B, I-1): the hook's.
+    // The zone the hours run in: the hook's.
     assert.equal(table.timezone, 'Asia/Tokyo')
     assert.equal(await manager.timezoneOf(me), 'Asia/Tokyo')
     assert.deepEqual(
@@ -1250,7 +1244,7 @@ test.group('Preferences | digests and hours, saving', (group) => {
     )
   })
 
-  // Final review B, I-1. Fails if the listing names the zone saved while
+  // Fails if the listing names the zone saved while
   // the app's timezoneOf answers another, which outranks it: the editor
   // would say the hours run in a zone they do not run in.
   test('the listing and the save answer the zone of the app’s hook', async ({ assert }) => {
@@ -1292,7 +1286,7 @@ test.group('Preferences | hours at the same time', (group) => {
   })
 
   // Fails if one save of a day overwrites another made at the same time
-  // (a read-modify-write without the lock; REF NotificationHoursTest :447).
+  // (a read-modify-write without the lock).
   test('two saves of different days at once keep both days', async ({ assert }) => {
     const { manager } = await setup(DIGESTS)
     const results = await Promise.allSettled([
@@ -1344,7 +1338,7 @@ test.group('Preferences | timezoneOf and quietState', (group) => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
-  // Fails if the sources are read in another order (decision 5): the app's
+  // Fails if the sources are read in another order: the app's
   // hook, the zone saved, `digests.timezone`, then UTC.
   test('timezoneOf: the hook, then the zone saved, then the config, then UTC', async ({
     assert,
@@ -1471,12 +1465,12 @@ async function insertCategorySettings(
   })
 }
 
-test.group('Preferences | saving, Task 3 review fixes', (group) => {
+test.group('Preferences | saving, refusals and conflicts', (group) => {
   group.each.teardown(async () => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
-  // m-1: fails if what changed is decided from the default connection: a
+  // Fails if what changed is decided from the default connection: a
   // replica that has not applied the last save makes a real change look
   // like none, and nothing is written.
   test('what a save changes is read on the write connection', async ({ assert }) => {
@@ -1501,7 +1495,7 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
     assert.equal(frequencies(table!).billing, 'instant')
   })
 
-  // m-2: fails if the save decides from a read taken before its write,
+  // Fails if the save decides from a read taken before its write,
   // outside its transaction: a save that lands after another one is then
   // taken for "no change" and lost.
   test('a save waiting on another one decides from what that one wrote', async ({ assert }) => {
@@ -1525,7 +1519,7 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
     assert.deepEqual(await categorySettings(db, 'billing'), { frequency: 'daily' })
   })
 
-  // m-3: fails if saving instant over a frequency the config no longer
+  // Fails if saving instant over a frequency the config no longer
   // offers counts as no change: offering it again would silently put the
   // person back on it.
   test('instant over a frequency no longer offered is written', async ({ assert }) => {
@@ -1535,7 +1529,7 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
     assert.deepEqual(await categorySettings(db, 'billing'), { frequency: 'instant' })
   })
 
-  // m-4: fails if a zone or hours save that changes nothing writes the
+  // Fails if a zone or hours save that changes nothing writes the
   // person's empty row.
   test('a zone or hours save that changes nothing writes nothing', async ({ assert }) => {
     const { manager, db } = await setup(DIGESTS)
@@ -1553,7 +1547,7 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
     assert.deepEqual(await personSettings(db), before)
   })
 
-  // m-6: fails if the person's settings, the cells and the frequencies of
+  // Fails if the person's settings, the cells and the frequencies of
   // one save are not one transaction: a failure after the settings are
   // written must leave nothing written and emit nothing.
   test('a save is all or nothing, and emits only once it is committed', async ({ assert }) => {
@@ -1582,7 +1576,7 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
     assert.lengthOf(events, 0)
   })
 
-  // m-7: fails if a frequency save replaces the whole settings of the
+  // Fails if a frequency save replaces the whole settings of the
   // category's row instead of merging into it.
   test('a frequency save keeps the other settings of the row', async ({ assert }) => {
     const { manager, db } = await setup(DIGESTS)
@@ -1591,7 +1585,7 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
     assert.deepEqual(await categorySettings(db, 'billing'), { frequency: 'weekly', other: 'kept' })
   })
 
-  // Task 4 review M-6: two saves that each find no row for the other's
+  // two saves that each find no row for the other's
   // cell decide from that absence (a choice at its default writes
   // nothing). Run side by side, each would write only its own cell and
   // the result would be a mix that neither save asked for. The end state
@@ -1651,12 +1645,12 @@ test.group('Preferences | saving, Task 3 review fixes', (group) => {
   })
 })
 
-test.group('Preferences | saving, Task 5 review fixes', (group) => {
+test.group('Preferences | saving, digests and hours edge cases', (group) => {
   group.each.teardown(async () => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
-  // m-1: fails if a choice at its default writes nothing when no row
+  // Fails if a choice at its default writes nothing when no row
   // exists: a save running alongside that inserts the other value would
   // then win although it finished first (serializable accepts that order).
   test('a choice at its default is written when no row exists, and is no change', async ({
@@ -1676,7 +1670,7 @@ test.group('Preferences | saving, Task 5 review fixes', (group) => {
     assert.lengthOf(events, 0)
   })
 
-  // m-6: fails if a save that keeps conflicting retries without pause or
+  // Fails if a save that keeps conflicting retries without pause or
   // forever, or the caller gets the database's raw 40001.
   test('a save that keeps conflicting stops with a clear error, after a backoff', async ({
     assert,

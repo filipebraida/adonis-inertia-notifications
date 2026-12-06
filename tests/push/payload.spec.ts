@@ -14,11 +14,9 @@ import { pushTagOf } from '../../src/push/tag.js'
 import type { InboxConfig, InboxData } from '../../src/types.js'
 
 /**
- * What a push carries, after the reference's `REF/tests/PushPayloadTest.php`
- * and the payload parts of `PushNotificationTest.php:95-200`: Declarative
- * Web Push, at most 3993 bytes of JSON (the body shortened first, then the
- * title, on a character boundary), the tag of decision 12, the link of
- * decision 13 and `preview: 'generic'`.
+ * What a push carries: Declarative Web Push, at most 3993 bytes of JSON (the
+ * body shortened first, then the title, on a character boundary), the tag, the
+ * link and `preview: 'generic'`.
  */
 
 const ID = '0192f1c0-7a3b-7c1e-9d4f-3b2a1c0d9e8f'
@@ -81,7 +79,7 @@ test.group('web push | payload', () => {
       ORIGIN,
       { lang: 'en' }
     )
-    // The order of the keys too: it is the reference's.
+    // The order of the keys too:.
     assert.equal(
       json(payload),
       json({
@@ -113,9 +111,9 @@ test.group('web push | payload', () => {
     assert.deepEqual(notification.data, { id: ID })
   })
 
-  // Decision 13: the link is absolute, on the base given (push.url, else the
+  // The link is absolute, on the base given (push.url, else the
   // origin the device subscribed from), joined with the inbox's open route.
-  // Decision 13, and review m8: the base gives the origin only; the path is
+  // The base gives the origin only; the path is
   // the open route's, as the router builds it (`openPath`), else the
   // configured prefix.
   test('links to the open route on the base it is given', ({ assert }) => {
@@ -123,7 +121,7 @@ test.group('web push | payload', () => {
     const cases: Array<[string, ((id: string) => string) | undefined, string]> = [
       ['https://app.acme.test', undefined, `https://app.acme.test/_notifications/${ID}/open`],
       ['https://app.acme.test/', undefined, `https://app.acme.test/_notifications/${ID}/open`],
-      // Fix round 2 (N3): a path of the base (an app under a sub-path
+      // a path of the base (an app under a sub-path
       // behind a proxy) is kept in front of the route's path.
       ['https://acme.test/app', byRouter, `https://acme.test/app/t/acme/alerts/${ID}/open`],
       ['https://acme.test/app/', byRouter, `https://acme.test/app/t/acme/alerts/${ID}/open`],
@@ -147,12 +145,12 @@ test.group('web push | payload', () => {
     )
     assert.equal(icon(avatar('javascript:alert(1)')), undefined)
     assert.equal(icon({}), undefined)
-    // Review m5: https only, and no user name or password.
+    // https only, and no user name or password.
     assert.equal(icon(avatar('http://cdn.acme.test/s.png')), undefined)
     assert.equal(icon(avatar('https://user:pw@cdn.acme.test/s.png')), undefined)
   })
 
-  // Review m5: an oversized avatar url never costs the body.
+  // an oversized avatar url never costs the body.
   test('drops an icon before the text has to give way to it', ({ assert }) => {
     const long = `https://cdn.acme.test/${'a'.repeat(3_900)}.png`
     const payload = buildPayload(row({ actor: { name: 'Sophie', avatar: long } }), config(), ORIGIN)
@@ -220,7 +218,7 @@ test.group('web push | payload', () => {
     assert.equal(notification.title, 'Maria and Sophie commented on #42')
   })
 
-  // Decision 13: a lock screen shows nothing of the notification.
+  // A lock screen shows nothing of the notification.
   test("preview: 'generic' replaces the title and the body, and drops the avatar", ({ assert }) => {
     const data = { actor: { name: 'Sophie', avatar: 'https://cdn.acme.test/s.png' } }
     const plain = buildPayload(row(data), config({ preview: 'generic' }), ORIGIN)
@@ -295,7 +293,7 @@ test.group('web push | payload', () => {
 })
 
 test.group('web push | tag and topic', () => {
-  // Decision 12: a conversation keeps one tag, so the device replaces its
+  // A conversation keeps one tag, so the device replaces its
   // notification although the row's id changes with each delivery.
   test('a keyed row is tagged by its key, a collapsing one by its group, else by its id', ({
     assert,

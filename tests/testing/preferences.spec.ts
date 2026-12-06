@@ -16,11 +16,10 @@ import type { InboxConfig, NotifiableRef } from '../../src/types.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The preference and pause helpers of `./testing`, after the reference's
- * `REF/src/Testing/InteractsWithNotificationCenter.php` (:150-195,
- * :329-370), and the test channel that records what a real send hands it.
- * Each failing case checks the message names what was expected and what
- * was found, so a helper that only fails (or only passes) is caught.
+ * The preference and pause helpers of `./testing`, and the test channel that
+ * records what a real send hands it. Each failing case checks the message names
+ * what was expected and what was found, so a helper that only fails (or only
+ * passes) is caught.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []

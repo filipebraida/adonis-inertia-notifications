@@ -7,11 +7,11 @@ import { closeHoldApps } from './hold_app.js'
 import { Note, owner, person, sendApp, sendConfig } from './send_app.js'
 
 /**
- * Two senders at once (Review Focus 2, risk 2 of the stage), on SQLite,
+ * Two senders at once, on SQLite,
  * Postgres and MySQL 8: the claim with a token and a lease sends one
  * digest per owner, a lease that ended gives the items back to the next
  * sender, and a crash between the send and the delete sends again after
- * the lease (at least once, decision 12).
+ * the lease (at least once).
  */
 
 const me = owner('1')
@@ -85,7 +85,7 @@ test.group('sendDue | two senders', (group) => {
     assert.lengthOf(await app.items(), 0)
   })
 
-  // Decision 12: fails if a crash between the send and the delete loses the
+  // Fails if a crash between the send and the delete loses the
   // digest, or sends it again before the lease ends.
   test('a crash between the send and the delete sends again after the lease', async ({
     assert,
@@ -159,7 +159,7 @@ test.group('sendDue | two senders', (group) => {
     assert.isTrue(claims.every((claim) => claim.claimedBy === null))
   })
 
-  // Task 6 review m-1. Fails if a run whose lease on an owner was taken
+  // Fails if a run whose lease on an owner was taken
   // over (it ran longer than the lease) still sends that owner, which the
   // other run sends too.
   test('a run checks its lease before each owner and leaves one taken over', async ({ assert }) => {
@@ -192,7 +192,7 @@ test.group('sendDue | two senders', (group) => {
     assert.equal(left.claimedBy, other)
   })
 
-  // Task 6 review m-1. Fails if the lease is not renewed before each owner:
+  // Fails if the lease is not renewed before each owner:
   // the claim of an owner not yet reached would end at the first one's.
   test('each owner is sent under a lease renewed from the run clock', async ({ assert }) => {
     const app = await heldFor(['1', '2'])
@@ -217,7 +217,7 @@ test.group('sendDue | two senders', (group) => {
     assert.equal(owner2.claimedUntil, '2027-01-14T08:15:00.000Z')
   })
 
-  // Task 6 review m-2. Fails if one call stops after one batch while due
+  // Fails if one call stops after one batch while due
   // owners remain, or goes past its bound.
   test('one call sends batch after batch, up to ten batches', async ({ assert }) => {
     const app = await sendApp(sendConfig({ batch: 1 }))
@@ -234,7 +234,7 @@ test.group('sendDue | two senders', (group) => {
     assert.lengthOf(app.digests(), 12)
   })
 
-  // Task 6 review m-2. Fails if a second sender that read the same first
+  // Fails if a second sender that read the same first
   // owners gives up instead of taking the next ones.
   test('two senders at once share the owners instead of one doing nothing', async ({ assert }) => {
     const app = await sendApp(sendConfig({ batch: 1 }))
@@ -263,7 +263,7 @@ test.group('sendDue | two senders', (group) => {
   })
 })
 
-// Task 7 review m-5: the lease's renewal.
+// the lease's renewal.
 test.group('sendDue | renewing the lease', (group) => {
   group.each.teardown(closeHoldApps)
 
@@ -311,7 +311,7 @@ test.group('sendDue | renewing the lease', (group) => {
     assert.equal(mine?.claimedUntil, '2027-01-14T08:10:00.000Z')
   })
 
-  // Task 8 review m-4. Fails if a takeover between the renewal's count and
+  // Fails if a takeover between the renewal's count and
   // its update is reported as renewed: both runs would send the owner.
   test('a takeover right after the renewal counted: not renewed, left to the other run', async ({
     assert,
@@ -346,7 +346,7 @@ test.group('sendDue | renewing the lease', (group) => {
     assert.equal(left.claimedBy, other)
   })
 
-  // Final review I-2. Fails if the digest of an owner is sent after the
+  // Fails if the digest of an owner is sent after the
   // owner's other sends outlived the lease and another run took the
   // digest's items over: both runs would send it.
   test("a digest whose items another run took over during the owner's pushes is not sent", async ({
@@ -389,7 +389,7 @@ test.group('sendDue | renewing the lease', (group) => {
     assert.match(JSON.stringify(app.logged), /another run has it/)
   })
 
-  // Final review Minor 9. Fails if an item that came due while another run
+  // Fails if an item that came due while another run
   // is sending its owner's digest is claimed by a second run: the owner
   // would get two digests in the same minute. It waits for the next run.
   test('an owner another run is sending is left to it: no second digest that minute', async ({
@@ -445,7 +445,7 @@ test.group('sendDue | renewing the lease', (group) => {
   })
 })
 
-// Task 7 review m-7. Fails if a deadlock on the delete after a send keeps
+// Fails if a deadlock on the delete after a send keeps
 // the claim (the digest would go again once the lease ends) instead of
 // running the delete again.
 test.group('sendDue | forgetting after a deadlock', (group) => {

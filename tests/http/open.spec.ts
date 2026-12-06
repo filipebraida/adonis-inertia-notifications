@@ -121,7 +121,7 @@ test.group('GET /:id/open with an id the row no longer has', (group) => {
 })
 
 /**
- * Decision 10 of Stage 5: a link (a push, an e-mail) opens the item in
+ * a link (a push, an e-mail) opens the item in
  * whichever tenant of its owner it is, while the request's current tenant
  * is another one. Still only the owner's (type and id).
  */
@@ -188,7 +188,7 @@ test.group('GET /:id/open across tenants', (group) => {
     assert.isNotNull(rows[0].readAt)
   })
 
-  // The risk of decision 10: without the tenant filter, the owner filter
+  // The risk of: without the tenant filter, the owner filter
   // is all that keeps this from reading another user's rows.
   test("another owner's item, in any tenant, is not found", async ({ assert }) => {
     const { manager, bump, get } = await setup({ tenants: true })
@@ -237,7 +237,7 @@ test.group('GET /:id/open across tenants', (group) => {
     assert.deepEqual(await manager.counts(inGlobex).then((c) => c.unread), 3)
   })
 
-  // Fix round 1, M-1: the previous-id search looks in the current tenant
+  // The previous-id search looks in the current tenant
   // first, with the budget it always had, so an old link to a row of the
   // current tenant still resolves however many newer rows other tenants
   // have; only then in the owner's other tenants.

@@ -1,4 +1,4 @@
-// Final review B m7: every Vue composable's fields are read-only (decision 4),
+// every Vue composable's fields are read-only,
 // `useSelection().selected` aside (made for `v-model:selected`). Checked by
 // `pnpm typecheck`: each `@ts-expect-error` fails when its line compiles.
 import type { Ref } from 'vue'

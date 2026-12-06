@@ -122,7 +122,7 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     assert.deepEqual(selected, [[ID2, true]])
   })
 
-  // Review m4 of Task 3: fails if an item kept by `<KeepAlive>` keeps its snooze times open
+  // Fails if an item kept by `<KeepAlive>` keeps its snooze times open
   // (the page's one open set) while deactivated, and comes back with them open.
   test('under KeepAlive, a deactivated item closes its snooze times', async ({ assert }) => {
     await boot()
@@ -150,7 +150,7 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     )
   })
 
-  // Task 5 review m8: fails if `@select.once` (compiled to `onSelectOnce`)
+  // Fails if `@select.once` (compiled to `onSelectOnce`)
   // falls through to the row as a native listener now that `select` is a prop.
   test('@select.once hears the first selection only, and nothing falls through', async ({
     assert,
@@ -177,7 +177,7 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     assert.deepEqual(heard, [[ID1, true]])
   })
 
-  // Task 6 review m6: fails if the first selection takes the select listener
+  // Fails if the first selection takes the select listener
   // off the items at whatever render of the group comes next (a flag Vue
   // does not track). As Vue's own `.once`, the listener stays; only its
   // call is once.
@@ -223,7 +223,7 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     assert.isTrue(given.every(Boolean))
   })
 
-  // Review m3 of Task 3: fails if the slot's `props.onSelect` does not say whether the app
+  // Fails if the slot's `props.onSelect` does not say whether the app
   // listens to `select`, as React's `onSelect ? select : undefined` does.
   test('the item slot’s props.onSelect is set exactly when the group has a select listener', async ({
     assert,
@@ -245,7 +245,7 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     assert.deepEqual(given, [false, true])
   })
 
-  // Review m3 of Task 4: fails if the group does not render again when only its select
+  // Fails if the group does not render again when only its select
   // listener comes or goes (`@select="editing ? onSelect : undefined"`).
   test('the item slot’s props.onSelect follows a listener that alone comes and goes', async ({
     assert,

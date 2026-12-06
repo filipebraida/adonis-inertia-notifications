@@ -9,10 +9,8 @@ import type { InboxBroadcaster, InboxConfig, InboxCounts, NotifiableRef } from '
 import { DIALECT, setupApp, teardownApp, waitUntilBlocked } from '../helpers.js'
 
 /**
- * Snooze on the server, after the reference's snooze tests
- * (`REF/tests/InboxTest.php` and `REF/tests/InboxContextTest.php`). Where the
- * reference brings an item back in its old place, here it comes back on top
- * under a new id (`replaces` names the old one), unread and unseen.
+ * Snooze on the server. An item comes back on top under a new id (`replaces`
+ * names the old one), unread and unseen.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -161,7 +159,7 @@ test.group('InboxManager | snooze', (group) => {
     assert.isNotNull(await db.from('inbox_notifications').where('id', plain).first())
   })
 
-  // As the reference: unarchiving keeps the snooze, so a due one comes back as new.
+  // Unarchiving keeps the snooze, so a due one comes back as new.
   test('an unarchived item whose snooze ended comes back as new on the next read', async ({
     assert,
   }) => {
@@ -588,7 +586,7 @@ test.group('InboxManager | snooze', (group) => {
     assert.equal(arrived[0].replaces, due)
   })
 
-  // Decision 4 of Stage 6: a key() send over a snoozed row brings it back
+  // A key() send over a snoozed row brings it back
   // under the send id; a wake (no send) under an id of its own, the send id
   // kept in collapsed.ids either way.
   test('a send that brings a snoozed row back takes its send id; a wake keeps it as previous', async ({

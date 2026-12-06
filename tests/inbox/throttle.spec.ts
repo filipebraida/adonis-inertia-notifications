@@ -10,13 +10,9 @@ import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/typ
 import { setupApp, teardownApp } from '../helpers.js'
 
 /**
- * The per-category throttle, after the reference's delivery tests
- * (`REF/tests/DeliveryTest.php`, "stores the notifications over the
- * throttle of their category without broadcasting them" and the two after
- * it, and `REF/tests/CollapseTest.php`, each collapsed delivery counts).
- * Where the reference announces nothing for a throttled notification, here
- * it arrives quietly (`arrived { quiet: true }`): counted and listed, with
- * no toast.
+ * The per-category throttle. A throttled notification arrives quietly (`arrived
+ * { quiet: true }`): counted and listed, with no toast. Each collapsed delivery
+ * counts.
  */
 
 const apps: Array<Awaited<ReturnType<typeof setupApp>>['app']> = []
@@ -264,7 +260,7 @@ test.group('InboxManager | throttle', (group) => {
     assert.lengthOf(limiter.calls, 1)
   })
 
-  // Fails if the loser of a once() race is counted (the reference counts after the claim).
+  // Fails if the loser of a once() race is counted.
   test('two once() sends racing count once', async ({ assert }) => {
     const { manager, limiter, flags } = await setup({
       throttle: { comments: { limit: 1, seconds: 60 } },

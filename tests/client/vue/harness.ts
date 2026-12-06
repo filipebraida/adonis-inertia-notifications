@@ -2,7 +2,7 @@ import { createApp, createSSRApp, nextTick, type App, type Component, type VNode
 import { renderToString } from 'vue/server-renderer'
 
 /**
- * How the Vue layer is tested: no testing library of Vue (decision 16).
+ * How the Vue layer is tested: no testing library of Vue.
  * `mountVue` mounts with `createApp`, `renderVueToString` renders as a
  * server would (no `window`, no `document`), `hydrateVue` hydrates that
  * markup with `createSSRApp` and hands back every warning Vue reported.

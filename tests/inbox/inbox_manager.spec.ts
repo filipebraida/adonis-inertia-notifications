@@ -618,7 +618,7 @@ test.group('InboxManager | operations', (group) => {
     assert.isNotNull(await row(unread))
   })
 
-  // Task 12 review nit: fails if prune reads the process clock instead of
+  // Fails if prune reads the process clock instead of
   // the manager's (`setClock` would not drive it).
   test('prune judges age by the manager clock', async ({ assert }) => {
     const { db, manager, seed } = await setup()
@@ -632,7 +632,7 @@ test.group('InboxManager | operations', (group) => {
     assert.equal(await manager.prune(30), 1)
   })
 
-  // Task 6 review m-4. Fails if a day count that is not positive reaches
+  // Fails if a day count that is not positive reaches
   // the cutoff: 0 deletes every read item, NaN fails on the date.
   test('prune refuses days that are not a positive number, deleting nothing', async ({
     assert,
@@ -643,7 +643,7 @@ test.group('InboxManager | operations', (group) => {
       .from('inbox_notifications')
       .where('id', a)
       .update({ read_at: sqlDate(1) })
-    // Final review A, m-3: a count that overflows a Date (SQLite deleted every row).
+    // a count that overflows a Date (SQLite deleted every row).
     for (const days of [
       0,
       -1,

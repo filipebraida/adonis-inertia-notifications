@@ -5,12 +5,10 @@ import { encrypt, encryptWith, MAX_PAYLOAD_LENGTH } from '../../src/push/encrypt
 import { decryptPush, newBrowser } from './web_push.js'
 
 /**
- * The payload encryption of web push (RFC 8291, `aes128gcm` of RFC 8188),
- * after the reference's `REF/tests/WebPushEncryptionTest.php:10-90`. The
- * first test is the example of RFC 8291 (its section 5 and appendix A):
- * with the example's salt and the application server's key pair, the
- * bytes must be the example's exactly. Those keys are the RFC's public
- * test data.
+ * The payload encryption of web push (RFC 8291, `aes128gcm` of RFC 8188). The
+ * first test is the example of RFC 8291 (its section 5 and appendix A): with
+ * the example's salt and the application server's key pair, the bytes must be
+ * the example's exactly. Those keys are the RFC's public test data.
  */
 
 const b64 = (text: string) => Buffer.from(text, 'base64url')

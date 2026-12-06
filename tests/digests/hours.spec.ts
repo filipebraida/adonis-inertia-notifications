@@ -16,7 +16,7 @@ const NONE = Object.fromEntries(WEEKDAYS.map((day) => [day, []])) as unknown as 
   string[]
 >
 
-// Stage 6, Task 2 (decision 18): the notification hours without luxon.
+// the notification hours without luxon.
 test.group('digests | hours', () => {
   test('parseRange: minutes of the day, the end as written', ({ assert }) => {
     assert.deepEqual(parseRange('09:00-17:00'), { start: 540, end: 1020 })

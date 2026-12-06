@@ -1883,7 +1883,7 @@ test.group('NotificationList | announcements', (group) => {
 
   const GENERAL = 'notifications/announcements'
 
-  // Stage 7. Fails if a list without announcements changes at all (an
+  // Fails if a list without announcements changes at all (an
   // attribute, a label), or if one told in real time is not listed on top,
   // marked, and taken out again when withdrawn.
   test('one told in real time is listed and marked; withdrawn, it leaves', async ({ assert }) => {

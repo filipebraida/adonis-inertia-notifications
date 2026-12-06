@@ -329,7 +329,7 @@ test.group('list page controller', (group) => {
     assert.deepEqual(t.toasts(), ['The notification could not be updated.'])
   })
 
-  // Task 1 review m1: the claim lives with the inbox, not with a
+  // the claim lives with the inbox, not with a
   // controller, so a controller replaced (another view) keeps the message.
   test('mount neither claims failed actions nor clears the error when it leaves', async ({
     assert,
@@ -348,7 +348,7 @@ test.group('list page controller', (group) => {
     stop()
   })
 
-  // Task 1 review m4: the bindings' `setUrl` is called as a method.
+  // the bindings' `setUrl` is called as a method.
   test('writeScope calls setUrl on its bindings (a class instance works)', ({ assert }) => {
     at('/notifications')
     const t = make()
@@ -372,7 +372,7 @@ test.group('list page controller', (group) => {
     assert.deepEqual(bindings.written, ['/notifications?filter=unread'])
   })
 
-  // Stage 8 browser evidence D-1: Inertia drops the list's client-side visit
+  // Inertia drops the list's client-side visit
   // when a newer visit (a preserveState visit, `router.reload()`) supersedes
   // it, so the address never leaves `from`. The write is over once
   // `setUrl`'s promise settles: the address is the page's url again.
@@ -413,7 +413,7 @@ test.group('list page controller', (group) => {
     assert.deepEqual(t.written.at(-1), null)
   })
 
-  // Stage 8 re-review Mi1: the component makes a new controller (another
+  // The component makes a new controller (another
   // view, inbox or bindings) while the old one's write is pending. The old
   // write settling forgets only that write, not the new controller's.
   test('a replaced controller settling its write leaves the new controller’s write', async ({
@@ -456,7 +456,7 @@ test.group('list page controller', (group) => {
     assert.deepEqual(t.written, [{ href: '/notifications?filter=unread', from: '/notifications' }])
   })
 
-  // Task 1 review m7: branches only the React tests pinned.
+  // branches only the React tests pinned.
   test('navigated() brings a list scrolled past its top back to it, and only then', ({
     assert,
   }) => {

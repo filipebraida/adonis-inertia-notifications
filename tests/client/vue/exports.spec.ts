@@ -10,7 +10,7 @@ import * as vue from '../../../src/client/vue/index.ts'
 import { BASE_URL } from '../../helpers.ts'
 
 /**
- * `./vue` and `./react` hand out the same names (decision 12): the same
+ * `./vue` and `./react` hand out the same names: the same
  * values at runtime, the same types at compile time, apart from the icon
  * resolver type each framework names after itself. `tests/types/vue_parity.ts`
  * is the compile-time witness; this spec keeps both lists complete.
@@ -33,14 +33,12 @@ const VUE_ONLY = [
 ]
 
 /**
- * Flipped to `true` by the last task of Stage 8 (Task 6): from then on
- * `PENDING_VUE` must be empty.
+ * When `true`, `PENDING_VUE` must be empty.
  */
-const STAGE_8_COMPLETE = true
+const NOTHING_PENDING = true
 
 /**
- * Not in `./vue` yet. Stage 8 added the components task by task, each
- * taking its names off this list; it ended empty (Task 6), and stays so.
+ * Names not in `./vue` yet. The list is empty and stays so.
  */
 export const PENDING_VUE: readonly string[] = []
 
@@ -96,7 +94,7 @@ test.group('./vue exports', () => {
     for (const name of VUE_ONLY) assert.include(vueNames, name)
   }).timeout(60_000)
 
-  // Review m10: a typo or a renamed React name in the list would pass silently.
+  // a typo or a renamed React name in the list would pass silently.
   test('every pending name is one ./react exports', ({ assert }) => {
     const { react: reactNames } = exportedNames()
     assert.deepEqual(
@@ -105,12 +103,12 @@ test.group('./vue exports', () => {
     )
   }).timeout(60_000)
 
-  test('nothing is pending once Stage 8 is complete', ({ assert }) => {
-    if (STAGE_8_COMPLETE) assert.deepEqual(PENDING_VUE, [])
-    else assert.isAbove(PENDING_VUE.length, 0, 'empty: flip STAGE_8_COMPLETE')
+  test('nothing is pending', ({ assert }) => {
+    if (NOTHING_PENDING) assert.deepEqual(PENDING_VUE, [])
+    else assert.isAbove(PENDING_VUE.length, 0, 'empty: flip NOTHING_PENDING')
   })
 
-  // Review m10: the compile-time witness lists every type name of ./vue, no more.
+  // the compile-time witness lists every type name of ./vue, no more.
   test('tests/types/vue_parity.ts imports every type-only name of ./vue', ({ assert }) => {
     const { vue: vueNames } = exportedNames()
     const typeOnly = vueNames.filter((name) => !(name in vue)).sort()

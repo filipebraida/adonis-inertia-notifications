@@ -97,7 +97,7 @@ test.group('InboxManager | counts.latest', (group) => {
     assert.equal(counts.latest, await top(me))
   })
 
-  // Task 12 review nit: fails if the counts judge a snooze by the process
+  // Fails if the counts judge a snooze by the process
   // clock instead of the manager's (`setClock` would not drive them).
   test('judge a running snooze by the manager clock', async ({ assert }) => {
     const { manager, seed } = await setup()
@@ -299,10 +299,8 @@ test.group('InboxManager | counts.pausedUntil', (group) => {
 })
 
 /**
- * The counts and the revision with announcements (Stage 7, Task 2): one
- * statement still, the notifications' aggregate `UNION ALL` the
- * announcements', added up in JS. After the reference's
- * `REF/src/Concerns/SummarizesInbox.php:119-141`.
+ * The counts and the revision with announcements: one statement still, the
+ * notifications' aggregate `UNION ALL` the announcements', added up in JS.
  */
 const announcementAdmins = new Set<string>()
 
@@ -511,7 +509,7 @@ test.group('InboxManager | counts with announcements', (group) => {
     assert.match(queries[1], /union all/i)
   })
 
-  test('with announcements on and none live, the counts are the Stage 6 ones, in one statement more', async ({
+  test('with announcements on and none live, the counts are those without announcements, in one statement more', async ({
     assert,
   }) => {
     const strip = (counts: Record<string, unknown>): Record<string, unknown> => {
@@ -537,7 +535,7 @@ test.group('InboxManager | counts with announcements', (group) => {
     const offQueries = off.queries
     const onQueries = on.queries
     assert.lengthOf(offQueries, 1)
-    // The scope's DISTINCT, then the very statement of Stage 6.
+    // The scope's DISTINCT, then the very statement without announcements.
     assert.lengthOf(onQueries, 2)
     assert.equal(onQueries[1], offQueries[0])
   })
@@ -548,7 +546,7 @@ test.group('InboxManager | counts with announcements, one clock', (group) => {
     for (const app of apps.splice(0)) await teardownApp(app)
   })
 
-  // Task 2 review m-6: fails if the counts judge an announcement's snooze
+  // Fails if the counts judge an announcement's snooze
   // by another clock read than the scope's, which the list of the same
   // read uses (the count and the list then disagree across a second).
   test('a snooze ending between the scope and the counts is judged at the scope time', async ({
@@ -612,7 +610,7 @@ test.group('InboxManager | revision with announcements', (group) => {
     await changed('ended')
   })
 
-  // Task 2 review I-1: fails if an announcement I cannot see changes my
+  // Fails if an announcement I cannot see changes my
   // revision (every client would reload, and learn that it exists).
   test('an announcement for others going live or ending leaves my revision as it was', async ({
     assert,
@@ -629,7 +627,7 @@ test.group('InboxManager | revision with announcements', (group) => {
     assert.equal(await manager.revision(me), before)
   })
 
-  // Task 2 review m-1: fails if one announcement ending while another
+  // Fails if one announcement ending while another
   // (published earlier) comes into my audience leaves the same revision.
   test('one announcement ending while another joins moves it', async ({ assert }) => {
     const { manager, notify, publish, now, setNow } = await setupAnnouncements()

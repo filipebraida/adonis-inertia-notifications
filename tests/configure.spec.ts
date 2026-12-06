@@ -334,7 +334,7 @@ test.group('configure', (group) => {
     assert.lengthOf(await published('_inbox_announcements.ts'), 1)
   })
 
-  // Stage 6, Task 1: an app installed before digests (its create migration
+  // an app installed before digests (its create migration
   // has every other table) gets the held items table, once.
   test('publishes the digest items migration once for an app that has the other tables', async ({
     assert,
@@ -355,7 +355,7 @@ test.group('configure', (group) => {
     assert.include(await read(`database/migrations/${digests[0]}`), "'inbox_digest_items'")
   })
 
-  // Stage 7, Task 0: an app installed before announcements (its create
+  // an app installed before announcements (its create
   // migration has the other five tables) gets the two announcement tables
   // from one migration, once.
   test('publishes the announcements migration once for an app that has the other tables', async ({

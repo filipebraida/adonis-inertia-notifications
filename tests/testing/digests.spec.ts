@@ -20,12 +20,10 @@ import { closeHoldApps } from '../digests/hold_app.js'
 import { Note, owner, person, SEND, sendApp, sendConfig } from '../digests/send_app.js'
 
 /**
- * The digest helpers of `./testing`, after the reference's
- * `REF/src/Testing/InteractsWithNotificationCenter.php:195-322,490-520`:
- * what is held for a digest, what digest a `TestChannel` received, a
- * category's frequency and the notification hours. Each case that holds
- * comes with one that does not, and each failure is read for what it
- * says was found.
+ * The digest helpers of `./testing`: what is held for a digest, what digest a
+ * `TestChannel` received, a category's frequency and the notification hours.
+ * Each case that holds comes with one that does not, and each failure is read
+ * for what it says was found.
  */
 
 const me = owner('1')
@@ -288,7 +286,7 @@ test.group('testing: assertDigestSent, assertNoDigestSent, sendDueDigests', (gro
     assert.isNull(await failure((a) => assertDigestSent(a, app.mail, me, 'Invoice INV-7 paid')))
   })
 
-  // Task 11 review m-6. Fails if a subclass whose builder is a class field
+  // Fails if a subclass whose builder is a class field
   // (defined after the base constructor ran) sends an unmarked mail: then
   // assertNoDigestSent passes in the very test meant to catch a digest.
   test('a subclass with its builder as a class field is a digest too, for both assertions', async ({

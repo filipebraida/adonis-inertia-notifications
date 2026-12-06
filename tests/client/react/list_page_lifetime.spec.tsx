@@ -11,7 +11,7 @@ import { fakeBindings } from '../helpers.ts'
 import { BASE, ID1, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 
 /**
- * Task 1 review m1: the list page's claim on failed actions lives with the
+ * the list page's claim on failed actions lives with the
  * inbox, not with the controller of one view, so switching the `view` prop
  * of a mounted list keeps a failed action's message on screen.
  */
