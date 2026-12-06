@@ -4,30 +4,21 @@ export type InboxFilter = 'all' | 'unread' | 'snoozed' | 'archived'
 
 /**
  * Pure state transitions of the inbox, mirroring what the server does to a
- * row, so the store can apply a change before (optimistic) or without
- * (realtime) asking the server. Every function returns its input untouched
- * when nothing changes, so React rows keep their identity.
+ * row, so the store can apply a change optimistically or from realtime.
+ * Every function returns its input untouched when nothing changes, so rows
+ * keep their identity.
  */
 
-/**
- * The change actions the store applies to items: every one of the wire but
- * `pause` and `resume`, which change the user, not items. Their state
- * travels in the counts (`pausedUntil`), which every message carries.
- */
+/** The wire's change actions that apply to items: all but `pause` and `resume` (state in `counts.pausedUntil`). */
 export type AppliedAction = Exclude<InboxChange['action'], 'pause' | 'resume'>
 
-/**
- * The actions that change items by id. Muting changes a group (`ids` is
- * empty), which the store applies on its own (see `applyMute`).
- */
+/** The actions that change items by id; muting changes a group (see `applyMute`). */
 export type IdAction = Exclude<AppliedAction, 'mute' | 'unmute'>
 
 /**
- * Every item action of the wire, `true` when the store knows how to apply
- * it. `satisfies` makes the build fail when the wire type gains an action
- * this list misses. Today the store applies them all; an action added to the wire
- * starts `false` (dropped like an unknown action) until the store code that
- * applies it turns it `true`.
+ * Every item action of the wire, `true` when the store applies it.
+ * `satisfies` fails the build when the wire gains an action this list
+ * misses; a new one starts `false` (dropped like an unknown action).
  */
 const ACTIONS = {
   read: true,
@@ -45,20 +36,15 @@ const ACTIONS = {
   unmute: true,
 } satisfies Record<AppliedAction, boolean>
 
-/**
- * Whether the store applies this action. Own keys only, so a name such as
- * `toString` from the network is not taken for one.
- */
+/** Whether the store applies this action. Own keys only, so `toString` is not one. */
 export function isAppliedAction(action: string): action is AppliedAction {
   return Object.hasOwn(ACTIONS, action) && ACTIONS[action as keyof typeof ACTIONS]
 }
 
 /**
- * An item as this client reads it: one from a server that predates a field
- * (a page restored from history after a deploy, a mixed-version deploy) gets
- * a neutral value for it, so nothing that renders a row reads `undefined`
- * where the wire promises a value. A complete item is returned as it is, so
- * rows keep their identity. The store calls it once, where items enter it.
+ * Fills a neutral value for any field a server that predates it left out
+ * (a page restored after a deploy), so rows never read `undefined`. A
+ * complete item is returned as is. The store calls it where items enter.
  */
 export function normalizeItem(item: InboxItem): InboxItem {
   const raw = item as Partial<InboxItem>
@@ -101,11 +87,8 @@ export type ItemTransition =
 
 /**
  * Whether the item's snooze is still running at `now`, by this clock. For
- * drawing only (a "snoozed until" line, a timer): which list an item is in
- * is the server's to say, so the lists go by `snoozedUntil` being set (see
- * `belongsTo`), and an item the server lists as snoozed stays in the
- * snoozed list even when this clock says its time passed, until a refresh
- * brings it back.
+ * drawing only: which list an item is in is the server's to say (lists go
+ * by `snoozedUntil` being set, see `belongsTo`).
  */
 export function isSnoozed(item: Pick<InboxItem, 'snoozedUntil'>, now: Date): boolean {
   if (item.snoozedUntil === null || item.snoozedUntil === undefined) return false
@@ -115,11 +98,9 @@ export function isSnoozed(item: Pick<InboxItem, 'snoozedUntil'>, now: Date): boo
 
 /**
  * When a pause of the preset ends, counted from `now` (the moment of the
- * call by default, so a menu left open does not shorten it): after its
- * number of minutes, or for `'tomorrow'`, at 08:00 the next day in the
- * browser's time zone (across a year end and a change of the clocks, as
- * the browser's calendar says). The server only receives the instant.
- * Adapted from inertiaui/notifications (js/inbox.ts, `pauseEnd`), MIT,
+ * call, so a menu left open does not shorten it): its number of minutes, or
+ * 08:00 the next day in the browser's time zone for `'tomorrow'`. Adapted from
+ * inertiaui/notifications (js/inbox.ts, `pauseEnd`), MIT,
  * © Protone Media B.V.
  */
 export function pauseEnd(preset: number | 'tomorrow', now: Date = new Date()): Date {
@@ -130,13 +111,10 @@ export function pauseEnd(preset: number | 'tomorrow', now: Date = new Date()): D
   return end
 }
 
-/** `snoozedUntil` set: held out of the inbox (the server's word, see `isSnoozed`). */
+/** `snoozedUntil` set: held out of the inbox. */
 const held = (item: InboxItem) => item.snoozedUntil !== null && item.snoozedUntil !== undefined
 
-/**
- * Applies a state change to one item. `until` is the time a `snooze` lasts
- * until (ISO); the change from the server carries it.
- */
+/** Applies a state change to one item. `until` (ISO) is the end of a `snooze`. */
 export function transitionItem(
   item: InboxItem,
   action: ItemTransition,
@@ -158,8 +136,7 @@ export function transitionItem(
     case 'unarchive':
       return item.archivedAt === null ? item : { ...item, archivedAt: null }
     case 'complete':
-      // A completed item is also read; the result is only known locally
-      // when this tab did the completing.
+      // Completing implies reading; the result is only known if this tab completed it.
       return {
         ...item,
         readAt: item.readAt ?? now,
@@ -178,10 +155,8 @@ export function transitionItem(
 }
 
 /**
- * What one item adds to the counts: only active items count, outside the
- * archive and not snoozed. A snooze whose time passed by this clock counts,
- * as the server counts it (its row is active again before it is woken):
- * a guess the server's answer settles either way.
+ * What one item adds to the counts: only active items (not archived or
+ * snoozed). A snooze already past by this clock counts, as on the server.
  */
 function weight(item: InboxItem | null, now: Date): Pick<InboxCounts, 'unread' | 'unseen'> {
   if (item === null || item.archivedAt !== null || isSnoozed(item, now)) {
@@ -191,10 +166,8 @@ function weight(item: InboxItem | null, now: Date): Pick<InboxCounts, 'unread' |
 }
 
 /**
- * Whether an item belongs in the list of a filter. `unread` keeps read items
- * on purpose. The snoozed list holds the items with a `snoozedUntil` that
- * are not archived (an archived one shows only in the archive); the others
- * the items without one.
+ * Whether an item belongs in the list of a filter. `unread` keeps read
+ * items on purpose. Snoozed means a `snoozedUntil` and not archived.
  */
 export function belongsTo(item: InboxItem, filter: InboxFilter): boolean {
   if (filter === 'archived') return item.archivedAt !== null
@@ -204,9 +177,8 @@ export function belongsTo(item: InboxItem, filter: InboxFilter): boolean {
 
 /**
  * Whether a listed item stays in a list once it became `next`. As
- * `belongsTo`, except that a row the server listed with a snooze that
- * already ended (a due row it had not woken yet: it wakes a few per read)
- * stays in an inbox list as long as nothing snoozes it again.
+ * `belongsTo`, except that a row listed with an already ended snooze (not
+ * yet woken by the server) stays until something snoozes it again.
  */
 export function staysAfter(item: InboxItem, next: InboxItem, filter: InboxFilter): boolean {
   if (belongsTo(next, filter)) return true
@@ -218,11 +190,11 @@ export function staysAfter(item: InboxItem, next: InboxItem, filter: InboxFilter
   )
 }
 
-/** What decides whether a new item enters a list, for the lists the client can judge alone. */
+/** What decides whether a new item enters a list the client can judge alone. */
 export interface ViewScope {
   filter: InboxFilter
   category: string | null
-  /** A configured tab key; the item's `tabs` (from the server) must name it. */
+  /** A configured tab key; the item's server-computed `tabs` must name it. */
   tab?: string | null
 }
 
@@ -234,28 +206,23 @@ function inScope(item: InboxItem, scope: ViewScope): boolean {
 }
 
 /**
- * Whether an item already listed stays after it changed (an edit can move
- * it to another category or tab). Like `belongsTo`, `unread` keeps a read
- * item, so rows do not jump out under the cursor. `listed` is the copy the
- * list shows (see `staysAfter`).
+ * Whether a listed item stays after it changed (an edit can move it to
+ * another category or tab). `unread` keeps a read item. `listed` is the
+ * copy the list shows (see `staysAfter`).
  */
 export function staysInView(item: InboxItem, scope: ViewScope, listed: InboxItem = item): boolean {
   return inScope(item, scope) && staysAfter(listed, item, scope.filter)
 }
 
 /**
- * Whether an item that is not listed yet (an arrival, or one changed in
- * another list) enters a list. Stricter than `belongsTo` for `unread`: a
- * read item stays in the unread list once listed, but never enters it.
- * A tab is judged by the item's `tabs`, which the server computes (a tab's
- * meta stays on the server).
+ * Whether an item that is not listed yet enters a list. Stricter than
+ * `belongsTo` for `unread`: a read item stays once listed but never enters.
  */
 export function entersView(item: InboxItem, scope: ViewScope): boolean {
   if (!inScope(item, scope)) return false
   if (scope.filter === 'archived') return item.archivedAt !== null
   if (item.archivedAt !== null) return false
-  // A snoozed item enters only the snoozed list, and only while it is held
-  // there: never an inbox list, whatever this clock says of its time.
+  // Held items enter only the snoozed list, whatever this clock says.
   if (scope.filter === 'snoozed') return held(item)
   if (held(item)) return false
   return scope.filter !== 'unread' || item.readAt === null
@@ -279,11 +246,7 @@ function nextOf(
   return transitionItem(item, action, now, detail.result, detail.until)
 }
 
-/**
- * Applies a change to the matching items of one list. Items that leave the
- * filter (or are deleted) are dropped. Reading an item in the `unread`
- * filter keeps it, so rows do not jump out under the cursor.
- */
+/** Applies a change to the matching items of one list, dropping those that leave the filter or are deleted. */
 export function applyToList(
   items: InboxItem[],
   filter: InboxFilter,
@@ -308,11 +271,9 @@ export function applyToList(
 }
 
 /**
- * The counts after a change of the given items (each one once, however
- * many lists show it): what they contributed before and after. The map of
- * each category follows `unread`; the tab map cannot, since which items a
- * tab holds is the server's to say, so it waits for the server's answer.
- * A local guess, not a newer reading: it keeps the stamp.
+ * The counts after a change of the given items (each once, however many
+ * lists show it). Categories follow `unread`; the tab counts wait for the
+ * server. A local guess, so it keeps the stamp.
  */
 export function adjustCounts(
   counts: InboxCounts,
@@ -351,10 +312,7 @@ export function adjustCounts(
   return next
 }
 
-/**
- * Sets `muted` on every item of `group` (a thread): muting changes a group,
- * not ids, and moves no count. The same array when nothing changes.
- */
+/** Sets `muted` on every item of `group` (a thread); moves no count. */
 export function applyMute(items: InboxItem[], group: string, muted: boolean): InboxItem[] {
   let changed = false
   const out = items.map((item) => {
@@ -374,10 +332,7 @@ export function replaceItem(items: InboxItem[], next: InboxItem): InboxItem[] {
   return copy
 }
 
-/**
- * Puts an item back where it sorts (newest id first, as the server lists
- * them), replacing a copy with the same id when there is one.
- */
+/** Puts an item back where it sorts (newest id first), replacing a copy with the same id. */
 export function restoreItem(items: InboxItem[], original: InboxItem): InboxItem[] {
   if (items.some((i) => i.id === original.id)) return replaceItem(items, original)
   const index = items.findIndex((i) => i.id < original.id)

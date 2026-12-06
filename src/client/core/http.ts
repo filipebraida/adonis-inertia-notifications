@@ -42,9 +42,8 @@ export interface ListQuery {
 
 /**
  * An inbox request that got no answer within the timeout
- * (`initNotifications({ requestTimeout })`). The request is aborted; the
- * action it carried fails like any other (rolled back, `actionError`), a
- * load ends in the list's `error`.
+ * (`initNotifications({ requestTimeout })`). The request is aborted and the
+ * action or load it carried fails like any other.
  */
 export class InboxTimeoutError extends Error {
   constructor(readonly timeout: number) {
@@ -65,11 +64,9 @@ const realTimers: HttpTimers = {
 }
 
 /**
- * A request the store let go of (`abortAll()`: a destroy, another inbox):
- * whoever made it no longer wants its answer. The store ignores it; the
- * one call that hands its result to the app, `mutes()`, rejects with it,
- * so a screen can tell it from a failure (exported from `./client` and
- * `./react`).
+ * A request the store let go of (`abortAll()`: a destroy, another inbox).
+ * The store ignores it; `mutes()`, which hands its result to the app,
+ * rejects with it so a screen can tell it from a failure.
  */
 export class InboxAbortedError extends Error {
   constructor() {
@@ -94,7 +91,6 @@ export class InboxHttpError extends Error {
  * because it comes from a shared prop that may change between pages.
  */
 export class InboxHttp {
-  // The requests in flight, each by the function that aborts it.
   #inflight = new Set<() => void>()
 
   constructor(
@@ -193,9 +189,9 @@ export class InboxHttp {
 
   /**
    * Forgets the user's own subscription of this endpoint (`POST
-   * /push/unsubscribe`). `current` when it is the browser's own
-   * subscription (turning push off here): the server also removes the
-   * user's device the cookie names, should the endpoint have been renewed.
+   * /push/unsubscribe`). `current` marks the browser's own subscription:
+   * the server then also removes the device the cookie names, in case the
+   * endpoint was renewed.
    */
   pushUnsubscribe(
     endpoint: string,
@@ -228,11 +224,7 @@ export class InboxHttp {
     return this.send('post', this.path('seen/items'), { ids })
   }
 
-  /**
-   * Aborts every request in flight and clears its timeout timer: the store
-   * that made them was destroyed, or holds another inbox now. Each one
-   * rejects with an {@link InboxAbortedError}, which the store ignores.
-   */
+  /** Aborts every request in flight; each rejects with an {@link InboxAbortedError}. */
   abortAll(): void {
     for (const abort of [...this.#inflight]) abort()
   }
@@ -246,15 +238,13 @@ export class InboxHttp {
   }
 
   private async send<T>(method: 'get' | 'post' | 'delete', url: string, body?: object): Promise<T> {
-    // The uid lets the server leave this tab out of the realtime echo of
-    // its own action.
+    // Lets the server leave this tab out of the realtime echo of its action.
     const headers: Record<string, string> = {}
     const uid = this.opts.uid()
     if (uid !== null) headers[TRANSMIT_UID_HEADER] = uid
 
-    // A request the server never answers would keep its action open (the
-    // item's lock, its step) or its list loading for good: past the timeout
-    // it fails, and the request is aborted where the transport allows it.
+    // Without a timeout, a request the server never answers would hold its
+    // action or list loading for good.
     const timeout = this.opts.timeout ?? DEFAULT_REQUEST_TIMEOUT
     const timers = this.opts.timers ?? realTimers
     const controller = typeof AbortController === 'function' ? new AbortController() : null

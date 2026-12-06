@@ -73,72 +73,46 @@ export interface InboxSharedState {
   /** Whether items can be selected for batch actions (`batch()` 404s otherwise, `'seen'` aside). */
   selectable: boolean
   /**
-   * The last action that failed (read, archive, batch...), whichever list
-   * it was made from. Actions touch every list at once, so their failure is
-   * one too; the next action, or `clearError()`, clears it. Load failures
-   * stay in each view's own `error`.
+   * The last action that failed, from any list; the next action or `clearError()`
+   * clears it. Load failures stay in each view's `error`.
    */
   actionError: InboxHttpError | Error | null
   /**
-   * The item actions running through `runItemAction`, by item id: the index
-   * of the action, from the click until the action and the save of its
-   * result settled. A component disables (or marks busy) that item's
-   * actions meanwhile; another click on them does nothing anyway.
+   * The item actions running through `runItemAction`, by item id: the action's
+   * index, until it and the save of its result settled.
    */
   pendingActions: Readonly<Record<string, number>>
   /**
-   * The changes asked for by item (read, unread, snooze, unsnooze, mute,
-   * unmute, archive, unarchive, delete, complete; one item or a batch) that
-   * wait for the server's answer, by item id: the name of the latest one.
-   * A slow or timed-out request (and its re-read) keeps it here, so a row
-   * can show it is still in flight. `seen` reports and the bulk "all"
-   * changes (mark all read, archive all) are left out.
+   * The latest change asked for each item (read, archive, snooze...) that still
+   * waits for the server's answer, by item id. `seen` reports and bulk "all" changes
+   * are left out.
    */
   pendingChanges: Readonly<Record<string, string>>
   /**
-   * The page said nothing about the inbox before any page shared it (the
-   * prop is missing: a guest page, `shareInbox` not wired), or the user
-   * logged out (`null`). A list then has nothing to wait for.
+   * No inbox prop was shared (a guest page, `shareInbox` not wired), or the user
+   * logged out. A list then has nothing to wait for.
    */
   inboxAbsent: boolean
   /**
-   * The page's inbox prop is `null`: nobody is signed in. Tells a page that
-   * says so from one that says nothing (`inboxAbsent` alone: the prop is
-   * missing, which is usually `shareInbox` not wired).
+   * The inbox prop is `null`: nobody is signed in. Unlike `inboxAbsent` alone, where
+   * the prop is missing.
    */
   signedOut: boolean
-  /**
-   * The pause menu's presets while the app offers pausing (the shared
-   * prop's `pause`); `null` while it does not (the key absent, or `null`).
-   */
+  /** The pause menu's presets, or `null` while the app does not offer pausing. */
   pauseOptions: InboxPauseOptions | null
   /**
-   * When the user's pause ends (ISO), while it has not: the newest
-   * `pause()` or `resume()` still being saved, or else the server's
-   * `counts.pausedUntil`. `null` when not paused, while pausing is off,
-   * and with counts that do not say (an older server). A timer clears it
-   * at its end, without a request. Judged by the store's estimate of the
-   * server's clock (the newest `counts.at` plus the time since it came),
-   * so a browser clock ahead or behind neither hides a running pause nor
-   * shows an ended one; the server alone decides what a pause quiets.
+   * When the user's pause ends (ISO), or `null` when not paused, pausing is off, or
+   * the server does not say. A timer clears it at its end. Judged by `serverNow()`,
+   * so a wrong browser clock does not show an ended pause.
    */
   pausedUntil: string | null
-  /**
-   * Whether the app offers notification preferences (the shared prop's
-   * `preferences: true`): the preferences routes answer, so a settings
-   * screen can show the table. `false` when the key is absent (preferences
-   * off, or an older server).
-   */
+  /** Whether the app offers notification preferences (the shared prop's `preferences: true`). */
   preferences: boolean
-  /**
-   * The realtime channels announcements are told on (the shared prop's
-   * `announcements.channels`): `[]` while announcements or their broadcast
-   * are off, and with a server older than them.
-   */
+  /** The realtime channels announcements are told on; `[]` when off. */
   announcementChannels: string[]
   /**
-   * The most this tab waits (ms, at random) before it fetches an
-   * announcement told in real time (`announcements.spread`); `0` without.
+   * The most this tab waits (ms, at random) before fetching an announcement told in
+   * real time; `0` without.
    */
   announcementSpread: number
 }
@@ -168,13 +142,9 @@ export interface InboxViewState {
   /** Whether `holdArrivals(true)` is on. */
   holding: boolean
   /**
-   * The rows below this id (`id < verifyFrom`) are "to verify": realtime
-   * messages may have been lost (a reconnect after a disconnect, a moved
-   * revision without realtime) and the reload that followed read the first
-   * page again, but not the pages below it, so they may show a row deleted,
-   * archived or changed elsewhere meanwhile. `verify()` reads them again;
-   * `null` when everything listed was read since. A list calls `verify()`
-   * when the first such row scrolls into view (it may dim them meanwhile).
+   * Rows below this id are "to verify": a reload after missed messages read only the
+   * first page, so they may be stale. `verify()` reads them again; `null` when none.
+   * A list calls it when the first such row scrolls into view.
    */
   verifyFrom: string | null
 }
@@ -194,26 +164,16 @@ export interface InboxView {
   store: ExternalStore<InboxViewState>
   /**
    * Loads the first page, replacing the items. A filter alone is accepted
-   * for compatibility (`load('unread')`). Changing the filter, category or
-   * tab clears the list while it loads; a new load supersedes a `load` or
-   * `loadMore` of this view still in flight.
+   * (`load('unread')`). A new load supersedes one still in flight.
    */
   load(opts?: InboxFilter | LoadOptions): Promise<void>
-  /**
-   * The next page. It never waits for the rows "to verify" (`verifyFrom`):
-   * once it landed, their check starts in the background (`verify()`).
-   */
+  /** The next page. Rows "to verify" are checked in the background once it landed. */
   loadMore(): Promise<void>
   /**
-   * Reads again every row "to verify" (`verifyFrom`) through the list's own
-   * paged request, in one request when they fit (`per_page`, at most 100,
-   * fewer when the server's `maxPerPage` is lower), and merges them: the
-   * rows read replace their copies, a listed row of the range read that
-   * they lack leaves (deleted or moved elsewhere), a row they bring enters
-   * where it sorts (never below the rows loaded: `loadMore` brings those).
-   * In the background: no `loading`, no `error`; a failure leaves the rows
-   * to verify. A call while a check runs joins it; none when no row is to
-   * verify.
+   * Reads again every row "to verify" and merges them: rows read replace their
+   * copies, listed rows of the range that they lack leave, and new rows enter where
+   * they sort. Background: no `loading` or `error`. A call while a check runs joins
+   * it.
    */
   verify(): Promise<void>
   /** Clears this view's load error. */
@@ -227,31 +187,19 @@ export interface InboxView {
   /** Moves `pending` to the top of the list. */
   showPending(): void
   /**
-   * Starts a view nobody uses yet on a scope, and with `items` on a first
-   * page the server already rendered (`inbox.page()`), shown without a
-   * request. Does nothing once the view loaded, while it loads, or while a
-   * component renders it: it is for the first render of the component that
-   * will show it, so the browser starts where the server render was.
+   * Starts an unused view on a scope, optionally with a first page the server
+   * rendered (`inbox.page()`), shown without a request. Does nothing once the view
+   * loaded, loads, or is rendered.
    *
-   * Rows given this way are a guess until the page says where it came from:
-   * they stay only if a page from the server follows whose inbox `revision`
-   * is theirs. After any other page (history, prefetch cache, client-side
-   * visit, another revision), or when none came by the next macrotask, the
-   * view reloads once in the background. `hydrating` is the app's first
-   * render over the server's markup: those rows are the page load's own,
-   * and only a restored page (or a newer server page) reloads them.
+   * The rows stay only if the next server page carries their `revision`; after any
+   * other page, or none by the next macrotask, the view reloads once. `hydrating`
+   * marks the app's first render over the server's markup.
    */
   prime(initial: InboxViewInitial, opts?: { hydrating?: boolean }): void
   /**
-   * Loads the view's scope again in the background: the rows stay on
-   * screen until the fresh first page lands. With one page loaded it
-   * replaces the list (rows that went away leave). With several, it is
-   * merged: its rows replace their copies, a listed id within its range
-   * that it lacks leaves, new ones enter (behind the pill while holding),
-   * and the rows below it stay with their cursor, so a reader deep in the
-   * list keeps the place. For rows that may be old, such as a first page
-   * restored from history. Every background reload works this way (a
-   * moved revision, `refresh()`); `load()` always replaces.
+   * Reloads the view's scope in the background; the rows stay until the fresh first
+   * page lands. With several pages loaded it merges instead of replacing, so a
+   * reader deep in the list keeps the place. `load()` always replaces.
    */
   reload(): Promise<void>
 }
@@ -268,18 +216,12 @@ export interface InboxViewInitial {
   items?: InboxItem[]
   /** The cursor of the page after `items` (`null`: there is none). */
   nextCursor?: string | null
-  /**
-   * The inbox's revision when the server read `items` (`inbox.page()`'s).
-   * The rows are kept without a request only when the page event that
-   * follows is the server's and carries this revision; without one
-   * (`undefined`) they are reloaded once (see `InboxView.prime`).
-   */
+  /** The inbox's revision when the server read `items`. Without it the rows are reloaded once. */
   revision?: string | null
   /**
-   * The inbox's `latest` mark and `visible` count (see `InboxCounts`) read
-   * before `items` (`inbox.page()`'s): what the rows are compared with to
-   * tell an arrival they lack. Without them (a server from before them) the
-   * rows have no mark, and the first counts that carry one reload them once.
+   * The inbox's `latest` mark and `visible` count when `items` was read, to tell an
+   * arrival the rows lack. Without them the first counts that carry a mark reload
+   * the rows once.
    */
   latest?: string | null
   visible?: number
@@ -296,26 +238,19 @@ export interface InboxApi {
   /** What every view shares; each view has its own store (`view(name).store`). */
   store: ExternalStore<InboxSharedState>
   /**
-   * The view of that name, created on first use; `'default'` when omitted.
-   * A view other than the default one is released on the microtask after
-   * its last subscriber leaves (StrictMode's unmount/remount keeps it). A
-   * reference kept across a release is dead until something subscribes to
-   * it again while its name is free; call `view(name)` again to be sure.
+   * The view of that name, created on first use. A non-default view is released on
+   * the microtask after its last subscriber leaves; call `view(name)` again to get a
+   * live one.
    */
   view(name?: string): InboxView
   /**
-   * Feeds the store from the shared prop; `null` clears it (logout). Only a
-   * page that came from the server (the default) carries fresh counts: from
-   * any other source the prop may be older than what the store already
-   * knows, so it only counts for a first page or another inbox, and a
-   * `history` or `cached` page asks the server for the counts instead.
-   * `undefined` is a page that says nothing about the inbox (its props lack
-   * the key): the store is left alone, but a `load()` waiting for the prop
-   * ends there, since nothing says one will ever come.
+   * Feeds the store from the shared prop; `null` clears it (logout). Only a page
+   * from the server (the default) carries fresh counts; from another source the prop
+   * only counts for a first page or another inbox, and a `history` or `cached` page
+   * asks the server for counts. `undefined` is a page without the key: the store is
+   * left alone, but a `load()` waiting for the prop ends.
    *
-   * `rendered` marks a prop taken from the page being rendered (the
-   * provider's first render), not from a page event: rows hydrated after
-   * the first page event are no longer the page load's own (see `prime`).
+   * `rendered` marks a prop from the page being rendered, not from a page event.
    */
   hydrate(
     prop: InboxSharedProp | null | undefined,
@@ -333,159 +268,106 @@ export interface InboxApi {
    */
   complete(id: string, action: number): Promise<void>
   /**
-   * Snoozes an item until `until`: it leaves the inbox lists and the counts
-   * (unread − 1 when unread, unseen − 1 when unseen) and enters a loaded
-   * `snoozed` list, at once; the server's answer settles it, a failure rolls
-   * it back. It comes back by itself at that time, on top as new (see the
-   * wake timer). Rejects without any change or request: with a `TypeError`
-   * when `until` is not a valid date, a `RangeError` when it is not in the
-   * future. An archived item is left alone.
+   * Snoozes an item until `until`: it leaves the lists and counts at once and comes
+   * back on top as new at that time. A failure rolls back. Rejects without a request
+   * with a `TypeError` for an invalid date and a `RangeError` for a past one. An
+   * archived item is left alone.
    */
   snooze(id: string, until: Date): Promise<void>
   /** Ends an item's snooze now: it goes back to the inbox lists and counts. */
   unsnooze(id: string): Promise<void>
   /**
-   * Mutes the thread (`item.group`) of the item: every loaded item of the
-   * group, in every list, shows `muted` at once; no count moves. New
-   * notifications of the group are no longer stored (mentions and critical
-   * ones aside). Nothing is sent for an item without a group, or a thread
-   * that already is in that state.
+   * Mutes the item's thread (`item.group`): every loaded item of the group shows
+   * `muted` at once; no count moves. Does nothing for an item without a group, or
+   * already in that state.
    */
   mute(item: InboxItem): Promise<void>
   /** Unmutes the thread of the item, as `mute` does. */
   unmute(item: InboxItem): Promise<void>
   /**
-   * The threads the user muted (`GET /mutes`), newest first, at most 500:
-   * for a muted-threads screen, where a thread may have no item loaded.
-   * Rejects when they cannot be read (the server answers 404 with muting
-   * off), so the screen can say so; with an `InboxAbortedError` when the
-   * store let go of it (a destroy, another signed-in user meanwhile).
+   * The user's muted threads (`GET /mutes`), newest first, at most 500. Rejects when
+   * they cannot be read.
    */
   mutes(): Promise<InboxMuteEntry[]>
-  /**
-   * Unmutes a thread by its group, as `unmute(item)` does (the loaded items
-   * of the group, in every list, at once; a failure puts them back and sets
-   * `actionError`), with or without an item of it loaded.
-   */
+  /** Unmutes a thread by its group, with or without an item of it loaded. */
   unmuteGroup(group: string): Promise<void>
   /**
-   * Pauses the user's notifications until `until`: a preset of the menu
-   * (`pauseOptions.presets`: a number of minutes, or `'tomorrow'`, 08:00 of
-   * the next day in the browser's time zone; both counted from the store's
-   * estimate of the server's clock, `serverNow()`), a `Date`, or an ISO string. `pausedUntil`
-   * shows it at once, and the server's answer settles it. While paused, new
-   * notifications are stored and counted but arrive quietly (no toast),
-   * mentions included; locked categories and critical ones aside. The
-   * server decides what is in the future (a refused time comes back as
-   * `actionError`, and the pause goes). Rejects with a `TypeError`, without
-   * any change or request, when `until` is not a valid date or a preset
-   * is not a positive number of minutes; does nothing while the app does
-   * not offer pausing (`pauseOptions` is `null`).
+   * Pauses notifications until `until`: a preset (minutes, or `'tomorrow'`: 08:00
+   * next day, browser zone), a `Date` or an ISO string. `pausedUntil` shows it at
+   * once. While paused, new notifications are stored and counted but arrive quietly;
+   * locked and critical ones aside. Rejects with a `TypeError` for an invalid date
+   * or preset; does nothing while `pauseOptions` is `null`.
    */
   pause(until: number | 'tomorrow' | Date | string): Promise<void>
   /** Ends the pause now, as `pause()` does; nothing is sent while not paused. */
   resume(): Promise<void>
   /**
-   * The store's estimate of the server's clock, in milliseconds: the
-   * newest `counts.at` heard plus the time elapsed since it came (the
-   * browser's clock before stamped counts). What `pausedUntil` is judged
-   * by and what `pause(minutes)` counts from; give it as `now` to
-   * `pauseChoices` and `pausedLine`, so the menu's "until 15:30" is the
-   * time the request sends. Read-only: it sends nothing.
+   * The store's estimate of the server's clock (ms): the newest `counts.at` plus the
+   * time since it came. Give it as `now` to `pauseChoices` and `pausedLine`.
    */
   serverNow(): number
   /**
-   * Marks every item read, or those of one category, up to the newest one
-   * shown: by the view named in `view` (what the user acts from), else by
-   * every loaded list outside the archive. Items a view holds in `pending`
-   * were not seen and never set the bound.
+   * Marks every item read, or those of one category, up to the newest one shown by
+   * the view in `view`, else by every loaded list outside the archive. Items in
+   * `pending` never set the bound.
    */
   markAllRead(scope?: MarkAllScope): Promise<void>
   /**
-   * Marks every item seen, bounded like `markAllRead`; from a view on a
-   * category or a tab, only that list's (the unseen count then moves by
-   * the rows changed until the server answers). Silent, as the seen reports
-   * of the lists are: a failure rolls back and sets no `actionError` (no
-   * banner, no toast); the next report tries again.
+   * Marks every item seen, bounded like `markAllRead`. Silent: a failure rolls back
+   * and sets no `actionError`.
    */
   markAllSeen(scope?: Pick<MarkAllScope, 'view'>): Promise<void>
   /**
-   * Archives every item, or those of one category; bounded like
-   * `markAllRead`. With `onlyRead`, only the items already read (the
-   * unread ones stay, and so do the counts).
+   * Archives every item, or those of one category, bounded like `markAllRead`. With
+   * `onlyRead`, only items already read.
    */
   archiveAll(scope?: MarkAllScope & { onlyRead?: boolean }): Promise<void>
   /**
-   * Applies an action to the given items, in requests of 100. `'seen'` uses
-   * its own route, always available, and fails silently (no `actionError`:
-   * nobody asked for it, the seen tracker sends it); the others answer 404
-   * when the app turned `selectable` off, which lands in `actionError` like
-   * any failure. `'snooze'` needs `opts.until` (a `TypeError` otherwise,
-   * a `RangeError` when it is not in the future). Resolves with the ids
-   * the server took: the seen tracker sends again those it lacks.
+   * Applies an action to the given items, in requests of 100. `'seen'` fails
+   * silently (no `actionError`). `'snooze'` needs `opts.until`. Resolves with the
+   * ids the server took.
    */
   batch(action: InboxBatchAction, ids: string[], opts?: { until?: Date }): Promise<string[]>
   /**
-   * Marks the item read (not awaited) and visits its url through the same
-   * rules as an action (`runAction`): Inertia for this origin, a plain
-   * navigation otherwise, unsafe urls refused. A click with a modifier key
-   * is left to the browser (the row is a link); a prevented one does nothing.
+   * Marks the item read and visits its url like an action (`runAction`). A click
+   * with a modifier key is left to the browser; a prevented one does nothing.
    */
   open(item: InboxItem, event?: OpenClick): void
   /**
-   * Called once per arrival message received in real time (a `key()`
-   * re-send is a new message), with the item, fetched once and shared with
-   * every view; a row that moved to the top under a new id arrives under
-   * that id. Not for edits, quiet arrivals (throttled, or sent with
-   * `quiet()`), items a page or `loadMore` brings, replays, or an item
-   * deleted (or moved again) before it could be fetched. Returns a function
-   * that stops it.
+   * Called once per arrival received in real time, with the item (fetched once,
+   * shared by every view). Not for edits, quiet arrivals, items a page or `loadMore`
+   * brings, or replays. Returns a function that stops it.
    */
   onArrival(listener: (item: InboxItem) => void): () => void
   /** Clears `actionError`. */
   clearError(): void
-  /**
-   * Forgets a view now (the hook's views release themselves): its answers
-   * in flight are ignored and its functions do nothing from then on;
-   * `view(name)` creates a fresh one. Does nothing for `'default'`, which
-   * is never released.
-   */
+  /** Forgets a view now: its answers in flight are ignored. `'default'` is never released. */
   releaseView(name: string): void
   /** Stops everything: answers in flight are ignored, later calls do nothing. */
   destroy(): void
   /** Applies a change that happened elsewhere (realtime channel or another tab). */
   receive(msg: RealtimeMessage, origin?: 'realtime' | 'tab'): Promise<void>
   /**
-   * Takes a message of an announcement channel (Stage 7), which names an
-   * announcement and carries no counts. `published` and `updated` wait a
-   * random time up to `announcementSpread` (every open tab of everyone
-   * fetches, so they spread), then fetch the item (`GET /:id`): a 404 means
-   * it is not for this person, and changes nothing (an `updated` one that
-   * was listed leaves the lists); a 200 takes its counts and puts it in the
-   * lists where it sorts, like an arrival, and a `published` one is told to
-   * `onArrival` unless the server answered `quiet`. `withdrawn` takes the
-   * item out of the lists at once, and the counts are read again after the
-   * same wait. Messages within one wait share it: one fetch per id, one
-   * read of the counts. Resolves once the wait and its requests are over.
+   * Takes a message of an announcement channel (an id and what happened, no counts).
+   * `published` and `updated` wait a random time up to `announcementSpread`, then
+   * fetch the item: a 404 means it is not for this person; a 200 puts it in the
+   * lists like an arrival. `withdrawn` removes it at once, and the counts are read
+   * after the same wait. Messages within one wait share one fetch per id. Resolves
+   * when its requests are over.
    */
   receiveAnnouncement(msg: AnnouncementMessage): Promise<void>
   /** Local changes that succeeded, for the cross-tab relay. */
   onChange(listener: (msg: RealtimeMessage) => void): () => void
   /**
-   * Every message `receive()` applied (realtime or another tab), once the
-   * views took it: a remote delete, an edit, an arrival. A listener that
-   * throws does not stop the others. Returns a function that stops it.
+   * Every message `receive()` applied, once the views took it. Returns a function
+   * that stops it.
    */
   onReceive(listener: (msg: RealtimeMessage) => void): () => void
   /**
-   * Catches up after messages may have been missed (reconnect, polling):
-   * fetches the counts and, unless `list` is false, reloads every loaded
-   * view in the background. Without realtime, counts whose `latest` mark
-   * is newer than a loaded view's reload that view too (once its page
-   * reads landed): an arrival (or a snooze that came back) nothing
-   * announced, or one an earlier answer put aside. Does nothing
-   * before the shared prop is seen. A failure says nothing (no `error`, no
-   * `actionError`): the next poll, reconnect or wake tries again.
+   * Catches up after missed messages (reconnect, polling): fetches the counts and,
+   * unless `list` is false, reloads every loaded view in the background. Without
+   * realtime, a newer `latest` mark reloads a view too. A failure is silent; the
+   * next poll tries again.
    */
   refresh(opts?: { list?: boolean }): Promise<void>
 }
@@ -516,9 +398,8 @@ export interface InboxApiOptions {
    */
   random?: () => number
   /**
-   * Whether the tab is in front (`document` by default, nothing on the
-   * server). A hidden tab draws that wait over a wider window. Tests pass
-   * their own.
+   * Whether the tab is in front (`document` by default). A hidden tab draws that
+   * wait over a wider window.
    */
   page?: InboxPage | null
 }
@@ -531,10 +412,8 @@ export interface InboxPage {
 }
 
 /**
- * The window a hidden tab draws its announcement wait over, at least:
- * Chrome fires a hidden page's timers on aligned one-second wake-ups (the
- * same instant in every process), so a draw under a second would put every
- * hidden tab on one or two of them; over 5 s they land on about five.
+ * The least window a hidden tab draws its announcement wait over: Chrome aligns
+ * hidden timers to one-second wake-ups, so a shorter draw would bunch the tabs.
  */
 const HIDDEN_SPREAD_MS = 5_000
 
@@ -559,9 +438,8 @@ const WAKE_RETRY_MS = 5_000
 /** The longest wait between wakes of a snooze that stays due. */
 const WAKE_RETRY_MAX_MS = 5 * 60_000
 /**
- * The most rows one tail check asks for: the server's default `maxPerPage`.
- * A server configured lower answers 422, and the check goes on in chunks
- * of the server's page size.
+ * The most rows one tail check asks for: the server's default `maxPerPage`. A lower
+ * one answers 422 and the check goes on in chunks.
  */
 const MAX_VERIFY_PAGE = 100
 /** Past this many items, a timed-out action's re-read reloads the lists instead. */
@@ -646,12 +524,10 @@ const SERVER_ABSENT: InboxSharedState = Object.freeze({ ...initialShared(), inbo
 const SERVER_SIGNED_OUT: InboxSharedState = Object.freeze({ ...SERVER_ABSENT, signedOut: true })
 
 /**
- * The shared state a store reaches when `hydrate()` takes this prop first:
- * the server snapshot of a page rendered with it (the server has no store
- * of its own per request), and of the browser's hydration, so both render
- * the same counts, tabs and chips. A new object per call: memoize it on the
- * prop. Without a prop (missing, or `null` when logged out), the empty
- * state with `inboxAbsent`, as a store that hydrated such a page.
+ * The shared state a store reaches when `hydrate()` takes this prop first: used for
+ * the server render and the browser's hydration, so both show the same counts, tabs
+ * and chips. A new object per call: memoize it on the prop. Without a prop, the
+ * empty state with `inboxAbsent`.
  */
 export function serverSharedState(prop: InboxSharedProp | null | undefined): InboxSharedState {
   if (prop === null) return SERVER_SIGNED_OUT
@@ -672,9 +548,8 @@ export function serverSharedState(prop: InboxSharedProp | null | undefined): Inb
     filterCategories: chipsOf(prop),
     selectable: prop.selectable ?? true,
     pauseOptions: pauseOf(prop),
-    // By the server's clock (the stamp of the counts), so the server's
-    // render and the browser's hydration agree whatever the browser's
-    // clock says; the store's own state then follows the browser's.
+    // By the server's clock, so the server render and hydration agree whatever the
+    // browser's clock says.
     pausedUntil: pauseShown(
       pauseOf(prop),
       prop.counts.pausedUntil,
@@ -736,13 +611,10 @@ function chipsOf(prop: InboxSharedProp): InboxCategory[] {
 }
 
 /**
- * Whether a prop names the inbox the store holds. The identity key says it
- * outright when both sides have one: without realtime the channel is `null`
- * for everyone and the url is the app's, so an impersonation or a tenant
- * switch with no guest page in between would otherwise pass for the same
- * inbox. The channel (it names the notifiable and the tenant) and the url
- * (the endpoint) still count, and are all there is with a server that sends
- * no identity.
+ * Whether a prop names the inbox the store holds. The identity key decides when both
+ * sides have one: without realtime the channel is `null` and the url is the app's,
+ * so an impersonation or tenant switch would otherwise look like the same inbox.
+ * Channel and url still count, and are all there is without an identity.
  */
 function sameInbox(
   prop: Pick<InboxSharedProp, 'url' | 'channel' | 'identity'>,
@@ -840,10 +712,9 @@ function sameCounts(a: InboxCounts, b: InboxCounts) {
 }
 
 /**
- * The counts to keep when new ones arrive: the ones the server read last.
- * A page rendered before a change was stored, a prefetched page, a message
- * delayed on the wire all carry an older stamp and lose to what is on
- * screen. The same stamp is taken, so a re-read of the same instant wins.
+ * The counts to keep when new ones arrive: the ones the server read last. Older
+ * stamps (a page rendered earlier, a prefetch, a delayed message) lose; the same
+ * stamp wins.
  */
 function latest(current: InboxCounts, next: InboxCounts): InboxCounts {
   // Counts without a stamp (a hand-written payload) are taken as they come.
@@ -890,9 +761,8 @@ const earliest = (a: number | null, b: number | null) =>
   a === null ? b : b === null ? a : Math.min(a, b)
 
 /**
- * A snooze's time as the server takes it: a `TypeError` for what is not a
- * valid date, a `RangeError` for a time already gone by (`now`, this
- * clock), both before anything changes.
+ * A snooze's time as the server takes it: a `TypeError` for an invalid date, a
+ * `RangeError` for a past one, both before anything changes.
  */
 function snoozeTime(until: unknown, now: number): string {
   if (!(until instanceof Date) || Number.isNaN(until.getTime())) {
@@ -976,10 +846,9 @@ const STATE_ACTIONS = new Set([
 const isStateAction = (action: string): action is StateAction => STATE_ACTIONS.has(action)
 
 /**
- * A local change of one item that the lists already show (an own action,
- * or a state change received from elsewhere). A copy of the item fetched
- * around it may have been read before the server stored the change, so the
- * step is applied again on top of that copy.
+ * A local change of one item that the lists already show. A copy fetched around it
+ * may predate the server storing it, so the step is applied again on top of that
+ * copy.
  */
 interface Step {
   action: StateAction | 'delete'
@@ -1004,10 +873,6 @@ interface GroupMute {
   closedAt: number
 }
 
-/**
- * What is going on with one item, kept only while something is: fetches
- * that will place it, own actions waiting for their answer.
- */
 /** What re-reading the items of an action whose outcome is unknown found. */
 interface Truth {
   /** The server's copy of each item read, `null` for one it no longer has. */
@@ -1019,6 +884,7 @@ interface Truth {
   counts: Promise<InboxCounts | null>
 }
 
+/** What is going on with one item, kept only while something is: fetches that will place it, own actions waiting for their answer. */
 interface Pending {
   /**
    * Placing fetches in flight, each by the absolute index of the first step
@@ -1037,9 +903,9 @@ interface Pending {
 }
 
 /**
- * A message held for a view whose page is in flight, with the items the
- * other views listed when it came (an item archived in one list may enter
- * this one when the replay runs, after the other list dropped it).
+ * A message held for a view whose page is in flight, with the items the other views
+ * listed when it came (an item archived in another list may enter this one on
+ * replay).
  */
 interface Held {
   msg: RealtimeMessage
@@ -1053,68 +919,52 @@ interface ViewCtl {
   // Bumped by every list (re)load of this view and by a reset. A response
   // that comes back with an older number belongs to a superseded list.
   seq: number
-  // Realtime messages (and this tab's own confirmed changes) received while
-  // a page fetch of this view is in flight. The page was read before them,
-  // so applying them right away would be undone when it lands: they are
-  // replayed on top of it instead. `null` when no fetch is pending; past
-  // MAX_BUFFERED the replay gives way to one more reload.
+  // Realtime messages (and this tab's own confirmed changes) received while a page
+  // fetch is in flight. They are replayed on top of the page when it lands; `null`
+  // when no fetch is pending. Past MAX_BUFFERED the replay gives way to a reload.
   buffered: Held[] | null
   overflowed: boolean
-  // The fetches the buffer waits for (a full page and/or a loadMore). The
-  // replay runs once the last one lands. A full page supersedes every
-  // fetch before it, so it takes the buffer over alone.
+  // The fetches the buffer waits for; the replay runs once the last lands. A full
+  // page supersedes earlier fetches and takes the buffer alone.
   owners: Set<number>
   nextOwner: number
   // Ids removed by delete/retract since this view's last full page. A late
   // item fetch or a failed action's restore must not bring them back.
   tombstones: Set<string>
-  // A load asked for before the shared prop names the url: a page's mount
-  // effect can run before Inertia reports the first page. It runs once the
-  // prop arrives (the last scope asked wins), or ends with a logout prop.
+  // A load asked for before the shared prop names the url (a mount effect can run
+  // before Inertia's first page). It runs when the prop arrives (last scope wins),
+  // or ends on a logout prop.
   waiting: { scope: Scope; done: Array<() => void> } | null
-  // Who renders it. When the last subscriber leaves, the view is dormant
-  // (no changes, no reloads) and released on the next microtask; a view
-  // nobody ever subscribed to (a prefetch) stays live.
+  // Who renders it. With none left, the view is dormant and released on the next
+  // microtask; one never subscribed to (a prefetch) stays live.
   subscribers: number
   everSubscribed: boolean
   released: boolean
   name: string
-  // How many pages the list on screen was built from: 1 after a first page
-  // (loaded or primed), one more for each `loadMore` that landed. Past one,
-  // a background reload merges its first page instead of replacing the
-  // list (see `fetchPage`).
+  // How many pages the list was built from. Past one, a background reload merges its
+  // first page instead of replacing the list.
   pages: number
-  // Rows `prime()` put in (a page's server-rendered first page) that
-  // nothing has judged or replaced yet: see `judge`. Cleared by the page
-  // event that follows the render, by the deferred check when none came,
-  // and by any load, `loadMore`, release or logout.
+  // Rows `prime()` put in that nothing has judged yet (see `judge`). Cleared by the
+  // next page event, the deferred check, any load, release or logout.
   primed: PrimedRows | null
-  // The rows of a full first page that had a next one: the server's page
-  // size, the fallback chunk when a tail check asks for more than the
-  // server's `maxPerPage` allows.
+  // The size of a full first page that had a next one: the fallback chunk for tail
+  // checks.
   pageSize: number | null
   // How many rows one tail check asks for at most (see `verifyTail`).
   verifyChunk: number
   // The tail check running, which a second `verify()` joins.
   verifying: Promise<void> | null
-  // The filter the app asked for, which may differ from the one fetched
-  // (`InboxViewState.filter`): with snoozing off, a `snoozed` list fetches
-  // `all` (see `fetchPage`), and goes back to `snoozed` once it is on.
+  // The filter the app asked for, when it differs from the fetched one: with
+  // snoozing off a `snoozed` list fetches `all`.
   requested: InboxFilter | null
-  // The newest `latest` mark this list was read with, from its own first
-  // pages only (see `listsLatest`): an item it was given otherwise (a row
-  // that moved to the top, an own unarchive) says nothing of what arrived
-  // below that item's id. `undefined` until one comes.
+  // The newest `latest` mark this list was read with, from its own first pages only
+  // (see `listsLatest`); `undefined` until one comes.
   latest: string | null | undefined
-  // How many rows the visible list held (`InboxCounts.visible`) when this
-  // list was read: set by its own first pages only, never above a reading
-  // made while that page was out, lowered by any reading with fewer (see
-  // `lowerVisible`). `undefined` until one comes.
+  // How many rows the visible list held when this list was read: set by its own
+  // first pages, lowered by any reading with fewer (see `lowerVisible`).
   visible: number | undefined
-  // Old ids of rows that moved to the top while this view held arrivals:
-  // the row stays where the reader sees it (dead: its id is retired, so an
-  // action on it does nothing) until `showPending()` swaps it for the new
-  // one waiting behind the pill.
+  // Old ids of rows that moved to the top while arrivals were held: the row stays
+  // (dead, actions on it do nothing) until `showPending()` swaps it for the new one.
   superseded: Set<string>
 }
 
@@ -1125,10 +975,9 @@ interface PrimedRows {
 }
 
 /**
- * Calls an app's listener. Its error is the app's bug, not the store's: it
- * is rethrown on a microtask (the console still shows it) so it cannot roll
- * back an action the server applied, skip the other listeners (the
- * cross-tab relay among them) or reject `receive()`.
+ * Calls an app's listener. Its error is the app's bug: it is rethrown on a microtask
+ * so it cannot roll back an applied action, skip other listeners or reject
+ * `receive()`.
  */
 function callListener<T>(fn: (value: T) => void, value: T) {
   try {
@@ -1141,14 +990,12 @@ function callListener<T>(fn: (value: T) => void, value: T) {
 }
 
 /**
- * The inbox as the browser sees it: one shared state (counts, config) and
- * any number of named lists ("views"), each with its own filter, category,
- * tab, pages and fetch bookkeeping. An action, a realtime message and a
- * reload reach every view; each decides whether an item enters it.
+ * The inbox as the browser sees it: one shared state and any number of named lists
+ * ("views"). An action, a realtime message or a reload reaches every view; each
+ * decides whether an item enters it.
  *
- * Every change produces a new state and a new items array, while untouched
- * items keep their identity. Errors never reject the returned promises:
- * they land in `actionError` (actions) or the view's `error` (loads).
+ * Every change produces a new state; untouched items keep their identity. Errors
+ * never reject: they land in `actionError` or the view's `error`.
  */
 export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): InboxApi {
   const shared = createStore<InboxSharedState>(initialShared(), SERVER_SHARED)
@@ -1182,15 +1029,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   }
 
-  // The store's estimate of the server's clock: the newest `counts.at`
-  // heard plus the time elapsed since it came. The elapsed part takes the
-  // larger of the monotonic clock (no wall-clock change moves it) and the
-  // wall clock (which goes on while a laptop sleeps, when some browsers'
-  // monotonic clock stops). A stamp is the moment the server read the
-  // counts, at or before the moment they arrive, so each reading gives a
-  // lower bound: the largest one is kept, and an old page (a history
-  // entry, a delayed message) never pulls the estimate back. `null` until
-  // counts with a stamp came: the browser's clock then.
+  // The store's estimate of the server's clock: the newest `counts.at` plus the time
+  // since it came, taking the larger of the monotonic and wall clocks (in some
+  // browsers the monotonic one stops while a laptop sleeps). Each stamp is a lower
+  // bound, so the largest is kept and an old page never pulls it back. `null` until
+  // stamped counts come.
   let serverAnchor: { at: number; mono: number; wall: number } | null = null
   const monotonic = () => clock.monotonic?.() ?? clock.now()
   function serverNow(): number {
@@ -1210,9 +1053,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // `pause()` and `resume()` waiting for their answer, oldest first: the
   // newest one shows over the server's value (see `pausedUntil`).
   const pauseOps: Array<{ until: string | null }> = []
-  // The pause the state shows, worked out on every write of the state, so
-  // it always matches the counts (and the operations) it sits next to. By
-  // `serverNow()`, which reads `clock`: declared above for that reason.
+  // The pause the state shows, worked out on every write so it matches the counts
+  // and operations. Uses `serverNow()`, so `clock` is declared above.
   const shownPause = (s: InboxSharedState): string | null => {
     const pending = pauseOps.length > 0 ? pauseOps[pauseOps.length - 1].until : undefined
     const until = pending === undefined ? s.counts.pausedUntil : pending
@@ -1232,10 +1074,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   const defer = options.defer ?? ((fn: () => void) => void setTimeout(fn, 0))
 
-  // Whether a page event reached the store yet (the provider's own feed
-  // aside). The app's hydration renders before Inertia's first one; a part
-  // that hydrates after it (a Suspense boundary, a lazy chunk) missed
-  // whatever happened since the page loaded.
+  // Whether a page event reached the store yet. A part that hydrates after the first
+  // one (a Suspense boundary, a lazy chunk) missed whatever happened since the page
+  // loaded.
   let pageSeen = false
 
   // Bumped when the inbox starts belonging to someone else (logout, another
@@ -1244,93 +1085,76 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   let epoch = 0
 
   /**
-   * Arrivals without realtime, told by the `latest` mark of the counts
-   * (the newest id on top of the inbox: ids sort by time, and a row that
-   * comes back on top gets a new id). Each list knows the mark it was read
-   * with (`listsLatest`); an answer whose mark is newer than a list's means
-   * something arrived that the list lacks. It is put aside here (the
-   * largest heard) until no page read and no own write is in flight, then
-   * the lists behind it reload once, with the tail marked
-   * (`settleArrivals`). A write may hang until it times out: a poll stops
-   * waiting for writes for what was heard before it, so an arrival waits
-   * at most until the poll after the one that first carried it. A reload whose page carries the mark raises its list
-   * to it, so the same mark never reloads again; one that fails leaves the
-   * list behind, and the next answer tries again. `undefined`: nothing
-   * heard.
+   * Arrivals without realtime, told by the `latest` mark of the counts. The largest
+   * mark heard waits here until no page read or own write is in flight, then the
+   * lists read with an older mark reload once (`settleArrivals`). A failed reload
+   * leaves the list behind; the next answer tries again.
    */
   let heardLatest: string | undefined
-  // The same for `InboxCounts.visible`: an item that comes back under its
-  // old id (unarchived, unsnoozed by hand, elsewhere) leaves the mark
-  // level and raises this number. The largest heard above a list's.
+  // The same for `InboxCounts.visible`: an item that comes back under its old id
+  // (unarchived, unsnoozed elsewhere) raises it without moving the mark. The largest
+  // heard above a list's.
   let heardVisible: number | undefined
-  // The newest id an arrival message told (realtime or another tab): with
-  // realtime live, a newer `latest` that no list holds came untold.
+  // The newest id an arrival message told: with realtime live, a newer `latest` that
+  // no list holds came untold.
   let toldLatest: string | undefined
-  // One entry per first page read in flight: the lowest `visible` any
-  // reading carried since it started (see `lowerVisible`).
+  // One entry per first page read in flight: the lowest `visible` any reading
+  // carried since it started (see `lowerVisible`).
   const readsLow = new Set<{ low: number }>()
-  // First page reads in flight (`fetchPage`): their marks may settle what
-  // was heard, so nothing reloads before they land.
+  // First page reads in flight (`fetchPage`): their marks may settle what was heard,
+  // so nothing reloads before they land.
   let firstPagesInFlight = 0
 
   // Bumped by every page fetch of any view and by a reset: counts read
   // before one of them are not the latest word.
   let pageSeq = 0
 
-  // The newest ids of the shared prop, the bound of "mark all" when no list
-  // is loaded yet. Not part of the state: nothing renders it.
+  // The newest ids of the shared prop, the bound of "mark all" when no list is
+  // loaded yet. Not state: nothing renders it.
   let latestIds: string[] = []
 
   let destroyed = false
 
-  // One fetch per item, shared by every view and arrival listener. A change
-  // to the item drops its entry, so a later reader asks again.
+  // One fetch per item, shared by every view and arrival listener. A change to the
+  // item drops its entry.
   const itemCache = new Map<string, Promise<InboxItem | null>>()
   // Ids whose last fetch answered 404: the server no longer has them.
   // Bounded like the cache, and cleared with the inbox.
   const notFound = new Set<string>()
-  // The waits before a second re-read (see `optimistic`), each with its
-  // timer: a reset ends them.
+  // The waits before a second re-read (see `optimistic`), each with its timer: a
+  // reset ends them.
   const sleeps = new Map<() => void, unknown>()
 
-  // Announcements whose item is still being fetched, by id: a delete or
-  // retract meanwhile cancels every one of them.
+  // Announcements whose item is still being fetched, by id: a delete or retract
+  // meanwhile cancels them.
   const announcing = new Map<string, Set<{ cancelled: boolean }>>()
 
   // Old ids of rows that moved to the top under a new id (an arrival with
-  // `replaces`), oldest first. Such an id is gone for good, as a deleted
-  // one is, but nothing failed: an action on it ends quietly (see
-  // `optimistic`). Bounded, and cleared with the inbox.
+  // `replaces`), oldest first. Such an id is gone for good, but nothing failed: an
+  // action on it ends quietly (see `optimistic`). Bounded, and cleared with the
+  // inbox.
   const replaced = new Set<string>()
 
-  // The counts stamp (`counts.at`) of the last change received for each id.
-  // A realtime message and its cross-tab copy may land out of order (a
-  // snooze then an unsnooze made fast in another tab): a change older than
-  // the last one applied to an id is not applied to it again. Bounded, and
-  // cleared with the inbox.
+  // The counts stamp (`counts.at`) of the last change received for each id. A
+  // realtime message and its cross-tab copy may land out of order, so a change older
+  // than the last one applied to an id is skipped. Bounded, and cleared with the
+  // inbox.
   const changedAt = new Map<string, number>()
 
-  // The items something is going on with, by id (see `Pending`). The one
-  // place that reconciles a fetched copy with what happened locally:
-  // - a fetch that will be placed (an arrival, an edit) asks again when a
-  //   newer event made it the older one (`gen`), so what it places is never
-  //   older than what a later fetch placed;
-  // - the copy it places gets every step since the first own action that
-  //   was still unanswered when the fetch started (the server may have read
-  //   the item before storing it), failed actions aside;
-  // - a failed action whose step a placed copy took is fetched again.
-  // An entry lasts while a fetch is in flight or an own action waits for
-  // its answer, so nothing grows without bound.
+  // The items something is going on with, by id (see `Pending`): the one place that
+  // reconciles a fetched copy with what happened locally. A placing fetch asks again
+  // when a newer event made it the older one; the copy it places gets every step
+  // since the first own action still unanswered when it started; a failed action
+  // whose step a placed copy took is fetched again. An entry lasts only while a
+  // fetch is in flight or an own action waits.
   const tracked = new Map<string, Pending>()
 
-  // Muting changes a group, not ids: the record by id above cannot hold it.
-  // The same idea by group (the reference's per-group revisions): each mute
-  // the lists took, own or from elsewhere, until it can no longer matter.
-  // A fetch notes `muteSeq` when it starts; a copy it brings of an item of
-  // a recorded group takes the recorded state when the mute was still open
-  // (an own action unanswered: the server may not have it yet), or closed
-  // after the fetch started (the server may have read the item before it).
-  // A copy read after that is the server's word and is left alone.
+  // Muting changes a group, not ids, so the record by id cannot hold it: each mute
+  // the lists took, own or from elsewhere, is recorded by group until it can no
+  // longer matter. A fetch notes `muteSeq` when it starts. A copy it brings of an
+  // item of a recorded group takes the recorded state if the mute was still open, or
+  // closed after the fetch started (the server may have read the item before it). A
+  // copy read after that is the server's word.
   let muteSeq = 0
   const groupMutes = new Map<string, GroupMute>()
   // When each item fetch started, for the mutes recorded around it.
@@ -1397,9 +1221,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           notFound.delete(id)
           if (epoch !== startEpoch || destroyed) return null
           const copy = normalizeItem(res.item)
-          // The server follows an old id to the row's new one (`GET /:id`):
-          // the row moved to the top meanwhile, and this is how the client
-          // learns it (its arrival was missed, or is still on its way).
+          // The server follows an old id to the row's new one (`GET /:id`): the row
+          // moved to the top and its arrival was missed or is on its way.
           if (copy.id !== id) movedTo(id, copy, fetchStarts.get(fetched) ?? muteSeq)
           return copy
         },
@@ -1410,8 +1233,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
             notFound.delete(id)
             notFound.add(id)
             if (notFound.size > MAX_CACHED) notFound.delete(notFound.values().next().value!)
-            // A plain item GET (never an action, whose 404 may only mean
-            // the action is off): the item is gone on the server.
+            // A plain item GET (never an action, whose 404 may only mean the action
+            // is off): the item is gone.
             if (epoch === startEpoch && !destroyed) dropEverywhere(id)
           }
           return null
@@ -1426,9 +1249,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * A fetch by `old` brought the row under a new id: `old` is retired as an
-   * arrival with `replaces` retires it, and the copy takes its place in
-   * every view (in the same change, so no state shows both or neither).
+   * A fetch by `old` brought the row under a new id: `old` is retired, and the copy
+   * takes its place in every view in one change.
    */
   function movedTo(old: string, copy: InboxItem, start: number) {
     retire(old)
@@ -1456,10 +1278,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Drops an item's entry once nothing is going on with it, or else the
-   * steps nothing can replay anymore: closed ones before the first open
-   * step and before the first step of every fetch in flight. A record kept
-   * alive by overlapping actions would otherwise grow without bound.
+   * Drops an item's entry once nothing is going on with it, or else the steps
+   * nothing can replay anymore.
    */
   function prune(id: string) {
     const entry = tracked.get(id)
@@ -1480,11 +1300,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const newPending = (): Pending => ({ froms: [], gen: 0, steps: [], dropped: 0 })
 
   /**
-   * List pages in flight, each with the first step it replays for every
-   * item something is going on with. The server may read a page before it
-   * stores an own action sent meanwhile (a completion sent after a visit
-   * answered, a read), even one answered before the page lands: the page's
-   * copies take those steps again, as a placing fetch's copy does.
+   * List pages in flight, each with the first step it replays for every item
+   * something is going on with. The server may read a page before it stores an own
+   * action sent meanwhile, so the page's copies take those steps again.
    */
   const pageReads = new Set<Map<string, number>>()
 
@@ -1502,11 +1320,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * The page's items with the steps they may lack; lets go of the steps it
-   * held. A copy that a step takes out of the list (`filter`: archived by
-   * an own action the server had not stored yet, say) is left out, so the
-   * page does not show again what the user just sent away; should the
-   * action fail, the step is noted as shown and the item is fetched again.
+   * The page's items with the steps they may lack. A copy that a step takes out of
+   * the list (archived by an own action the server had not stored yet) is left out;
+   * if the action fails, the item is fetched again.
    */
   function endPageRead(
     read: Map<string, number>,
@@ -1543,8 +1359,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // Should the action fail, this copy showed (or hid) something false.
       if (step.open) step.shown = true
       if (step.action === 'delete') continue
-      // A copy the server already completed carries the stored result (its
-      // message, its time): the local guess must not replace it.
+      // A copy the server already completed carries the stored result: the local
+      // guess must not replace it.
       const result = step.action === 'complete' && item.result !== null ? undefined : step.result
       item = transitionItem(item, step.action, step.now, result, step.until)
     }
@@ -1557,9 +1373,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * These items must be fetched again (an arrival, an edit or a completion
-   * elsewhere, a failed action): a fetch already in flight is the older
-   * one, and asks again when it lands.
+   * These items must be fetched again (an arrival, an edit, a failed action): a
+   * fetch in flight is the older one and asks again when it lands.
    */
   function supersede(ids: Iterable<string>) {
     for (const id of ids) {
@@ -1578,13 +1393,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * A row moved to the top under a new id (`arrived.replaces`): its old id
-   * is gone, the way a retracted item's is. Its cached copy and pending
-   * announcement go, its record of steps ends (no copy of the old id is
-   * fetched or placed again; the new id is fetched fresh, with whatever
-   * the server applied before the move), and so does a lock an item action
-   * held on it: the action on the old id ends as "gone". The views drop the
-   * row in `arrivedInView`.
+   * A row moved to the top under a new id (`arrived.replaces`): its old id is gone,
+   * as a retracted item's is. Its cached copy, announcement, record of steps and
+   * item-action lock end; the new id is fetched fresh. The views drop the row in
+   * `arrivedInView`.
    */
   function retire(id: string) {
     replaced.delete(id)
@@ -1599,13 +1411,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       delete rest[id]
       patch({ pendingActions: rest })
     }
-    // A 404 that reached this tab before the arrival saying why: the action
-    // asked for a row that had already moved to the top. Only a 404 whose
-    // items are all replaced now is that (a disabled action answers 404
-    // too, and stays an error).
-    // The user's intent (read, archive...) is not applied to the new id:
-    // acceptable, because the item visibly comes back on top as new, so
-    // the user sees it and can act again.
+    // A 404 that reached this tab before the arrival saying why: the action asked
+    // for a row that had already moved to the top. Only a 404 whose items are all
+    // replaced is that (a disabled action answers 404 too, and stays an error). The
+    // user's intent is not applied to the new id; the item visibly comes back on top
+    // as new.
     const failed = get().actionError
     if (failed !== null && isNotFound(failed)) {
       const of = failedIds.get(failed)
@@ -1617,10 +1427,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Notes a change the lists just took, for the copies fetched around it.
-   * An own action (`open`) is kept until its answer, and its steps are
-   * returned by id; a change from elsewhere is already on the server, so
-   * it only matters to items something is going on with.
+   * Notes a change the lists just took, for the copies fetched around it. An own
+   * action (`open`) is kept until its answer; a change from elsewhere only matters
+   * to items something is going on with.
    */
   function logStep(
     ids: Iterable<string>,
@@ -1649,10 +1458,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Whether a view must not (re)list an item: deleted, or being deleted
-   * from here (an own delete waits for its answer). The second case is
-   * noted on the delete: should it fail, the item is fetched again, since
-   * something was kept out of a list on its account.
+   * Whether a view must not (re)list an item: deleted, or being deleted from here.
+   * The latter is noted on the delete: if it fails, the item is fetched again.
    */
   function gone(v: ViewCtl, id: string) {
     return v.tombstones.has(id) || deleting(id)
@@ -1666,17 +1473,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Fetches an item to place it: the server's latest copy (a newer event
-   * during the fetch makes it ask again) with the local steps the server
-   * may not have had when it read the item applied on top, in the order the
-   * lists took them. `null` when the fetch failed.
+   * Fetches an item to place it: the server's latest copy (a newer event during the
+   * fetch makes it ask again) with the local steps the server may have missed
+   * applied on top. `null` when the fetch failed.
    */
   async function fetchToPlace(id: string): Promise<InboxItem | null> {
     let entry = tracked.get(id)
     if (!entry) tracked.set(id, (entry = newPending()))
-    // Steps are absolute and idempotent, so taking one the server already
-    // had changes nothing: everything from the first unanswered own action
-    // on is replayed, and so is whatever comes while the fetch is out.
+    // Steps are absolute and idempotent: everything from the first unanswered own
+    // action on is replayed, and whatever comes while the fetch is out.
     const firstOpen = entry.steps.findIndex((s) => s.open)
     const from = entry.dropped + (firstOpen === -1 ? entry.steps.length : firstOpen)
     entry.froms.push(from)
@@ -1698,8 +1503,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       entry.froms.splice(entry.froms.indexOf(from), 1)
       if (tracked.get(id) === entry) prune(id)
     }
-    // A copy under another id (the row moved) was placed by `movedTo`; the
-    // old id's steps are not the new row's.
+    // A copy under another id (the row moved) was placed by `movedTo`.
     if (!item || destroyed || item.id !== id) return null
     return replaySteps(withMute(item, start), replay)
   }
@@ -1716,16 +1520,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   /** Replays the buffer once no fetch it waits for is left. */
   async function closeBuffer(v: ViewCtl, owner: number) {
-    // A superseded fetch (or one from before a reset) leaves the buffer to
-    // whoever owns it now.
+    // A superseded fetch (or one from before a reset) leaves the buffer to its
+    // owner.
     if (!v.owners.delete(owner) || v.owners.size > 0) return
     const held = v.buffered ?? []
     const reload = v.overflowed
     v.buffered = null
     v.overflowed = false
     if (reload) return reloadInBackground(v)
-    // The counts were taken when each message came: taking them again here
-    // would undo an optimistic guess made since.
+    // The counts were taken when each message came: taking them again would undo an
+    // optimistic guess.
     for (const entry of held) await applyToView(v, entry)
   }
 
@@ -1742,8 +1546,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   async function fetchPage(v: ViewCtl, given: Scope, background: boolean, markTail = false) {
     if (destroyed || v.released) return
-    // Snoozing off: the server lists `all` for `snoozed`, and so does this
-    // view, whose rows would otherwise leave it at any change.
+    // Snoozing off: the server lists `all` for `snoozed`, and so does this view.
     const scope: Scope =
       given.filter === 'snoozed' && !get().allowedActions.includes('snooze')
         ? { ...given, filter: 'all' }
@@ -1751,8 +1554,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const mine = ++v.seq
     pageSeq++
     firstPagesInFlight++
-    // The lowest `visible` any reading carries while this page is out: a
-    // page read before an own archive may land after its answer.
+    // The lowest `visible` any reading carries while this page is out.
     const since = { low: Infinity }
     readsLow.add(since)
     // Whatever rows a page primed, this load replaces them.
@@ -1785,19 +1587,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       )
       if (mine === v.seq) {
         const s = vget(v)
-        // A page read before an own delete reached the server may still
-        // hold the item: it stays out until the answer (and comes back,
-        // fetched again, if the delete fails).
+        // A page read before an own delete reached the server may still hold the
+        // item: it stays out until the answer.
         const page = listed.filter((i) => !deleting(i.id))
-        // A background reload of a list several pages deep only knows the
-        // first page again. Replacing the list with it would cut the rows
-        // below from under the reader (and their scroll position with
-        // them), so the fresh page is merged instead: it stands for every
-        // id down to its last one (`bottom`), and the rows below that, with
-        // the cursor that follows them, stay as they are. Not when the
-        // fresh page is the whole list (no next page: what it lacks is
-        // gone), nor when it ends above everything listed (rows may hide
-        // in the gap, which no cursor would ever load).
+        // A background reload of a list several pages deep only knows the first
+        // page. Replacing the list would cut the rows below from under the reader,
+        // so the page is merged: it stands for every id down to `bottom`, and the
+        // rows below stay with their cursor. Not when the page is the whole list,
+        // nor when it ends above everything listed (rows may hide in the gap).
         const bottom = res.nextCursor
         const top = newestId([...s.items, ...s.pending])
         const merging =
@@ -1813,10 +1610,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         let items = page
         let pending: InboxItem[] = []
         if (background && s.holding && s.loaded) {
-          // A held list keeps its rows still: what the reload brings above
-          // the newest row shown waits behind the pill with the rest. A held
-          // item the fresh page lacks was deleted while its message was
-          // missed: it must not come back with `showPending()`.
+          // A held list keeps its rows still: what the reload brings above the
+          // newest row waits behind the pill. A held item the fresh page lacks was
+          // deleted while its message was missed, so it must not come back.
           const shown = new Set(s.items.map((i) => i.id))
           const newest = newestId(s.items)
           const onPage = new Set(items.map((i) => i.id))
@@ -1828,9 +1624,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           }
           const waiting = new Set(pending.map((i) => i.id))
           items = items.filter((i) => !waiting.has(i.id))
-          // A superseded row (it moved to the top, its new one waits behind
-          // the pill) is gone from the fresh page, but stays under the
-          // reader until `showPending()`.
+          // A superseded row (it moved to the top, its new one waits behind the
+          // pill) is gone from the fresh page but stays until `showPending()`.
           for (const old of s.items) {
             if (v.superseded.has(old.id) && !below(old) && !items.some((i) => i.id === old.id)) {
               items = restoreItem(items, old)
@@ -1842,11 +1637,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           items: merging ? [...items, ...tail] : items,
           pending,
           nextCursor: merging ? s.nextCursor : res.nextCursor,
-          // The rows below the fresh first page were not read again. When
-          // realtime messages may have been lost (`markTail`: a reconnect, a
-          // revision gap) a change missed meanwhile may still show there, so
-          // they are to verify (`verify()`); a mark already there stays,
-          // never above the fresh page.
+          // The rows below the fresh first page were not read again. If realtime
+          // messages may have been lost (`markTail`), they are to verify
+          // (`verify()`); a mark already there stays, never above the fresh page.
           verifyFrom:
             !merging || tail.length === 0
               ? null
@@ -1861,11 +1654,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           ...scope,
         })
         setCounts(res.counts)
-        // This list now shows what its mark stands for; the lists read
-        // before it may not (another view, a list read alone).
+        // This list now shows what its mark stands for; lists read before it may
+        // not.
         v.latest = higherMark(v.latest, res.counts.latest)
-        // Never above what a reading said after this page was read; an
-        // answer without the number leaves the list's own as it was.
+        // Never above what a reading said after this page was read.
         if (typeof res.counts.visible === 'number') {
           v.visible = Math.min(res.counts.visible, since.low)
         }
@@ -1874,8 +1666,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (!merging) {
           if (res.nextCursor !== null && res.items.length > 0) v.pageSize = res.items.length
           v.pages = 1
-          // The rows below were not read again: what was deleted from them
-          // stays deleted for a late fetch or a failed action's restore.
+          // The rows below were not read again: what was deleted from them stays
+          // deleted for a late fetch or a failed action's restore.
           v.tombstones.clear()
         }
       }
@@ -1899,10 +1691,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * A view whose last subscriber left (it is released on the next
-   * microtask): it takes no change, message or reload meanwhile. A view
-   * nobody ever subscribed to (`load()` called directly, a prefetch) and
-   * the default view stay live.
+   * A view whose last subscriber left (released on the next microtask): it takes no
+   * change, message or reload meanwhile. A view nobody ever subscribed to and the
+   * default view stay live.
    */
   const dormant = (v: ViewCtl) => v.everSubscribed && v.subscribers === 0 && v.name !== DEFAULT_VIEW
   const liveViews = () => [...views.values()].filter((v) => !dormant(v))
@@ -1933,9 +1724,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Reloads a view without clearing what it shows; a dormant view is
-   * skipped. `markTail`: realtime messages may have been lost, so the rows
-   * below a merged first page are to verify.
+   * Reloads a view without clearing what it shows; a dormant view is skipped.
+   * `markTail`: realtime messages may have been lost, so the rows below a merged
+   * first page are to verify.
    */
   function reloadInBackground(v: ViewCtl, markTail = false): Promise<void> {
     return dormant(v) ? Promise.resolve() : fetchPage(v, scopeOf(v), true, markTail)
@@ -1985,8 +1776,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const mine = v.seq
     const cursor = s.nextCursor
     v.primed = null
-    // The next page is read before whatever arrives meanwhile, exactly
-    // like a full page: messages wait for it and are replayed on top.
+    // The next page is read like a full page: messages wait for it and are replayed
+    // on top.
     const owner = openBuffer(v, false)
     vpatch(v, { loading: true, error: null, moreFailed: false })
     const read = startPageRead()
@@ -2001,9 +1792,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const listed = withMutes(endPageRead(read, normalizeItems(res.items), s.filter), muteStart)
       // Superseded by a load, which owns the loading flag from then on.
       if (mine === v.seq && vget(v).nextCursor !== cursor) {
-        // A background reload that started before this page replaced the
-        // first page (and the cursor) meanwhile: this page follows a list
-        // that is no longer on screen.
+        // A background reload replaced the first page (and the cursor) meanwhile:
+        // this page follows a list that is no longer on screen.
         vpatch(v, { loading: false })
       } else if (mine === v.seq) {
         const current = vget(v)
@@ -2031,12 +1821,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Reads again the rows to verify (below `verifyFrom`) and merges them
-   * (see `InboxView.verify`): in one request when they fit the server's
-   * page size limit, through the list's own paged request (`cursor` and
-   * `per_page`), else in as few as needed, one after the other. In the
-   * background: no `loading`, no `error` (a failure leaves the rows to
-   * verify for the next call). A call while one runs joins it.
+   * Reads again the rows to verify (below `verifyFrom`) and merges them (see
+   * `InboxView.verify`): in one request when they fit the server's page size limit,
+   * else in as few as needed. Background: a failure leaves the rows to verify. A
+   * call while one runs joins it.
    */
   function verifyTail(v: ViewCtl): Promise<void> {
     if (destroyed || v.released) return Promise.resolve()
@@ -2084,8 +1872,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const current = vget(v)
       // A load or a reload since then decided what is to verify.
       if (mine === v.seq && current.verifyFrom === from) {
-        // The page stands for every id from `from` down to its last row
-        // (`end`, the cursor after it), or to the end of the list.
+        // The page stands for every id from `from` down to its last row (`end`), or
+        // to the end of the list.
         const end = res.nextCursor
         const inRange = (id: string) => id < from && (end === null || id >= end)
         const lowest = current.items[current.items.length - 1]?.id
@@ -2100,9 +1888,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
             (loadedAll || lowest === undefined || i.id >= lowest)
         )
         const onPage = new Set(page.map((i) => i.id))
-        // A listed row of the range the page lacks was deleted, archived or
-        // changed out of this list elsewhere; the page's rows replace their
-        // copies, or enter where they sort.
+        // A listed row of the range the page lacks was deleted or moved out of this
+        // list; the page's rows replace their copies or enter where they sort.
         let items = current.items.filter((i) => !inRange(i.id) || onPage.has(i.id))
         for (const item of page) items = restoreItem(items, item)
         const bottom = items[items.length - 1]?.id
@@ -2124,10 +1911,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     } catch (error) {
       endPageRead(read, null, s.filter)
-      // A server whose `maxPerPage` is below the request: in chunks of its
-      // page size from now on, or, when that is unknown (a primed list) or
-      // no smaller, of 20 rows at most and half the refused size, down to
-      // one row: the check never stops for good on a small `maxPerPage`.
+      // A server whose `maxPerPage` is below the request: use chunks of its page
+      // size from now on, or, when unknown or no smaller, at most 20 rows and half
+      // the refused size, down to one row, so the check never stops for good.
       const smaller =
         v.pageSize !== null && v.pageSize < perPage
           ? v.pageSize
@@ -2149,10 +1935,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // ---- applying changes -------------------------------------------------
 
   /**
-   * Applies a change to one view: the items it lists (and holds) change in
-   * place or leave; an item listed elsewhere that now belongs here enters
-   * where it sorts, unless it is older than the pages loaded so far (the
-   * next page brings it).
+   * Applies a change to one view: its items change in place or leave; an item listed
+   * elsewhere that now belongs here enters where it sorts, unless it is older than
+   * the pages loaded so far.
    */
   function changeView(
     v: ViewCtl,
@@ -2193,23 +1978,21 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Puts the server's copy of an item where it belongs in a view: in place
-   * when it stays, out when an edit took it out of the view's category or
-   * tab, in when an arrival or an edit brought it in. An item older than
-   * the pages loaded so far stays out (a `key()` re-send keeps its old id):
-   * the page it belongs to brings it, in order.
+   * Puts the server's copy of an item where it belongs in a view: in place, out (an
+   * edit took it out of the category or tab) or in (an arrival or edit brought it
+   * in). An item older than the pages loaded stays out; its page brings it, in
+   * order.
    */
   function placeItem(v: ViewCtl, item: InboxItem, drop?: string) {
     const current = vget(v)
-    // `drop`: a row that leaves in the same change (the old id of a row
-    // that moved to the top), so no state shows the notification twice or
-    // not at all.
+    // `drop`: a row that leaves in the same change (the old id of a row that moved
+    // to the top), so no state shows the notification twice or not at all.
     const without = (list: InboxItem[]) =>
       drop !== undefined && list.some((i) => i.id === drop)
         ? list.filter((i) => i.id !== drop)
         : list
-    // A held list keeps the old row where the reader sees it while the new
-    // one waits behind the pill (see `superseded`); decided once placed.
+    // A held list keeps the old row where the reader sees it while the new one waits
+    // behind the pill (see `superseded`).
     const keepOld = drop !== undefined && current.holding
     const s = {
       ...current,
@@ -2234,8 +2017,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           if (inPending) pending = s.pending.filter((i) => i.id !== item.id)
         }
       } else if (entersView(item, s) && withinLoaded(s, item.id)) {
-        // Where it sorts (on top when it is the newest). A held list keeps its
-        // rows still: whatever enters waits behind the pill.
+        // Where it sorts (on top when newest). A held list keeps its rows still.
         if (s.holding) pending = restoreItem(s.pending, item)
         else items = restoreItem(s.items, item)
       }
@@ -2267,45 +2049,40 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     opts: { archivable?: boolean } = {}
   ) {
     const s = vget(v)
-    // The row moved to the top under `id`: its old id leaves this view the
-    // way a retracted item does, and stays out (a late fetch, a restore).
-    // The counts came with the message, absolute, so nothing is counted
-    // twice.
+    // The row moved to the top under `id`: its old id leaves this view as a
+    // retracted item does, and stays out. The counts came with the message, so
+    // nothing is counted twice.
     let held = false
     if (replaces !== undefined) {
       held = s.items.some((i) => i.id === replaces) || s.pending.some((i) => i.id === replaces)
       v.tombstones.add(replaces)
     }
-    // The old row leaves in the change that places the new one (after its
-    // fetch), or alone when there is nothing to place: an open list never
-    // shows the notification gone for the length of a request.
+    // The old row leaves in the change that places the new one, or alone when there
+    // is nothing to place, so an open list never shows the notification gone while
+    // the request runs.
     const dropOld = () => {
       if (held) changeView(v, 'retract', new Set([replaces!]), new Map(), new Date().toISOString())
     }
-    // Before the list is loaded only the bell matters; the first load
-    // brings the full list anyway.
+    // Before the list is loaded only the bell matters.
     if (!s.loaded || v.tombstones.has(id)) return dropOld()
-    // New items are never archived, but a `key()` re-send of a listed one
-    // (the same id; the server resets its state and may change its
-    // category or meta) may have to leave an archived list, and a row this
-    // list held under its old id is asked for under the new one.
+    // New items are never archived, but a `key()` re-send of a listed one (same id,
+    // state reset, category or meta maybe changed) may have to leave an archived
+    // list.
     const listed = held || s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)
-    // An announcement told in real time is the exception (`archivable`):
-    // an edit may bring it back to someone who had archived it (Final
-    // review B, m-12); `placeItem` decides where its copy belongs.
+    // An announcement told in real time is the exception (`archivable`): an edit may
+    // bring it back to someone who had archived it.
     if (!listed && s.filter === 'archived' && !opts.archivable) return
     const mine = v.seq
     const startEpoch = epoch
     const item = await fetchToPlace(id)
     if (!item || mine !== v.seq) {
-      // The new row could not be fetched (no answer, a 5xx): nothing else
-      // would bring it, so the view reloads once in the background. Not
-      // when it is gone (404: its own message says why) or moved again.
+      // The new row could not be fetched (no answer, a 5xx): nothing else would
+      // bring it, so the view reloads once. Not when it is gone (404) or moved
+      // again.
       const failed = held && !item && !notFound.has(id) && !replaced.has(id)
       const reloading = failed && mine === v.seq && epoch === startEpoch && !destroyed
-      // A held list keeps the old row where the reader sees it, superseded,
-      // as when the fetch succeeds: the reload puts the new one behind the
-      // pill, and `showPending()` swaps them.
+      // A held list keeps the old row, superseded: the reload puts the new one
+      // behind the pill.
       const now = vget(v)
       if (reloading && now.holding && now.items.some((i) => i.id === replaces)) {
         v.superseded.add(replaces!)
@@ -2329,9 +2106,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function applyToView(v: ViewCtl, { msg, known }: Held) {
     if (msg.event === 'arrived') return arrivedInView(v, msg.id, msg.replaces)
     const { change } = msg
-    // `pause` and `resume` change the user, not items (their state is in
-    // the counts, already taken); any other action the store does not
-    // apply was already dropped by `isRealtimeMessage`.
+    // `pause` and `resume` change the user, not items; any other action the store
+    // does not apply was dropped by `isRealtimeMessage`.
     if (!isAppliedAction(change.action)) return
     if (change.action === 'mute' || change.action === 'unmute') {
       // `isRealtimeMessage` made sure a group change names its group.
@@ -2343,12 +2119,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       for (const id of ids) v.tombstones.add(id)
     }
     changeView(v, change.action, ids, known, new Date().toISOString(), { until: change.until })
-    // The local guess of a completed or edited item misses its new
-    // content (result, title...): ask the server for it.
-    // An edit may also move an item into this view (a new category or
-    // tab), so it is fetched even when this view does not list it. A
-    // completion moves nothing in: only listed items are asked for (one
-    // still on its way in has a fetch out, which asks again by itself).
+    // The local guess of a completed or edited item misses its new content: ask the
+    // server. An edit may move an item into this view, so it is fetched even when
+    // this view does not list it; a completion only for listed items.
     const s = vget(v)
     if (change.action === 'update' && s.loaded) await refetch(v, change.ids)
     else if (change.action === 'complete') {
@@ -2360,8 +2133,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Tells the arrival listeners about a new item (once per message), after
-   * the views that are not loading a page show it.
+   * Tells the arrival listeners about a new item (once per message), after the views
+   * that are not loading a page show it.
    */
   async function announce(id: string) {
     if (arrivalListeners.size === 0 || !get().ready) return
@@ -2376,7 +2149,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const fn of [...arrivalListeners]) callListener(fn, item)
   }
 
-  // ---- announcements (Stage 7) -------------------------------------------
+  // ---- announcements -----------------------------------------------------
   // Adapted from inertiaui/notifications (js/realtime.ts: the announcement
   // spread; js/inbox.ts: `loadArrival` and `isExpired`), MIT, © Protone Media B.V.
 
@@ -2386,28 +2159,25 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // Whether the current wait was drawn while the tab was hidden.
   let waitHidden = false
 
-  // What the announcement messages of the current wait asked for, by id:
-  // the latest action, a `published` kept over a later `updated` (it is
-  // still an arrival). One wait for every message within it.
+  // What the announcement messages of the current wait asked for, by id: the latest
+  // action, but a `published` stays over a later `updated`.
   const announcementQueue = new Map<string, AnnouncementMessage['action']>()
   let announcementTimer: unknown = null
   let announcementWait: { promise: Promise<void>; resolve: () => void } | null = null
-  // The counts are to be read again at the end of the wait (a withdrawal,
-  // an expiry), unless a fetch in it brought fresher ones.
+  // The counts are read again at the end of the wait (a withdrawal, an expiry),
+  // unless a fetch in it brought fresher ones.
   let announcementCounts = false
-  // A counts read of the wait that failed (an end, a withdrawal): read
-  // again after the wake's backoff, else the badge would keep counting what
-  // left with nothing to try again (Final review B, m-4).
+  // A counts read of the wait that failed: read again after the wake's backoff, else
+  // the badge would keep counting what left.
   let countsRetryTimer: unknown = null
   let countsRetryStreak = 0
 
   const isAnnouncement = (item: InboxItem) => item.announcement === true
 
   /**
-   * Takes an announcement out of every list (withdrawn, gone for this
-   * person, or ended), without a tombstone: an edit may bring it back to
-   * this person, and its fetch must be able to place it. Whether any list
-   * had it.
+   * Takes an announcement out of every list (withdrawn, gone for this person, or
+   * ended), without a tombstone: an edit may bring it back and its fetch must be
+   * able to place it. Returns whether any list had it.
    */
   function dropAnnouncement(id: string): boolean {
     unannounce([id])
@@ -2453,9 +2223,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * A tab brought to the front during a wait drawn hidden: the rest of the
-   * wait is drawn again over the visible spread (the tabs brought forward
-   * together still spread).
+   * A tab brought to the front during a wait drawn hidden draws the rest of the wait
+   * again over the visible spread.
    */
   const onPageShown = () => {
     if (page?.visibilityState === 'hidden' || !waitHidden || announcementTimer === null) return
@@ -2501,10 +2270,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     announcementCounts = false
     const startEpoch = epoch
     try {
-      // One after the other (Final review B, m-3): the spread keeps the
-      // tabs apart, not the ids, and a burst of K would be K requests at
-      // one instant, each running the audiences. The last answer's counts
-      // are the ones that stay anyway.
+      // One after the other: the spread keeps tabs apart, not ids, and a burst of K
+      // would be K requests at one instant, each running the audiences.
       const fetched: Array<'placed' | 'gone' | 'failed'> = []
       for (const [id, action] of asked) {
         if (action === 'withdrawn') continue
@@ -2520,19 +2287,18 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     } catch {
       // Nothing of a fetch is worth an unhandled rejection: the next read
-      // catches up (Final review B, m-13).
+      // catches up.
     } finally {
       wait?.resolve()
     }
   }
 
   /**
-   * Fetches an announcement told in real time and places it in every view
-   * as an arrival places a notification (in place when listed, where it
-   * sorts when it enters). `'gone'`: the server answered 404 (not for this
-   * person, or no longer), and an `updated` one it may have counted leaves.
-   * Nothing is remembered of a 404: a later edit may bring the person into
-   * its audience. Any other failure is silent; the next read catches up.
+   * Fetches an announcement told in real time and places it in every view as an
+   * arrival would. `'gone'`: the server answered 404 (not for this person, or no
+   * longer), and an `updated` one it may have counted leaves. Nothing is remembered
+   * of a 404: a later edit may bring the person into its audience. Any other failure
+   * is silent.
    */
   async function fetchAnnouncement(
     id: string,
@@ -2542,10 +2308,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // A fetch of it in flight is the older one, and asks again (this one).
     supersede([id])
     const response = http.item(id)
-    // Shared with whatever asks for the item meanwhile (a placing fetch, an
-    // arrival listener), like any item fetch.
-    // A malformed answer (no `item`) reads as no copy, never a rejection
-    // (Final review B, m-13).
+    // Shared with whatever asks for the item meanwhile. A malformed answer (no
+    // `item`) reads as no copy, never a rejection.
     const fetched: Promise<InboxItem | null> = response.then(
       (res) =>
         epoch !== startEpoch || destroyed || !isItem(res?.item) ? null : normalizeItem(res.item),
@@ -2576,9 +2340,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (itemCache.get(id) === fetched) itemCache.delete(id)
       return 'failed'
     }
-    // A 404 an earlier reader got (the generic fetch tombstones it) is
-    // over: an edit brought the person back into its audience, and the
-    // server says so now (Task 5 review m-8).
+    // A 404 an earlier reader got (the generic fetch tombstones it) is over: an edit
+    // brought the person back into its audience.
     if (notFound.has(id)) {
       notFound.delete(id)
       for (const v of views.values()) v.tombstones.delete(id)
@@ -2598,9 +2361,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (v.buffered !== null) hold(v, { msg, known })
       else work.push(arrivedInView(v, id, undefined, { archivable: true }))
     }
-    // Alerts, never a toast (`arrivalToast` gives none for an
-    // announcement); not for an edit, nor while paused or outside the
-    // person's hours.
+    // Alerts, never a toast (`arrivalToast` gives none for an announcement); not for
+    // an edit, nor while paused or outside the person's hours.
     if (action === 'published' && res.quiet !== true) work.push(announce(id))
     await Promise.all(work)
     if (destroyed) return 'failed'
@@ -2612,15 +2374,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   let announcementsOn = false
 
   /**
-   * Brings back the loaded announcements whose snooze ended (by the
-   * server's clock): the same id, without the snooze, placed in every view where it
-   * sorts (out of the snoozed list, into the inbox lists in its place).
-   * How many came back.
+   * Brings back the loaded announcements whose snooze ended (by the server's clock):
+   * the same id, without the snooze, placed in every view where it sorts. Returns
+   * how many came back.
    */
   function endAnnouncementSnoozes(): number {
-    // The server's clock, as the end of an announcement (`expire`): by the
-    // browser's, one an hour ahead would show it while the server still
-    // holds it snoozed (Task 5 review m-5).
+    // By the server's clock: by the browser's, one an hour ahead would show it while
+    // the server still holds it snoozed.
     const now = serverNow()
     const back = new Map<string, InboxItem>()
     for (const v of views.values()) {
@@ -2637,7 +2397,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return back.size
   }
 
-  // ---- the expiry timer (Stage 7) -----------------------------------------
+  // ---- the expiry timer --------------------------------------------------
 
   let expiryTimer: unknown = null
   let expiryFireAt: number | null = null
@@ -2660,19 +2420,17 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Arms the timer for the next end of an announcement, by the store's
-   * estimate of the server's clock (the server hides it at that instant).
-   * Every change of the counts and of the rows loaded calls it; it keeps a
-   * timer armed for the same time. Past the longest timeout, it wakes up to
-   * arm again, closer. Never armed while nothing ends (announcements off,
-   * an older server).
+   * Arms the timer for the next end of an announcement, by the server clock
+   * estimate. Every change of the counts and of the loaded rows calls it. Past the
+   * longest timeout it wakes up to arm again, closer. Never armed while nothing
+   * ends.
    */
   function armExpiry() {
     if (destroyed || (options.clock === undefined && typeof window === 'undefined')) return
     const target = expiryTarget()
     if (target === null) return disarmExpiry()
     // A timer can sleep through its time (a laptop asleep): one whose time
-    // is gone by is armed again (Final review B, I-3), as `armWake` does.
+    // is gone by is armed again, as `armWake` does.
     if (expiryTimer !== null && expiryFireAt === target && target > serverNow()) return
     disarmExpiry()
     expiryFireAt = target
@@ -2696,10 +2454,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Announcements ended: out of every list (the archive and the snoozed one
-   * too) at once, and the counts read again after a random wait, as for a
-   * withdrawal (every tab of everyone reaches the end at the same instant).
-   * No list is read: what remains is right.
+   * Announcements ended: out of every list at once, and the counts read again after
+   * a random wait, as for a withdrawal. No list is read: what remains is right.
    */
   function expire() {
     if (destroyed) return
@@ -2739,25 +2495,20 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Applies a change to every view, then asks the server. On success the
-   * server counts win. On failure:
-   * - when nothing else touched any list or the counts meanwhile, the exact
-   *   previous lists and counts come back;
-   * - otherwise (overlapping actions, realtime messages) only the items of
-   *   this action are put back (and taken out of the lists they entered),
-   *   and the counts are fetched again, since undoing a delta over someone
-   *   else's change could drift;
-   * - either way, an item that something else touched while the action
-   *   was open (a copy fetched and placed with the action on top, another
-   *   change of the same item) is fetched again: the row put back is the
-   *   one from before all of it, and the server is the truth.
-   * A timeout (the outcome is unknown) first reads the items again with the
-   * optimistic state still on screen; a "not applied" answer is read once
-   * more a few seconds later (the slow request may still commit), and only
-   * then does the action settle as applied or roll back as above.
+   * Applies a change to every view, then asks the server. On success the server
+   * counts win. On failure, when nothing else touched any list or the counts
+   * meanwhile, the previous lists and counts come back; otherwise only this action's
+   * items are put back and the counts are fetched again, since undoing a delta over
+   * another change could drift. Either way, an item something else touched while the
+   * action was open is fetched again: the row put back predates all of it.
    *
-   * `opts.ids` names the items when the caller knows them (one item, a
-   * batch), so the action also reaches a copy of one that no list shows yet.
+   * A timeout (outcome unknown) first reads the items again with the optimistic
+   * state still on screen; a "not applied" answer is read once more a few seconds
+   * later (the slow request may still commit), and only then does the action settle
+   * or roll back.
+   *
+   * `opts.ids` names the items when the caller knows them, so the action also
+   * reaches a copy no list shows yet.
    */
   async function optimistic(
     action: Exclude<IdAction, 'retract' | 'update'>,
@@ -2766,7 +2517,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     opts: { result?: InboxResult; until?: string; counts?: InboxCounts; ids?: string[] } = {}
   ): Promise<boolean> {
     // The items the caller named are in flight until it settles (see
-    // `pendingChanges`); a seen report and a bulk change are not.
+    // `pendingChanges`).
     const marked = destroyed || action === 'seen' || opts.ids === undefined ? [] : opts.ids
     beginChange(marked, action)
     try {
@@ -2811,9 +2562,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     opts: { result?: InboxResult; until?: string; counts?: InboxCounts; ids?: string[] } = {}
   ): Promise<boolean> {
     if (destroyed) return false
-    // An item that moved to the top under a new id is gone under its old
-    // one: an action a row or toast still holding that id asks for has
-    // nothing to act on, and the server would only answer 404.
+    // An item that moved to the top under a new id is gone under its old one: the
+    // server would only answer 404.
     if (opts.ids !== undefined && opts.ids.length > 0 && opts.ids.every((id) => replaced.has(id))) {
       return false
     }
@@ -2827,11 +2577,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const ids = new Set(originals.map((i) => i.id))
     const now = new Date().toISOString()
     const detail: ChangeDetail = { result: opts.result, until: opts.until }
-    // Nobody asked for a "seen" report (the lists send it as rows come into
-    // view, `markAllSeen()` alike): an automatic action. Its failure rolls
-    // back without a word (no `actionError`, so no banner and no toast), and
-    // it leaves the user's own last failure on screen; the next report
-    // tries again.
+    // A "seen" report is automatic, nobody asked for it: its failure rolls back
+    // silently (no `actionError`), leaves the user's own last failure on screen, and
+    // the next report tries again.
     const silent = action === 'seen'
     if (action === 'delete') unannounce(ids)
     // Open until the answer: a copy fetched meanwhile takes these steps.
@@ -2872,12 +2620,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       // The answer makes the cached copies stale.
       forget(res.change.ids)
-      // The last change of these ids: an older message from elsewhere that
-      // lands after it is not applied over it (see `changedAt`).
+      // The last change of these ids: an older message from elsewhere that lands
+      // after it is not applied (see `changedAt`).
       freshChange({ event: 'changed', change: res.change, counts: res.counts })
       const msg: RealtimeMessage = { event: 'changed', change: res.change, counts: res.counts }
-      // Last writer wins: with overlapping actions, each answer's counts
-      // replace the previous ones, and the final answer is the freshest.
+      // Last writer wins: with overlapping actions each answer's counts replace the
+      // previous ones.
       takeAnswerCounts(res.counts)
       for (const v of liveViews()) {
         if (v.buffered !== null) {
@@ -2885,9 +2633,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           // replay it on top of the page, like a message from elsewhere.
           hold(v, { msg, known })
         } else if (v.seq !== startSeq.get(v)) {
-          // A page landed since the optimistic step and may have been read
-          // before the server applied the change: apply it again. A copy
-          // the server already completed keeps its stored result.
+          // A page landed since the optimistic step and may have been read before
+          // the server applied the change: apply it again. A copy already completed
+          // keeps its stored result.
           const s = vget(v)
           const done = new Set(
             action === 'complete'
@@ -2901,15 +2649,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       emit(msg)
       return true
     } catch (error) {
-      // No answer in time: the server may have applied it all the same, and
-      // nothing else would say so (its late answer is dropped, and this
-      // tab's own realtime echo is left out by its uid). The truth is read
-      // again before anything is put back: the lists keep the optimistic
-      // state, and the steps stay open (a page landing meanwhile still
-      // takes them), so the row does not flicker back and forth.
-      // Not for a report nobody asked for (`seen`): reading every item again
-      // from a server that is already slow is not worth it, and the seen
-      // tracker reports again what the server did not take.
+      // No answer in time: the server may have applied it anyway, and nothing else
+      // would say so (the late answer is dropped, and this tab's own realtime echo
+      // is skipped by its uid). The truth is read again before anything is put back,
+      // with the optimistic state and open steps kept, so the row does not flicker.
+      // Not for a `seen` report: the tracker reports again what the server did not
+      // take.
       const unknown = error instanceof InboxTimeoutError && !silent
       let truth: Truth | null = null
       if (
@@ -2936,10 +2681,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           return true
         }
       }
-      // Every item of the action moved to the top under a new id meanwhile:
-      // the old ids are gone (the lists dropped them, the counts came with
-      // the arrival), and the failure says only that. It ends as a change
-      // to an item that no longer exists, with nothing to put back.
+      // Every item of the action moved to the top under a new id meanwhile: the old
+      // ids are gone and the failure says only that. It ends as a change to an item
+      // that no longer exists.
       if (steps.size > 0 && [...steps.keys()].every((id) => replaced.has(id))) {
         close(true)
         if (epoch !== startEpoch) return false
@@ -2954,13 +2698,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         }
         return false
       }
-      // A 404 on announcements: the server may no longer show them to this
-      // person (withdrawn, out of the audience, category off; decision 20),
-      // which nothing told this tab. Each is read again: gone everywhere,
-      // they leave the lists quietly and the counts are read, as for a
-      // `withdrawn` message (a removal then did what was asked). One the
-      // server still shows refused the action itself: the error stands.
-      // Final review B, I-2.
+      // A 404 on announcements: the server may no longer show them to this person
+      // (withdrawn, out of the audience, category off), which nothing told this tab.
+      // Each is read again: if gone everywhere, they leave the lists quietly and the
+      // counts are read. One the server still shows refused the action itself: the
+      // error stands.
       if (
         !unknown &&
         typeof error === 'object' &&
@@ -2990,11 +2732,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           return true
         }
       }
-      // No copy takes the failed steps from here on. The rows put back
-      // below are the ones from before the action, which is not enough for
-      // an item something else touched meanwhile: a copy fetched and placed
-      // with the failed step on top, or a later change of the same item
-      // (another action, a message), which the old row lacks.
+      // No copy takes the failed steps from here on. An item something else touched
+      // meanwhile (a copy placed with the failed step on top, or a later change) is
+      // not restored correctly by the old row, so it is fetched again below.
       const crossed = [...steps]
         .filter(([id, step]) => {
           const log = tracked.get(id)?.steps
@@ -3010,8 +2750,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
             .filter((v) => vget(v).loaded)
             .map((v) => refetch(v, crossed))
         )
-      // An item deleted elsewhere meanwhile is gone for good, even when
-      // that left the lists and the counts looking untouched.
+      // An item deleted elsewhere meanwhile is gone for good, even if the lists and
+      // counts look untouched.
       const deleted = originals.some((o) => all.some((v) => v.tombstones.has(o.id)))
       const untouched =
         get().counts === appliedCounts &&
@@ -3024,9 +2764,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // Which items it was about, should they turn out to have moved (`retire`).
       failedIds.set(failure, [...steps.keys()])
       const reported = silent ? {} : { actionError: failure }
-      // An unknown outcome the reads above found not applied: once rolled
-      // back, the server's copies they brought are placed (see
-      // `settleUnknown`); more items than a page: the lists reload.
+      // An unknown outcome the reads found not applied: once rolled back, the
+      // server's copies they brought are placed (see `settleUnknown`); with more
+      // items than a page, the lists reload.
       if (!deleted && untouched) {
         for (const v of all) {
           const b = before.get(v)!
@@ -3077,11 +2817,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Reads the items of an action whose outcome is unknown again, straight
-   * from the server (the shared item fetch, with no local step on top), and
-   * tells whether they all show it applied. `failed`: some item could not
-   * be read (no answer either), so nothing is known. `null` when the inbox
-   * changed meanwhile.
+   * Reads the items of an action whose outcome is unknown again, straight from the
+   * server (no local step on top), and tells whether they all show it applied.
+   * `failed`: some item could not be read. `null` when the inbox changed meanwhile.
    */
   async function readTruth(
     ids: string[],
@@ -3130,11 +2868,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Puts the server's copies a re-read brought into every list (through
-   * the shared item fetch, which still holds them, so a step taken since
-   * is replayed on top), takes out the items the server no longer has,
-   * and takes the counts read with them: an answer that may show an
-   * arrival (`takeAnswerCounts`).
+   * Puts the server's copies a re-read brought into every list (steps taken since
+   * are replayed on top), takes out the items the server no longer has, and takes
+   * the counts read with them.
    */
   async function settleTruth(truth: Truth, startEpoch: number) {
     const counting = truth.counts.then((counts) => {
@@ -3156,17 +2892,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * After an action whose outcome is unknown was rolled back (the reads
-   * found it not applied): the copies they brought are placed, so the rows
-   * show the server's word, and the counts are read. More items than a
-   * page (`truth` is null): the loaded lists reload in the background
-   * instead, and the items a copy placed with the failed step on top (or a
-   * later change) are fetched again (`again`), since a reload of the first
-   * page does not reach a row below it. Without realtime that reload
-   * marks the tail to verify, like any reload that may follow an arrival,
-   * and the counts read beside it are an answer like any other: an
-   * arrival between the two reads reloads once more when the pages land.
-   * `actionError` stays.
+   * After an action of unknown outcome was rolled back: the server's copies the
+   * reads brought are placed and the counts are read. With more items than a page,
+   * the lists reload instead, and items a copy placed with the failed step on top
+   * are fetched again. `actionError` stays.
    */
   async function settleUnknown(
     truth: Truth | null,
@@ -3193,10 +2922,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const byId = (id: string) => (item: InboxItem) => item.id === id
 
   /**
-   * Mutes (or unmutes) the thread of an item: by group, not by id, in every
-   * list at once and with no count moving; the server's answer settles it,
-   * a failure puts the group back. The group's record (see `groupMutes`)
-   * keeps a copy fetched around it from undoing it.
+   * Mutes (or unmutes) the thread of an item: by group, in every list at once, with
+   * no count moving; a failure puts the group back. The group's record (see
+   * `groupMutes`) keeps a copy fetched around it from undoing it.
    */
   async function muteGroup(item: InboxItem, muted: boolean) {
     if (destroyed || item.group === null || replaced.has(item.id)) return
@@ -3217,9 +2945,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Mutes or unmutes a group in every list at once, then asks the server
-   * (`call`). A timeout asks `applied` whether the server took it all the
-   * same; a failure otherwise puts the group back and sets `actionError`.
+   * Mutes or unmutes a group in every list at once, then asks the server (`call`). A
+   * timeout asks `applied` whether the server took it anyway; a failure otherwise
+   * puts the group back and sets `actionError`.
    */
   async function setGroupMute(
     group: string,
@@ -3246,22 +2974,21 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       emit({ event: 'changed', change: res.change, counts: res.counts })
     } catch (error) {
       if (epoch !== startEpoch) return
-      // No answer in time: the server may have muted all the same, and this
-      // tab gets no echo of its own change. It is read again, and the error
-      // stays only if it was not applied.
+      // No answer in time: the server may have muted anyway, and this tab gets no
+      // echo of its own change. It is read again, and the error stays only if it was
+      // not applied.
       if (error instanceof InboxTimeoutError && (await applied(startEpoch))) {
         if (epoch !== startEpoch || destroyed) return
         settle()
-        // Saved after all: the other tabs hear of it as they would have
-        // from the answer, with the newest counts this tab holds (a mute
-        // moves no count; `groupUnmuted` took the ones it read).
+        // Saved after all: the other tabs hear of it with the newest counts this tab
+        // holds.
         const action = muted ? 'mute' : 'unmute'
         emit({ event: 'changed', change: { action, ids: [], group }, counts: get().counts })
         return
       }
       if (epoch !== startEpoch || destroyed) return
-      // No copy takes it from here on. A later mute or unmute of the group
-      // made since decides what the lists show; otherwise they go back.
+      // No copy takes it from here on. A later mute or unmute of the group decides
+      // what the lists show; otherwise they go back.
       if (groupMutes.get(group) === entry) {
         groupMutes.delete(group)
         for (const v of liveViews()) muteView(v, group, !muted)
@@ -3286,10 +3013,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * The message with the ids whose last change received is newer left out
-   * (see `changedAt`), and the stamp noted for the rest; `null` when none is
-   * left. Only by-id changes with a stamp: an arrival, a group change and a
-   * hand-written message without `at` pass as they are.
+   * The message with the ids whose last change received is newer left out (see
+   * `changedAt`), and the stamp noted for the rest; `null` when none is left. Only
+   * by-id changes with a stamp are filtered.
    */
   function freshChange(msg: RealtimeMessage): RealtimeMessage | null {
     if (msg.event !== 'changed' || msg.change.ids.length === 0) return msg
@@ -3306,9 +3032,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Whether the server shows the thread of `id` in the state a timed-out
-   * mute asked for: its copy read again (the shared item fetch, nothing
-   * local on top), twice at most. `false` when it cannot be read.
+   * Whether the server shows the thread of `id` in the state a timed-out mute asked
+   * for: its copy read again (nothing local on top), twice at most. `false` when it
+   * cannot be read.
    */
   async function muteApplied(id: string, muted: boolean, startEpoch: number): Promise<boolean> {
     for (let read = 0; read < 2; read++) {
@@ -3329,9 +3055,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     heardLatest = undefined
     toldLatest = undefined
     heardVisible = undefined
-    // The previous inbox's requests (or a destroyed store's) are not wanted:
-    // aborted, so none runs on (or keeps its timer) for up to the timeout.
-    // Their answers would be ignored anyway (`epoch`, each view's `seq`).
+    // The previous inbox's requests are aborted so none runs on, or keeps its timer,
+    // up to the timeout. Their answers would be ignored anyway (`epoch`, `seq`).
     http.abortAll()
     for (const v of views.values()) {
       v.seq++
@@ -3376,12 +3101,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const actingView = scope.view === undefined ? undefined : views.get(scope.view)
     const acting = actingView ? vget(actingView) : undefined
     const category = scope.category !== undefined ? scope.category : (acting?.category ?? null)
-    // The newest id the user could see bounds the bulk change, so whatever
-    // arrived after that is left alone: the newest row of the acting view,
-    // or of every list outside the archive, or the newest id of the shared
-    // prop when none is loaded. An item any view holds behind its pill was
-    // not seen there, so it never sets the bound, even if another list
-    // shows it.
+    // The newest id the user could see bounds the bulk change, so whatever arrived
+    // after is left alone: the newest row of the acting view, else of every list
+    // outside the archive, else the newest id of the shared prop. An item held
+    // behind a pill was not seen, so it never sets the bound.
     const lists = liveViews()
       .map(vget)
       .filter((s) => s.loaded)
@@ -3393,8 +3116,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       newestId(ss.flatMap((s) => s.items).filter((i) => !held.has(i.id)))
     // The acting view's rows first; a view that shows nothing (empty, or the
     // archive) gives way to what the other lists show, then to the newest
-    // ids the bell counted (the reference bounds by "now" when no list
-    // showed anything; the prop's newest id is the closer equivalent here).
+    // ids the bell counted (the prop's newest id).
     const own =
       acting?.loaded && acting.filter !== 'archived' && acting.filter !== 'snoozed'
         ? seen([acting])
@@ -3403,18 +3125,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // The list on screen: the acting view's tab, and its category unless
     // the call names one.
     const tab = acting?.tab ?? null
-    // The bound covers every counted item (they all sort at or below the
-    // newest one the user could see), including those on pages not loaded
-    // yet: counting down only the loaded rows would leave the bell showing
-    // the rest until the server answers. When only archived lists are
-    // loaded, the bound is a guess and the counts wait for the server.
+    // The bound covers every counted item, including pages not loaded yet: counting
+    // down only the loaded rows would leave the bell showing the rest until the
+    // server answers. When only archived lists are loaded, the bound is a guess and
+    // the counts wait for the server.
     const c = get().counts
     let counts: InboxCounts | undefined
-    // From a tab, the counts the change touches are not known here (which
-    // items of other tabs and categories it reaches is the server's to
-    // say): only the rows it changes move them, and the answer settles it.
-    // The same goes for the unseen of one category, which no count tells.
-    // Archiving read items moves no count that the rows changed do not.
+    // From a tab, the counts the change touches are the server's to say: only the
+    // rows it changes move them. The same goes for the unseen of one category.
+    // Archiving read items moves no count that the changed rows do not.
     if (!onlyRead && tab === null && (lists.length === 0 || shown.length > 0)) {
       if (kind === 'seen') {
         if (category === null) counts = { ...c, unseen: 0 }
@@ -3453,31 +3172,23 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Whether a page event vouches for rows a page primed. Inertia fires it
-   * after the new page rendered and mounted, never before, so it is asked
-   * then. Only the server's page for this very visit does: its inbox prop
-   * carries the revision the rows were read at. A page the browser or
-   * Inertia kept (`history`, `cached`), a client-side visit and a server
-   * page at another revision (some other page's event, or the inbox moved
-   * between the two reads) say nothing for them.
+   * Whether a page event vouches for rows a page primed. Only the server's page for
+   * this very visit does: its inbox prop carries the revision the rows were read at.
+   * A `history` or `cached` page, a client-side visit and a server page at another
+   * revision say nothing for them.
    */
   const vouched = (rows: PrimedRows, source: PageSource, revision: string | null) =>
     source === 'server' && rows.revision !== undefined && rows.revision === revision
 
   /**
-   * A page event for the inbox the store holds: primed rows are judged
-   * (once: the mark goes either way) and reloaded in the background unless
-   * the page vouches for them; with `stale` (a server page that moved the
-   * revision), every other loaded list reloads too.
+   * A page event for the inbox the store holds: primed rows are judged (once) and
+   * reloaded in the background unless the page vouches for them; with `stale` (a
+   * server page that moved the revision), every other loaded list reloads too.
    *
-   * Rows the app's hydration rendered came with the page load itself, like
-   * the prop the store started from: they stay unless that page turns out
-   * to be a restored one (a back/forward full load, which Inertia reports
-   * as `history`) or the revision moved, since the store's or since the
-   * rows' own read (`inbox.page()` reads them before the shared prop, so a
-   * read or archive made elsewhere in between moves only the prop's). Rows
-   * without a revision (made by hand) stay. Once judged they are the
-   * view's own: they reload at most once for it.
+   * Rows the app's hydration rendered came with the page load itself, so they stay
+   * unless that page is a restored one (`history`) or the revision moved since the
+   * store's or the rows' own read. Rows without a revision stay. Once judged they
+   * are the view's own.
    */
   function judge(source: PageSource, revision: string | null, stale: boolean) {
     const old = source === 'history' || source === 'cached'
@@ -3489,8 +3200,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           ? !old && !stale && (rows.revision === undefined || rows.revision === revision)
           : vouched(rows, source, revision)
         : !stale || !vget(v).loaded
-      // A revision that moved with no realtime to say what changed: the
-      // rows below the first page may have missed it too.
+      // A revision that moved with no realtime to say what changed: the rows below
+      // the first page may have missed it too.
       if (!keep) void reloadInBackground(v, stale && !realtimeLive)
     }
   }
@@ -3510,12 +3221,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * The mark list `v` was read with (see `heardLatest`): its own reads',
-   * or for rows a page primed, the marks that page read before them
-   * (`InboxViewInitial.latest`; `null`, behind any, when it carried none).
-   * Never the shared prop's: it is read after the page's rows, so an
-   * arrival between the two would be credited to rows that lack it.
-   * `undefined`: not known.
+   * The mark list `v` was read with (see `heardLatest`): its own reads', or for
+   * primed rows, the marks that page read before them (`null` when it carried none).
+   * Never the shared prop's: it is read after the page's rows, so an arrival between
+   * would be credited to rows that lack it. `undefined`: not known.
    */
   const listsLatest = (v: ViewCtl) => v.latest
 
@@ -3532,12 +3241,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Lowers what the lists were read with to a reading with fewer visible
-   * rows (an own archive, a change elsewhere), and what the pages in flight
-   * will be read with (`readsLow`): lowering can only make a later reload
-   * more likely, never hide one. Also with realtime live, so that the
-   * numbers stand right when the channel drops; only reloading waits for
-   * realtime to be off.
+   * Lowers what the lists were read with to a reading with fewer visible rows, and
+   * what the pages in flight will be read with (`readsLow`): lowering can only make
+   * a later reload more likely. Also with realtime live, so the numbers stand right
+   * when the channel drops.
    */
   function lowerVisible(visible: number | undefined) {
     if (typeof visible !== 'number') return
@@ -3548,17 +3255,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Lowers the lists to a count with fewer rows; puts aside a mark newer
-   * than any heard so far, and a visible count above a list's (never with
-   * realtime live).
+   * Lowers the lists to a count with fewer rows; puts aside a mark newer than any
+   * heard so far, and a visible count above a list's (never with realtime live).
    */
   function hear(counts: InboxCounts) {
     const visible = counts.visible
     lowerVisible(visible)
     if (realtimeLive) {
-      // No message tells an announcement while its broadcast is off: a
-      // newest entry nothing told is one, and the lists reload for it as
-      // they would without realtime (decision 10; Final review B, I-1).
+      // No message tells an announcement while its broadcast is off: a newest entry
+      // nothing told is one, and the lists reload for it as they would without
+      // realtime.
       if (untold(counts.latest) && newerMark(counts.latest, heardLatest ?? null)) {
         heardLatest = counts.latest
       }
@@ -3575,14 +3281,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Whether `latest` mark `mark` names an entry nothing told this tab of,
-   * while realtime is live, announcements are on and their broadcast is
-   * off: newer than every arrival message, no list holds it nor anything
-   * newer, and no fetch of it runs. Only an announcement gets there (a
-   * notification comes with its message); a notification whose message is
-   * still on its way costs one list read. Only the items `latest` ranges
-   * over count as newer: an archived or snoozed one (the Archived or
-   * Snoozed list) never names it (Final re-review m-6).
+   * Whether `latest` mark `mark` names an entry nothing told this tab of: realtime
+   * is live, announcements are on, their broadcast is off, and the mark is newer
+   * than every arrival message, no list holds it nor anything newer, and no fetch of
+   * it runs. Only an announcement gets there. Only items `latest` ranges over count
+   * as newer: an archived or snoozed one never names it.
    */
   function untold(mark: string | null | undefined): mark is string {
     if (typeof mark !== 'string' || !announcementsOn) return false
@@ -3599,16 +3302,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Reloads, once, the live loaded lists read with a mark older than the
-   * one heard, or with fewer visible rows than heard: something arrived,
-   * or came back under its old id, that they lack. Not while a page read
-   * (whose counts may settle it) or, unless `overWrites`, an own write is
-   * in flight; `force` (realtime about to go live, after which nothing
-   * would) waits for neither. A reload raises its list only once its page
-   * lands: one that fails leaves the list behind, and the next answer
-   * tries again. Without realtime the rows below a merged first page may
-   * have missed it too (a row of page 2 that moved to the top under a new
-   * id would stay listed under its old one), so they are to verify.
+   * Reloads, once, the live loaded lists read with a mark older than the one heard,
+   * or with fewer visible rows. Waits for page reads and, unless `overWrites`, own
+   * writes; `force` waits for neither. A failed reload leaves the list behind.
    */
   function settleArrivals(opts: { overWrites?: boolean; force?: boolean } = {}): Promise<void>[] {
     if (heardLatest === undefined && heardVisible === undefined) return []
@@ -3625,18 +3321,16 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * The counts of an answer that reloads no first page: a write, the muted
-   * threads, a next page (`loadMore`), a tail check, a poll (`poll`).
-   * Without realtime, a `latest` mark newer than a list's, or a `visible`
-   * count above it, says something arrived that the list lacks (see
-   * `heardLatest`); with realtime its own message does that. Returns the
-   * reloads it started.
+   * The counts of an answer that reloads no first page: a write, the muted threads,
+   * `loadMore`, a tail check, a poll. Without realtime, a newer `latest` mark or a
+   * higher `visible` count than a list's says something arrived that it lacks (see
+   * `heardLatest`). Returns the reloads it started.
    */
   function takeAnswerCounts(next: InboxCounts, poll = false) {
     noteServerTime(next)
     setCounts(next)
-    // Every counts answer works the pause out again with a fresh timer: a
-    // timer that slept through part of the pause would fire late.
+    // Every counts answer works the pause out again with a fresh timer: one that
+    // slept through part of the pause would fire late.
     rearmPause()
     const heardBefore = heardLatest !== undefined || heardVisible !== undefined
     hear(next)
@@ -3644,10 +3338,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Own writes waiting for their answer: a mark heard meanwhile waits for
-   * them. Each answer settles it (`takeAnswerCounts`); a write that fails
-   * reads the counts again or reloads the lists, and one that does neither
-   * leaves it to the next answer or poll.
+   * Own writes waiting for their answer: a mark heard meanwhile waits for them. Each
+   * answer settles it (`takeAnswerCounts`); a write that fails reads the counts
+   * again or reloads the lists, or else leaves it to the next answer or poll.
    */
   let writesInFlight = 0
   async function ownWrite<T>(call: () => Promise<T>): Promise<T> {
@@ -3660,9 +3353,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * `refresh()`; `markTail` when realtime messages may have been lost (a
-   * reconnect after a disconnect): the rows below a merged first page are
-   * then to verify.
+   * `refresh()`; `markTail` when realtime messages may have been lost (a reconnect):
+   * the rows below a merged first page are then to verify.
    */
   async function refreshLists(opts: { list?: boolean }, markTail: boolean): Promise<boolean> {
     if (destroyed || !get().ready) return false
@@ -3674,10 +3366,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const mine = pageSeq
     try {
       const res = await http.counts()
-      // A logout or a newer load since then already decided the counts.
-      // A newer mark than the lists' is an arrival no message announced
-      // (no realtime), such as a snooze the read brought back; read beside
-      // the reloads above, it waits for them to land.
+      // A logout or a newer load since then already decided the counts. A newer mark
+      // than the lists' is an arrival no message announced; it waits for the reloads
+      // above to land.
       if (mine === pageSeq) reloads.push(...takeAnswerCounts(res.counts, true))
     } catch {
       // The next poll, reconnect or server answer tries again.
@@ -3699,17 +3390,17 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   let wakeFireAt: number | null = null
   // A wake refresh in flight: the timer is armed again once it is over.
   let waking = false
-  // How many wake refreshes in a row left a snooze due without bringing
-  // anything back (whatever `wakeAt` said each time), and when the next one
-  // may run. Back to 0 once nothing is due, or a wake brings a row back.
+  // How many wake refreshes in a row left a snooze due without bringing anything
+  // back, and when the next may run. Back to 0 once nothing is due or a wake brings
+  // a row back.
   let wakeStreak = 0
   let retryAt = 0
   // An arrival that moved a row to the top (`replaces`) came: a wake did
   // bring something back.
   let woke = false
-  // Loaded rows still due after wake refreshes, by id, with the time they
-  // were due by: after `STUCK_WAKES` of them the row no longer counts
-  // toward the timer (the server cannot wake it), until its data changes.
+  // Loaded rows still due after wake refreshes, by id, with the time they were due
+  // by: after `STUCK_WAKES` the row no longer counts toward the timer until its data
+  // changes.
   const stuck = new Map<string, { until: string; wakes: number }>()
 
   const stuckRow = (item: InboxItem) => {
@@ -3732,11 +3423,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * When the next snooze ends: the earliest of `counts.wakeAt` (every
-   * snooze the server holds, a due one included) and the `snoozedUntil` of
-   * the items loaded (an own snooze the server has not counted yet, a row
-   * the server listed with a time gone by), stuck rows aside. `null` when
-   * none runs.
+   * When the next snooze ends: the earliest of `counts.wakeAt` and the
+   * `snoozedUntil` of the loaded items (an own snooze the server has not counted
+   * yet, a row listed with a time gone by), stuck rows aside. `null` when none runs.
    */
   function wakeTarget(): number | null {
     if (!get().ready) return null
@@ -3748,10 +3437,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Arms the timer for the next snooze end, or for the wait a snooze still
-   * due after a wake owes. Each change of the counts or of the rows loaded
-   * calls it, and so does the page coming back to the front (a timer may
-   * have slept through its time); it keeps a timer armed for the same time.
+   * Arms the timer for the next snooze end, or for the wait a snooze still due after
+   * a wake owes. The counts, the loaded rows and the page coming back to the front
+   * call it.
    */
   function armWake() {
     // The end of an announcement is watched on the same occasions.
@@ -3797,14 +3485,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * A snooze ended: the server's read brings it back on top as new (an
-   * arrival that `replaces` it). With realtime connected the counts are
-   * all it takes (that read wakes the rows, and the arrivals come as
-   * messages); without, `refresh()` reloads the lists too, which is what
-   * brings the row to an open one. An automatic action: a failure says
-   * nothing (no `error`, no banner, no toast). A snooze still due after it
-   * waits 5 s, then twice as long each wake that brings nothing back, up to
-   * 5 minutes, whatever `wakeAt` says.
+   * A snooze ended: the server's read brings it back on top as new. With realtime
+   * the counts are all it takes; without, `refresh()` reloads the lists too. An
+   * automatic action: a failure is silent. A snooze still due after it waits 5 s,
+   * then twice as long each wake that brings nothing back, up to 5 minutes.
    */
   async function wake() {
     if (destroyed || waking) return
@@ -3812,22 +3496,21 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     woke = false
     const before = get().counts.unread
     // An announcement's snooze ends in place, under its id, and nothing
-    // tells it (decision 8): the loaded rows come back here.
+    // tells it: the loaded rows come back here.
     const returned = endAnnouncementSnoozes()
     const visibleBefore = new Map(liveViews().map((v) => [v, v.visible]))
     try {
-      // Without realtime the reload is what brings the row back, and the
-      // rows below its first page are to verify: one there may be the old
-      // id of the row that came back on top.
+      // Without realtime the reload brings the row back, and the rows below its
+      // first page are to verify: one may be the old id of the row that came back on
+      // top.
       await refreshLists({ list: !realtimeLive }, !realtimeLive)
     } finally {
       waking = false
     }
     if (destroyed) return
-    // With realtime, a list that never held a returning announcement learns
-    // of it only from the counts: more rows visible than it was read with,
-    // beyond those brought back above. Only while announcements are on: a
-    // notification comes back with a message.
+    // With realtime, a list that never held a returning announcement learns of it
+    // only from the counts: more rows visible than it was read with, beyond those
+    // brought back above. Only while announcements are on.
     const visible = get().counts.visible
     if (realtimeLive && announcementsOn && typeof visible === 'number') {
       for (const [v, read] of visibleBefore) {
@@ -3891,10 +3574,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   let pauseTimerFor: string | null = null
 
   /**
-   * Arms the timer for the end of the pause shown (`pausedUntil`), or
-   * disarms it when nothing is paused. Every write of the state calls it;
-   * it keeps a timer armed for the same end. Past the longest timeout, it
-   * wakes up to arm again, closer.
+   * Arms the timer for the end of the pause shown (`pausedUntil`), or disarms it
+   * when nothing is paused. Every write of the state calls it.
    */
   function armPause() {
     // A server render has no use for it, and a timer would hold its process.
@@ -3922,8 +3603,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Works the pause out again (its end may have passed, an operation
-   * settled): a new state only when what shows changes; the timer either way.
+   * Works the pause out again (its end may have passed, an operation settled): a new
+   * state only when what shows changes.
    */
   function refreshPause() {
     if (destroyed) return
@@ -3939,21 +3620,19 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Pauses until `until` (ISO), or resumes (`null`): shown at once, over
-   * the server's value, until the answer. The answer's counts are taken
-   * like any write's (`takeAnswerCounts`), and relayed to the other tabs.
-   * A failure goes back to the server's value as last known (the newest
-   * counts, nothing undone blindly) and sets `actionError`. A timeout reads
-   * the counts again (twice, a few seconds apart, while the slow request
-   * may still commit) before deciding: the pause stays on screen meanwhile.
+   * Pauses until `until` (ISO), or resumes (`null`): shown at once over the server's
+   * value, until the answer. The answer's counts are taken like any write's and
+   * relayed to the other tabs. A failure goes back to the last known server value
+   * and sets `actionError`. A timeout reads the counts again (twice, a few seconds
+   * apart) before deciding; the pause stays on screen meanwhile.
    */
   async function setPause(until: string | null): Promise<void> {
     const startEpoch = epoch
     const op = { until }
     pauseOps.push(op)
     patch({ actionError: null })
-    // An answer settles its operation and every one made before it: the
-    // server read them first, or their own answers carry a newer `at`.
+    // An answer settles its operation and every one made before it: the server read
+    // them first.
     const settle = (answered: boolean) => {
       const index = pauseOps.indexOf(op)
       if (index === -1) return
@@ -3967,9 +3646,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       refreshPause()
       emit({ event: 'changed', change: res.change, counts: res.counts })
     } catch (error) {
-      // A newer operation answered meanwhile and settled this one: what
-      // shows is that one's, and it reports for itself. Nothing to read
-      // again, nothing to tell the user.
+      // A newer operation answered meanwhile and settled this one: it reports for
+      // itself.
       const superseded = () => !pauseOps.includes(op)
       if (epoch !== startEpoch || destroyed || superseded()) return
       if (error instanceof InboxTimeoutError) {
@@ -3978,8 +3656,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (counts !== null) {
           settle(true)
           refreshPause()
-          // Saved after all: the other tabs hear of it as they would have
-          // from the answer.
+          // Saved after all: the other tabs hear of it as they would from the
+          // answer.
           const action = until === null ? 'resume' : 'pause'
           emit({ event: 'changed', change: { action, ids: [] }, counts })
           return
@@ -3991,11 +3669,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   /**
-   * Whether a timed-out pause or resume was saved all the same: the
-   * server's counts read again show its end (`null`: resumed), twice at
-   * most. The counts read are an answer like any other. Resolves with the
-   * counts that showed it, or `null` when none did, they cannot be read,
-   * or the inbox changed meanwhile.
+   * Whether a timed-out pause or resume was saved anyway: the server's counts read
+   * again show its end (`null`: resumed), twice at most. Resolves with the counts
+   * that showed it, or `null` when none did, they cannot be read, or the inbox
+   * changed meanwhile.
    */
   async function pauseApplied(
     until: string | null,
@@ -4048,8 +3725,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const store: ExternalStore<InboxViewState> = {
       ...core.store,
       subscribe(fn) {
-        // A component that kept the reference across a release (its name
-        // is free again) brings the view back rather than watching a dead one.
+        // A component that kept a reference across a release brings the view back
+        // rather than watching a dead one.
         if (v.released && !views.has(name) && !destroyed) {
           v.released = false
           views.set(name, v)
@@ -4106,23 +3783,21 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         vpatch(v, primed(initial))
         if (initial.items === undefined) return
         v.pages = 1
-        // The rows' marks are the ones their page read before them; without
-        // them (an older server) none: the first counts with a mark reload
-        // the rows once, and their read brings marks of its own.
+        // The marks are the ones their page read before them; without them (an older
+        // server) none: the first counts with a mark reload the rows once.
         v.latest = initial.latest === undefined ? null : initial.latest
         v.visible = typeof initial.visible === 'number' ? initial.visible : undefined
         // A hydration after the first page event is a mount like any other.
         const rows = { revision: initial.revision, hydrating: opts.hydrating === true && !pageSeen }
         v.primed = rows
-        // The first page load's own event may be late (history encryption)
-        // and its rows need none: no deadline.
+        // The first page load's own event may be late (history encryption) and its
+        // rows need none.
         if (rows.hydrating) return
-        // No page event may follow this render at all: a list mounted later
-        // on its page (a drawer, a lazy panel), an app without Inertia's
-        // router. Inertia fires a visit's event in the task that rendered
-        // the page, so a macrotask later none is coming for these rows.
-        // Before the store knows the inbox there is nothing to ask: the
-        // prop's page event judges them then.
+        // No page event may follow this render: a list mounted later (a drawer, a
+        // lazy panel), or an app without Inertia's router. Inertia fires a visit's
+        // event in the task that rendered the page, so a macrotask later none is
+        // coming. Before the store knows the inbox, the prop's page event judges
+        // them.
         defer(() => {
           if (v.primed !== rows || !get().ready) return
           v.primed = null
@@ -4157,9 +3832,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (prop === null) {
         reset()
         latestIds = []
-        // `pendingActions` is also the lock of the actions still running:
-        // they release it themselves once they settle. Dropping it here
-        // would let a second click run the same action again.
+        // `pendingActions` also locks the actions still running; they release it
+        // when they settle. Dropping it here would let a second click run the action
+        // again.
         setShared({
           ...initialShared(),
           pendingActions: get().pendingActions,
@@ -4178,11 +3853,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const s = get()
       const source = opts.source ?? 'server'
       const old = source === 'history' || source === 'cached'
-      // Props that did not just come from the server (a client-side visit,
-      // a history entry, a prefetched page) may predate a change this store
-      // already confirmed: taking their counts would undo it on screen.
-      // They still count when they are all there is (the first page) or
-      // when they name another inbox.
+      // Props that did not just come from the server (client-side visit, history,
+      // prefetch) may predate a change this store confirmed: taking their counts
+      // would undo it. They still count as the first page or when they name another
+      // inbox.
       const same = s.ready && sameInbox(prop, s)
       if (source !== 'server' && same) {
         judge(source, prop.revision, false)
@@ -4191,24 +3865,20 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         return
       }
       latestIds = prop.latestIds
-      // The identity key, the channel (it names the notifiable and the
-      // tenant) and the url (the endpoint): when any changes, this is
-      // someone else's inbox, even if both revisions happen to match (two
-      // users without notifications both have none). Nothing of the
-      // previous one may survive.
+      // The identity key, the channel and the url: when any changes this is someone
+      // else's inbox, even if both revisions match (two users without notifications
+      // both have none). Nothing of the previous one may survive.
       const switched = s.ready && !same
       if (switched) reset()
       const stale = s.ready && !switched && prop.revision !== s.revision
-      // The prop's marks never stand for rows a page primed (read before
-      // this prop, they carry their own); a lower number still lowers, on
-      // every server page (lowering never hides a reload): an archive made
-      // elsewhere after the rows were read may leave the revision level.
+      // The prop's marks never stand for rows a page primed; a lower number still
+      // lowers, on every server page: an archive made elsewhere after the rows were
+      // read may leave the revision level.
       lowerVisible(prop.counts.visible)
 
-      // The revision only says whether the lists are stale; the rest of the
-      // prop is always the server's latest word. Equal values keep their
-      // references, so a page visit that changes nothing re-renders nothing.
-      // Fields a server from before categories and tabs leaves out default.
+      // The revision only says whether the lists are stale; the rest of the prop is
+      // always the server's latest word. Equal values keep their references, so an
+      // unchanged visit re-renders nothing.
       const categories = prop.categories ?? []
       const tabs = prop.tabs ?? []
       const filterCategories = chipsOf(prop)
@@ -4291,14 +3961,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         for (const v of views.values()) {
           const rows = v.primed
           v.primed = null
-          // The page that brought the new inbox rendered before this event:
-          // rows it primed at this prop's revision are already the new
-          // inbox's. Everything else was the previous one's.
+          // The page that brought the new inbox rendered before this event: rows
+          // primed at this prop's revision are already the new inbox's.
           if (rows && vouched(rows, source, prop.revision)) continue
           const shown = vget(v)
-          // A list on screen is not left empty: nothing else would load it
-          // (its component saw neither the scope nor `ready` change).
-          // One whose load failed counts: its error goes with the old inbox.
+          // A list on screen is not left empty: nothing else would load it. One
+          // whose load failed counts: its error goes with the old inbox.
           const again = v.subscribers > 0 && (shown.loaded || shown.loading || shown.error !== null)
           vpatch(v, { ...wiped, loading: again })
           if (again) void fetchPage(v, scopeOf(v), false)
@@ -4308,8 +3976,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         judge(source, prop.revision, stale)
       }
       releaseWaiting(true)
-      // Another inbox starts with no timer (`reset`): armed for its own
-      // counts, even when they happen to equal the previous inbox's.
+      // Another inbox starts with no timer (`reset`): armed for its own counts even
+      // if they equal the previous inbox's.
       if (switched) armWake()
       // Adopted for lack of anything better, but old: ask for the counts.
       if (old) void refresh({ list: false })
@@ -4325,8 +3993,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     remove: (id) =>
       act(optimistic('delete', byId(id), () => http.act(id, 'delete'), { ids: [id] })),
     complete(id, action) {
-      // The server reads the message from the action's `result`: the copy
-      // a list shows has that text already, so the row shows it at once.
+      // The server reads the message from the action's `result`; the copy a list
+      // shows has that text already.
       const result: InboxResult = {
         action,
         message: findListed(id)?.actions[action]?.result ?? null,
@@ -4357,9 +4025,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     mute: (item) => muteGroup(item, true),
     unmute: (item) => muteGroup(item, false),
     async mutes() {
-      // Abandoned (a destroyed store, another inbox meanwhile): rejected,
-      // never `[]`, which a screen would show as "no muted threads", and
-      // never the previous user's list.
+      // Abandoned (a destroyed store, another inbox meanwhile): rejected, never
+      // `[]`, which a screen would show as "no muted threads".
       if (destroyed) throw new InboxAbortedError()
       const startEpoch = epoch
       const res = await http.mutes()
@@ -4377,11 +4044,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       )
     },
     pause(until) {
-      // A preset counts from the estimate of the server's clock, as the menu
-      // that shows its end does (`pauseChoices` with `serverNow()`): minutes
-      // from now, or 08:00 of the next day in the browser's time zone
-      // (`'tomorrow'`), so a fast or slow browser clock never picks another
-      // day than the one the menu showed. See `pauseEnd`.
+      // A preset counts from the server clock estimate, as the menu showing its end
+      // does (`pauseChoices` with `serverNow()`), so a wrong browser clock never
+      // picks another day than the menu showed. See `pauseEnd`.
       const time =
         until === 'tomorrow'
           ? pauseEnd('tomorrow', new Date(serverNow())).getTime()
@@ -4434,9 +4099,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           )
         })
       )
-      // The ids of the requests the server took (a timed-out one whose
-      // re-read shows it applied counts), for a caller that must know which
-      // ones to try again: the seen tracker.
+      // The ids of the requests the server took (a timed-out one whose re-read shows
+      // it applied counts), so the seen tracker knows which to try again.
       return chunks.filter((_, i) => applied[i]).flat()
     },
 
@@ -4445,8 +4109,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // The copy a list shows may be newer than the one the caller holds.
       const current = collectKnown().get(item.id) ?? item
       if (current.readAt === null) void api.read(item.id)
-      // Only a url the rule accepts was rendered as a link and may be
-      // visited; any other is no link at all (and not worth a warning).
+      // Only a url the rule accepts was rendered as a link and may be visited; any
+      // other is no link at all.
       const href = itemHref(item)
       if (href === undefined) return
       // A modified click opens the row's link the browser's way (new tab...).
@@ -4506,8 +4170,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       endListeners.clear()
     },
 
-    // Both origins are handled the same way; the parameter lets the
-    // caller tell them apart without this store caring.
+    // Both origins are handled the same way; the parameter lets the caller tell them
+    // apart.
     async receive(received) {
       if (destroyed) return
       // The bell shows the new counts now; lists in flight wait for their page.
@@ -4548,11 +4212,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           for (const fn of [...replaceListeners]) callListener(fn, moved)
         }
         if (toldLatest === undefined || msg.id > toldLatest) toldLatest = msg.id
-        // Every arrival message is a new one: a `key()` re-send reuses the id
-        // (with the same stamp, or none, when it comes fast) and its new
-        // content must be fetched. The wire carries no message id, so a
-        // duplicate delivery cannot be told from a re-send; Transmit
-        // delivers each message once and other tabs never relay arrivals.
+        // Every arrival message is a new one: a `key()` re-send reuses the id and
+        // its new content must be fetched. The wire carries no message id, so a
+        // duplicate delivery cannot be told from a re-send; Transmit delivers each
+        // once and other tabs never relay arrivals.
         supersede([msg.id])
       }
       const work: Array<Promise<void>> = []
@@ -4560,14 +4223,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (v.buffered !== null) hold(v, { msg, known })
         else work.push(applyToView(v, { msg, known }))
       }
-      // Replays never come through here, so they are never announced. A
-      // quiet arrival (throttled, or sent with `quiet()`) is counted and
-      // listed, but nobody is told: no toast, no `onArrival`.
+      // Replays never come through here, so they are never announced. A quiet
+      // arrival is counted and listed, but nobody is told.
       if (msg.event === 'arrived' && msg.quiet !== true) work.push(announce(msg.id))
-      // An unsnooze or an unarchive made outside this store names a row no
-      // list here holds: nothing could put it back. The rise of `visible`
-      // says it is back; the lists read with fewer rows reload, once, as
-      // they do without realtime (`hear`).
+      // An unsnooze or unarchive made outside this store names a row no list holds.
+      // The rise of `visible` says it is back; the lists read with fewer rows reload
+      // once, as without realtime (`hear`).
       const visible = received.counts.visible
       if (
         realtimeLive &&
@@ -4654,9 +4315,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
     setRealtime(live) {
       realtimeLive = live
-      // The messages say what arrives from now on (and the reconnect
-      // reloads): what was heard before is caught up first
-      // (`catchUpBeforeLive`).
+      // The messages say what arrives from now on: what was heard before is caught
+      // up first (`catchUpBeforeLive`).
       if (live) {
         heardLatest = undefined
         heardVisible = undefined
@@ -4723,10 +4383,9 @@ function isNotFound(error: object): boolean {
 }
 
 /**
- * Whether an `actionError` was cleared because the items it was about had
- * moved to the top under new ids (its 404 came before the arrival saying
- * so): whatever told the user about it should take it back. Internal: not
- * exported from the entries.
+ * Whether an `actionError` was cleared because the items it was about moved to the
+ * top under new ids (its 404 came before the arrival saying so): whatever told the
+ * user about it should take it back. Internal.
  */
 export function isRetiredFailure(error: unknown): boolean {
   return typeof error === 'object' && error !== null && retiredFailures.has(error)
@@ -4736,8 +4395,8 @@ export function isRetiredFailure(error: unknown): boolean {
 const pendingSetters = new WeakMap<InboxApi, (id: string, index: number | null) => void>()
 
 /**
- * Marks an item's action as running (`index`) or done (`null`) in the
- * shared state. Internal: `runItemAction` owns it.
+ * Marks an item's action as running (`index`) or done (`null`) in the shared state.
+ * Internal: `runItemAction` owns it.
  */
 export function setPendingAction(api: InboxApi, id: string, index: number | null): void {
   pendingSetters.get(api)?.(id, index)
@@ -4758,27 +4417,23 @@ interface Internals {
 }
 const internals = new WeakMap<InboxApi, Internals>()
 
-/**
- * The item, fetched through the store's shared cache (one request per id,
- * the same the views use). Internal: not exported from the entries.
- */
+/** The item, fetched through the store's shared cache (one request per id). Internal. */
 export function fetchInboxItem(api: InboxApi, id: string): Promise<InboxItem | null> {
   return internals.get(api)?.fetchItem(id) ?? Promise.resolve(null)
 }
 
 /**
- * Calls `listener` each time the store forgets whose inbox it held (logout,
- * another user or tenant). Internal: not exported from the entries.
+ * Calls `listener` each time the store forgets whose inbox it held (logout, another
+ * user or tenant). Internal.
  */
 export function onInboxReset(api: InboxApi, listener: () => void): () => void {
   return internals.get(api)?.onReset(listener) ?? (() => {})
 }
 
 /**
- * Calls `listener` as soon as an arrival says a row moved to the top under
- * a new id (`replaces`), before the new item is fetched: the arrival
- * toasts close the old id's toast then. Internal: not exported from the
- * entries.
+ * Calls `listener` as soon as an arrival says a row moved to the top under a new id
+ * (`replaces`), before the new item is fetched: the arrival toasts close the old
+ * id's toast. Internal.
  */
 export function onInboxReplace(
   api: InboxApi,
@@ -4788,38 +4443,34 @@ export function onInboxReplace(
 }
 
 /**
- * Tells the store whether its realtime channel is subscribed and connected
- * (`connectRealtime`): the wake then reads the counts only, and a moved
- * revision needs no tail check. Internal: not exported from the entries.
+ * Tells the store whether its realtime channel is subscribed and connected: the wake
+ * then reads only the counts, and a moved revision needs no tail check. Internal.
  */
 export function setInboxRealtime(api: InboxApi, live: boolean): void {
   internals.get(api)?.setRealtime(live)
 }
 
 /**
- * Realtime is about to go live for the first time on this channel: an
- * arrival heard before (see `InboxCounts.latest`) is in no message to come,
- * so the lists behind it reload now. A reconnect needs none of this: it
- * reloads every list (`refreshAfterLoss`). Internal: not exported from the
- * entries.
+ * Realtime is about to go live for the first time: an arrival heard before (see
+ * `InboxCounts.latest`) is in no message to come, so the lists behind it reload now.
+ * A reconnect uses `refreshAfterLoss`. Internal.
  */
 export function catchUpBeforeLive(api: InboxApi): void {
   internals.get(api)?.catchUp()
 }
 
 /**
- * `refresh()` after realtime messages may have been lost (a reconnect after
- * a disconnect): the rows below a merged first page are marked to verify.
- * Internal: not exported from the entries.
+ * `refresh()` after realtime messages may have been lost (a reconnect): the rows
+ * below a merged first page are marked to verify. Internal.
  */
 export function refreshAfterLoss(api: InboxApi): Promise<void> {
   return internals.get(api)?.refreshAfterLoss() ?? Promise.resolve()
 }
 
 /**
- * Announcements gone from the person's center: `ids` (withdrawn, or out of
- * their audience after an edit), and with `through` (server time) every
- * one whose end is at or before it.
+ * Announcements gone from the person's center: `ids` (withdrawn, or out of their
+ * audience after an edit), and with `through` (server time) every one whose end is
+ * at or before it.
  */
 export interface AnnouncementEnd {
   ids: string[]
@@ -4827,9 +4478,8 @@ export interface AnnouncementEnd {
 }
 
 /**
- * Calls `listener` when announcements leave the person's center (withdrawn,
- * out of their audience, ended): the browser alerts close theirs (Task 5
- * review m-6). Internal: not exported from the entries.
+ * Calls `listener` when announcements leave the person's center (withdrawn, out of
+ * their audience, ended): the browser alerts close theirs. Internal.
  */
 export function onAnnouncementEnd(
   api: InboxApi,
@@ -4839,17 +4489,16 @@ export function onAnnouncementEnd(
 }
 
 /**
- * Calls `listener` with the ids of items snoozed here (at once, before the
- * server answers) or elsewhere: the arrival toasts close theirs. Internal:
- * not exported from the entries.
+ * Calls `listener` with the ids of items snoozed here or elsewhere: the arrival
+ * toasts close theirs. Internal.
  */
 export function onInboxSnooze(api: InboxApi, listener: (ids: string[]) => void): () => void {
   return internals.get(api)?.onSnooze(listener) ?? (() => {})
 }
 
 /**
- * The copy of an item some view lists (or holds), as it shows now; for the
- * seen tracker, which is given ids. Internal: not exported from the entries.
+ * The copy of an item some view lists (or holds), as it shows now; for the seen
+ * tracker. Internal.
  */
 export function listedItem(api: InboxApi, id: string): InboxItem | undefined {
   return listed.get(api)?.(id)
@@ -4859,8 +4508,8 @@ export function listedItem(api: InboxApi, id: string): InboxItem | undefined {
 const probes = new WeakMap<InboxApi, () => InboxStats>()
 
 /**
- * How much bookkeeping a store holds, so tests can check nothing outlives
- * its fetch or action. Internal: not exported from the package entries.
+ * How much bookkeeping a store holds, so tests can check nothing outlives its fetch
+ * or action. Internal.
  */
 export function inboxStats(api: InboxApi): InboxStats {
   return probes.get(api)?.() ?? { tracked: 0, cached: 0, steps: 0, notFound: 0 }

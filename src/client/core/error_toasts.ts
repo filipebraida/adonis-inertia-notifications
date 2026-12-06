@@ -5,10 +5,9 @@ import type { HttpResponseLike, InertiaBindings } from './inertia.js'
 import type { ToastApi } from './toast_store.js'
 
 /**
- * A key of the `errorToasts` option: any HTTP status (403, 419 and 429 have
- * a built-in text; any other, such as `404`, is covered once given an
- * entry), `default` (every server error without an entry of its own, 500
- * and 503 included) or `network` (no answer).
+ * A key of the `errorToasts` option: an HTTP status (403, 419 and 429 have
+ * built-in texts), `default` (server errors without an entry) or `network`
+ * (no answer).
  */
 export type ErrorToastKey = 403 | 419 | 429 | 'network' | 'default' | (number & {})
 
@@ -20,10 +19,9 @@ export interface ErrorToastContent {
 
 /**
  * Toasts for failed requests, in place of Inertia's error dialog. Off by
- * default (`false` or unset); `true` turns them on with the `error_toast_`
- * translations, and an object turns them on with changes: a string (the
- * title) or `{ title, description }` replaces the text of a status or adds
- * one, `false` leaves that status to Inertia.
+ * default; `true` uses the `error_toast_` translations, and an object
+ * overrides per status (a title or `{ title, description }`; `false` leaves
+ * that status to Inertia).
  */
 export type ErrorToastsOption = boolean | ErrorToastMessages
 
@@ -39,7 +37,7 @@ export type ErrorToastMessages = { [status: number]: ErrorToastEntry | undefined
 type Overrides = Exclude<ErrorToastsOption, boolean>
 type BuiltInKey = 403 | 419 | 429 | 'network' | 'default'
 
-/** The translations behind each built-in key; `default` is every server error's (500 and 503 too). */
+/** The translations behind each built-in key. */
 const TEXTS: Record<BuiltInKey, { title: TranslationKey; description?: TranslationKey }> = {
   403: { title: 'error_toast_403' },
   419: { title: 'error_toast_419', description: 'error_toast_419_description' },
@@ -49,11 +47,7 @@ const TEXTS: Record<BuiltInKey, { title: TranslationKey; description?: Translati
 }
 
 interface ShownContent {
-  /**
-   * The toast's stable id, one per text: the translation key for the
-   * built-in texts (500, 503 and other 5xx share one toast), the title
-   * itself for a custom one.
-   */
+  /** Stable id, one per text: the translation key, or the title for a custom one. */
   id: string
   title: string
   description: string | null
@@ -87,13 +81,10 @@ function custom(entry: ErrorToastEntry): ShownContent | null {
 }
 
 /**
- * The toast for a status, or null for a status left to Inertia. As in the
- * reference: the status's own entry wins (`false` included, even where
- * `default` would cover it); otherwise 403, 419 and 429 have their
- * built-in text, and every server error (500 and 503 included) has
- * `default`'s.
- * Anything else (a 404, a bare 409, a 422 the form shows next to its
- * fields) is left to Inertia unless the option names it.
+ * The toast for a status, or null for one left to Inertia. The status's own
+ * entry wins (even `false`); otherwise 403, 419 and 429 use their built-in
+ * text and other 5xx use `default`. Anything else (a 404, a 422 shown by
+ * the form) is left to Inertia.
  */
 function contentOf(status: number | 'network', overrides: Overrides): ShownContent | null {
   const own = entryOf(overrides, status)
@@ -106,17 +97,14 @@ function contentOf(status: number | 'network', overrides: Overrides): ShownConte
 }
 
 /**
- * Shows an error toast when a request through Inertia's http client fails:
- * visits, `useHttp` and the `http` helpers. The inbox's own requests are
- * left out by the bindings; the store exposes their failures in `error`.
+ * Shows an error toast when a request through Inertia's http client fails
+ * (visits, `useHttp`, the `http` helpers). The inbox's own requests are
+ * left out; the store exposes their failures in `error`.
  *
- * As in the reference, showing and cancelling are split: the toast comes
- * from the http client's failure (once per request, visits included), and
- * Inertia's `httpException` router event, fired for visits only, just
- * decides whether the dialog stays away. A visit therefore never toasts twice.
- *
- * Each text has a stable id, so a failure repeated while its toast is open
- * updates that toast instead of stacking another.
+ * The toast comes from the http client's failure, once per request;
+ * Inertia's `httpException` event (visits only) just decides whether the
+ * dialog stays away. Each text has a stable id, so a repeat updates the
+ * open toast.
  */
 export function connectErrorToasts(
   toast: ToastApi,
@@ -129,8 +117,7 @@ export function connectErrorToasts(
 
   /** The toast a response stands for, or null when it is left alone. */
   const forResponse = (res: HttpResponseLike) => {
-    // An Inertia page with an error status is the app's own error page:
-    // Inertia renders it, and cancelling would stop that.
+    // An Inertia page with an error status is the app's own error page.
     if (res.headers['x-inertia']) return null
     return contentOf(res.status, overrides)
   }
@@ -144,15 +131,13 @@ export function connectErrorToasts(
   const offFailure = bindings.onRequestFailure((failure) => {
     const content =
       failure.type === 'network' ? contentOf('network', overrides) : forResponse(failure.response)
-    // Toasts the server sent with the failure (shown from the response
-    // header) take the place of the error toast.
+    // Toasts the server sent with the failure replace the error toast.
     if (content && !(failure.type === 'response' && failure.response.headers[header])) {
       show(content)
     }
   })
 
-  // The dialog stays away for every status the error toasts cover, also
-  // when the server's own toasts took the error toast's place.
+  // The dialog stays away for every status covered, even when server toasts replaced ours.
   const offException = bindings.onHttpException((res) => (forResponse(res) ? false : undefined))
 
   return () => {

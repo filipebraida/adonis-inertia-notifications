@@ -1,25 +1,12 @@
 // Adapted from inertiaui/notifications (js/browserAlerts.ts), MIT, © Protone Media B.V.
 //
-// Where it departs from the reference, on purpose:
-// - an elected tab that goes hidden keeps the lock (as the reference) but
-//   says so on the cross-tab BroadcastChannel; a visible tab of the app that
-//   hears it takes the lock over with `steal`, as a tab that becomes visible
-//   does. So a visible tab holds it whenever one exists (the reference keeps
-//   it in the hidden tab, which then shows a system notification while
-//   another window is in front);
-// - at most one sound per `soundInterval`, measured in the tab on the
-//   monotonic clock and shared by the tabs of the device through
-//   `localStorage` (the reference plays one per arrival);
-// - a system notification closes when its item is read, archived, deleted,
-//   retracted, snoozed or completed, here or elsewhere, and when the alerts
-//   stop; a user switch, or turning the notifications off, drops every
-//   click target;
-// - one instance per window: a second one that turns something on (a
-//   duplicated copy of the package, a hot reload) replaces the first;
-// - the system notification's tag is the item's thread (`pushTagOf`), and
-//   while the push worker is active it is shown through its registration
-//   (decision 6 of Stage 5): it works on Android, and its click goes the
-//   way of a push's (the worker asks a window to open the item's link).
+// Only one tab alerts (a Web Lock held by a visible tab when there is one).
+// Sounds are throttled across the tabs of the device. A system notification
+// closes when its item stops being unread. One instance per window: a second
+// one that turns something on replaces the first. The notification's tag is
+// the item's thread (`pushTagOf`), and with the push worker active it is
+// shown through its registration, so it works on Android and its click goes
+// the way of a push's.
 import { pushTagOf } from '../../push/tag.js'
 import type { InboxItem, InboxPushSettings, RealtimeMessage } from '../../wire.js'
 import { badgeText } from '../ui/badge_text.js'
@@ -33,9 +20,8 @@ import {
 } from './inbox_store.js'
 
 /**
- * What reaches a user who is not looking at the page. Each is off until it
- * is turned on; `configure()` changes them while the page runs, and an
- * option left out keeps its value.
+ * What reaches a user who is not looking at the page. Each is off until
+ * turned on; `configure()` changes them, and an option left out keeps its value.
  */
 export interface AlertsOptions {
   /** The unread count in the tab's title, "(3) Dashboard" (`inbox_title_count`). */
@@ -59,9 +45,8 @@ export interface AlertsOptions {
 
 /**
  * The title a system notification shows instead of the item's under the
- * server's `push.preview: 'generic'` (the shared prop's `push`), or `null`.
- * A server from before `preview` gives `null`; one that says `'generic'`
- * without a title gets the English one.
+ * server's `push.preview: 'generic'`, or `null`. Falls back to the English
+ * title when the server names none.
  */
 export function genericTitleOf(push: InboxPushSettings | null | undefined): string | null {
   if (push?.preview !== 'generic') return null
@@ -74,9 +59,8 @@ export function genericTitleOf(push: InboxPushSettings | null | undefined): stri
 export const ALERTS_LOCK = CROSS_TAB_CHANNEL
 
 /**
- * What an elected tab that goes hidden posts on the cross-tab channel (same
- * name as the lock): a visible tab hearing it takes the election over. It
- * has no `tab` nor `msg`, so the cross-tab relay's reader ignores it.
+ * Posted on the cross-tab channel by an elected tab that goes hidden, so a
+ * visible tab takes over. It has no `tab` or `msg`, so the cross-tab relay ignores it.
  */
 export const ALERTS_HIDDEN_MESSAGE = { type: 'adonis-inertia-notifications:alerts-hidden' } as const
 
@@ -147,9 +131,7 @@ interface SoundFile {
 
 /**
  * The browser the alerts run in. Each entry defaults to the global of the
- * same name, read when it is first needed; `null` is "not available". For
- * tests and for a server render, where `document` is missing and the
- * alerts do nothing.
+ * same name; `null` is "not available" (tests, server render).
  * @internal
  */
 export interface AlertsEnvironment {
@@ -159,10 +141,7 @@ export interface AlertsEnvironment {
   AudioContext?: (new () => ChimeContext) | null
   Audio?: (new (src: string) => SoundFile) | null
   MutationObserver?: typeof MutationObserver | null
-  /**
-   * The window: brought to the front when a system notification is
-   * clicked, and where the one instance of the alerts is marked.
-   */
+  /** Brought to the front on a notification click; also marks the one instance of the alerts. */
   window?: AlertsWindow | null
   /** Where an elected tab that goes hidden tells the other tabs (`ALERTS_HIDDEN_MESSAGE`). */
   BroadcastChannel?: AlertsChannelConstructor | null
@@ -173,16 +152,13 @@ export interface AlertsEnvironment {
   /** The wall clock in ms, shared by the tabs. Defaults to `Date.now()`. */
   wallNow?: () => number
   /**
-   * The push worker's registration while it is active (the push store's):
-   * system notifications are shown through it. Without it, or when it
-   * resolves `undefined`, they are `new Notification(...)`.
+   * The push worker's registration while active: system notifications are
+   * shown through it, else with `new Notification(...)`.
    */
   registration?: () => Promise<AlertsRegistration | undefined>
   /**
-   * The generic title of a push while the server's `push.preview` is
-   * `'generic'` (the shared prop's `push.genericTitle`), else `null`: a
-   * system notification then shows it alone, as the push does, so a locked
-   * screen shows nothing of the item. Read at each arrival.
+   * The generic title while the server's `push.preview` is `'generic'`,
+   * else `null`; a notification then shows it alone, as a push does. Read at each arrival.
    */
   genericTitle?: () => string | null
 }
@@ -228,15 +204,12 @@ interface AlertsChannel {
 type ChannelListener = ((event: { data: unknown }) => void) | null
 
 /**
- * Elects one tab of the browser with a Web Lock. A tab the user looks at
- * takes the lock over (`steal`), the tab it took it from waits again, and a
- * waiting tab follows once the elected one closes. An elected tab that goes
- * hidden keeps the lock and posts `ALERTS_HIDDEN_MESSAGE` on `Channel`; a
- * visible tab that hears it takes over with `steal`. So the holder is a
- * visible tab whenever one exists, and with every tab hidden the last
- * holder keeps it. Without `Channel`, a hidden holder keeps it until a tab
- * becomes visible (the reference's behaviour). Without Web Locks (a site
- * without HTTPS), the visible tab is elected.
+ * Elects one tab with a Web Lock. A tab the user looks at takes the lock
+ * (`steal`) and the previous holder waits again. A holder that goes hidden
+ * keeps it and posts `ALERTS_HIDDEN_MESSAGE` on `Channel`, so a visible tab
+ * takes over: the holder is a visible tab whenever one exists. Without
+ * `Channel`, a hidden holder keeps the lock until a tab becomes visible.
+ * Without Web Locks (no HTTPS), the visible tab is elected.
  */
 export function electTab(
   name: string,
@@ -250,7 +223,6 @@ export function electTab(
 
   let elected = false
   let stopped = false
-  // Lets go of the lock this tab holds or waits for.
   let leave: (() => void) | undefined
   let channel: AlertsChannel | undefined
   try {
@@ -264,7 +236,7 @@ export function electTab(
     try {
       channel?.postMessage(ALERTS_HIDDEN_MESSAGE)
     } catch {
-      // A closed channel: the reference's behaviour, the holder keeps it.
+      // A closed channel: the holder keeps the lock.
     }
   }
 
@@ -283,14 +255,12 @@ export function electTab(
         // A steal cannot be aborted, so a tab that left meanwhile lets go at once.
         if (leave !== attempt) return undefined
         elected = true
-        // Granted while hidden (the page flipped back meanwhile, or every
-        // tab is hidden): a visible tab, if any, should hold it instead.
+        // Granted while hidden: a visible tab, if any, should hold it instead.
         if (page.visibilityState === 'hidden') announceHidden()
         return new Promise<void>((resolve) => (release = resolve))
       })
       .catch(() => {
-        // Another tab took the lock: wait for it again. A tab that left
-        // ignores its own abort.
+        // Another tab took the lock: wait again. A tab that left ignores its own abort.
         if (leave === attempt && !stopped) {
           elected = false
           request(false)
@@ -307,7 +277,6 @@ export function electTab(
     channel.onmessage = ((event) => {
       const data = event?.data as { type?: unknown } | null | undefined
       if (data?.type !== ALERTS_HIDDEN_MESSAGE.type) return
-      // Only a visible tab takes over; a hidden one would not help.
       if (!stopped && page.visibilityState === 'visible' && !elected) request(true)
     }) satisfies ChannelListener
   }
@@ -332,9 +301,8 @@ export function electTab(
 
 /**
  * Asks the user to allow system notifications and resolves with their
- * choice. Browsers only show the prompt after a gesture, so call it from a
- * click handler, never on load. Without the Notification API (a server
- * render, an insecure origin, some mobile browsers) it resolves `'denied'`.
+ * choice. Call it from a click handler: browsers only prompt after a
+ * gesture. Resolves `'denied'` without the Notification API.
  */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
   const Ctor = (globalThis as { Notification?: typeof Notification }).Notification
@@ -385,20 +353,17 @@ const INSTANCE = Symbol.for('adonis-inertia-notifications.alerts')
 /** The `localStorage` key where the tabs of a device keep when a sound last played. */
 export const SOUND_KEY = 'adonis-inertia-notifications:sound'
 
-/** Changes after which a system notification has nothing left to say. */
-// `complete` reads the item too (InboxManager.complete).
+/** Changes after which a system notification has nothing left to say (`complete` reads the item too). */
 const CLOSING_ACTIONS = new Set(['read', 'archive', 'delete', 'retract', 'snooze', 'complete'])
 
 /**
- * The browser alerts of an inbox: the unread count in the tab's title and
- * on the app's icon, and, in the one tab the election picks, a sound and a
- * system notification for each arrival (`inbox.onArrival`, which never
- * fires for a quiet one: a pause, the throttle, `.quiet()`).
+ * The browser alerts of an inbox: the unread count in the tab title and
+ * app icon, and, in the one elected tab, a sound and a system notification
+ * for each arrival (`inbox.onArrival`, which never fires for a quiet one).
  *
- * Everything starts off. Nothing is attached (no store listener, no
- * observer, no lock, no audio) until an option turns on, and turning it off
- * detaches it again. Without a document (a server render) it does nothing.
- * One instance per window: creating one destroys the one before it.
+ * Everything starts off and nothing is attached until an option turns on;
+ * turning it off detaches it. Does nothing without a document. One
+ * instance per window: creating one destroys the previous.
  */
 export function connectBrowserAlerts(
   inbox: InboxApi,
@@ -424,20 +389,17 @@ export function connectBrowserAlerts(
   }
 
   let titleCount = false
-  // The page's own title, and the title written last as the browser reads
-  // it back. A title that differs from the written one was set by the page
-  // (Inertia's <Head>), so it becomes the page's title.
+  // A title that differs from the one written last was set by the page
+  // (Inertia's <Head>), and becomes the page's title.
   let pageTitle = ''
   let intended: string | undefined
   let written: string | undefined
   let observer: MutationObserver | undefined
   let appBadge = false
-  // The count this tab last put on the app's icon.
   let badge: number | undefined
   let desktopNotifications = false
   let sound: boolean | string = false
   let soundInterval = DEFAULT_SOUND_INTERVAL
-  // When this tab last played a sound, on its monotonic clock.
   let lastSound: number | undefined
   let audio: { src: string; file: SoundFile } | undefined
   let chime: ChimeContext | undefined
@@ -446,19 +408,15 @@ export function connectBrowserAlerts(
   let offArrival: (() => void) | undefined
   let offReset: (() => void) | undefined
   let offChanges: (() => void) | undefined
-  // The system notifications on screen, with their item's id.
   const shown = new Map<SystemNotification, string>()
   /** The end (ms) of each announcement shown, by its id; `null` without one. */
   const announcementEnds = new Map<string, number | null>()
-  // Closed by the alerts (the item was read, the user switched): a click
-  // that still comes for one does nothing. Dismissed ones are not stale.
+  // Closed by the alerts: a click that still comes for one does nothing.
   const stale = new WeakSet<SystemNotification>()
-  // The tag each constructed notification was shown with.
   const tags = new WeakMap<SystemNotification, string>()
-  // Bumped on a user switch and on destroy: a notification shown before
-  // opens nothing, even one the browser had already closed (dismissed).
+  // Bumped on a user switch and on destroy: notifications shown before open
+  // nothing, even ones the user had dismissed.
   let generation = 0
-  // Whether this instance marked the window (at the first option turned on).
   let claimed = false
   let destroyed = false
 
@@ -474,8 +432,7 @@ export function connectBrowserAlerts(
             title: pageTitle,
           })
         : pageTitle
-    // Writing the title changes the <head>, which calls this again: only a
-    // new title is written, so the observer and this never loop.
+    // Writing the title triggers the observer: only write a new title to avoid a loop.
     if (changed || title !== intended) {
       intended = title
       if (page.title !== title) page.title = title
@@ -501,8 +458,7 @@ export function connectBrowserAlerts(
     const { ready, counts } = inbox.store.getSnapshot()
     const count = appBadge ? counts.unread : 0
     const navigator = nav()
-    // Until the first page brings the counts, the badge keeps the previous
-    // session's count. Signing out (not ready again) clears what this tab set.
+    // Until the first page brings counts, keep the previous session's badge.
     if (count === badge || (!ready && badge === undefined)) return
     if (typeof navigator?.setAppBadge !== 'function') return
     badge = count
@@ -541,9 +497,8 @@ export function connectBrowserAlerts(
   }
 
   /**
-   * Forgets the notifications this one replaces on screen (same tag): they
-   * are gone, and closing one later (its item read) would close this one in
-   * a browser that keys notifications by tag.
+   * Forgets the notifications this one replaces (same tag): closing one
+   * later would close this one in a browser that keys by tag.
    */
   const forgetReplaced = (tag: string): void => {
     for (const [entry] of shown) {
@@ -581,8 +536,7 @@ export function connectBrowserAlerts(
           })
           .catch(() => {}),
     }
-    // Another user, or the notifications went off, while it was being
-    // shown: the close that ran meanwhile could not see it, so it goes now.
+    // Another user, or alerts off, while it was being shown: the earlier close missed it.
     if (shownIn !== generation || !desktopNotifications) return entry.close()
     forgetReplaced(tag)
     shown.set(entry, item.id)
@@ -591,8 +545,6 @@ export function connectBrowserAlerts(
   const showSystemNotification = (item: InboxItem): void => {
     const Ctor = pick(env.Notification, 'Notification')
     if (typeof Ctor !== 'function' || Ctor.permission !== 'granted') return
-    // The tag is the item's thread: a browser that replaces by tag shows
-    // one per thread, and the push of the same thread replaces it.
     const generic = env.genericTitle?.() ?? null
     const shownOptions: NotificationOptions =
       generic === null
@@ -613,7 +565,7 @@ export function connectBrowserAlerts(
     void env
       .registration()
       .then((registration) => {
-        // Another user, or the notifications went off, while it was looked up.
+        // Another user, or alerts off, while it was looked up.
         if (shownIn !== generation || !desktopNotifications) return
         if (!registration) return fallback()
         return showThrough(registration, item, title, shownOptions).catch(fallback)
@@ -640,8 +592,7 @@ export function connectBrowserAlerts(
     const shownIn = generation
     // Dismissed by the user, or replaced by the browser: no longer on screen.
     notification.addEventListener('close', () => shown.delete(notification))
-    // Like a click on the row: marks it read and visits its url. Some
-    // browsers fire `close` first, so only a stale notification is ignored.
+    // Like a click on the row. Some browsers fire `close` first, so only stale ones are ignored.
     notification.addEventListener('click', () => {
       if (stale.has(notification) || shownIn !== generation) return
       stale.add(notification)
@@ -655,7 +606,6 @@ export function connectBrowserAlerts(
   /** A change seen here or elsewhere: the notifications it settles close. */
   const followChange = (msg: RealtimeMessage): void => {
     if (shown.size === 0) return
-    // Nothing unread any more ("mark all as read" anywhere).
     if (msg.counts.unread === 0) return closeShown()
     if (msg.event === 'arrived') {
       // Moved to the top under a new id, which shows its own.
@@ -751,8 +701,7 @@ export function connectBrowserAlerts(
   }
 
   const playSound = (source: true | string): void => {
-    // Browsers only play sound once the user interacted with the page; a
-    // sound that waited for it would play late.
+    // Browsers only play sound after user interaction; waiting would play late.
     if (nav()?.userActivation?.hasBeenActive === false) return
     if (soundRecently()) return
     const takeBack = markSound()
@@ -776,8 +725,7 @@ export function connectBrowserAlerts(
         announcementEnds.delete(announcementEnds.keys().next().value!)
       }
     }
-    // The holder is a visible tab whenever one exists, so a hidden elected
-    // tab means no tab of the app is visible.
+    // A hidden elected tab means no tab of the app is visible.
     if (desktopNotifications && page.visibilityState === 'hidden') showSystemNotification(item)
     if (sound !== false) playSound(sound)
   }
@@ -795,7 +743,6 @@ export function connectBrowserAlerts(
       offStore = undefined
     }
 
-    // The tab takes part in the election while an alert only one tab gives is on.
     const alerting = desktopNotifications || sound !== false
     if (alerting && !election) {
       election = electTab(
@@ -816,14 +763,11 @@ export function connectBrowserAlerts(
       offArrival?.()
       offReset?.()
       offArrival = offReset = undefined
-      // The reset listener is gone, so a later user switch cannot bump the
-      // guard: every notification shown so far, dismissed ones included,
-      // opens nothing from now on.
+      // The reset listener is gone, so bump the guard here.
       generation++
       closeShown()
     }
 
-    // The notifications on screen follow their items.
     if (desktopNotifications && !offChanges) {
       const offLocal = inbox.onChange(followChange)
       const offRemote = inbox.onReceive(followChange)
@@ -836,16 +780,14 @@ export function connectBrowserAlerts(
     } else if (!desktopNotifications && offChanges) {
       offChanges()
       offChanges = undefined
-      // Turning them off invalidates every click target shown so far.
       generation++
       closeShown()
     }
   }
 
-  // A second copy on this window (a duplicated package, a hot reload)
-  // replaces the first: two would take each other's count for the page's
-  // title and grow it without end. Only once something turns on: an
-  // instance with every alert off touches nothing, the window included.
+  // A second copy on this window replaces the first: two would take each
+  // other's count for the page title and grow it forever. Only once an
+  // option turns on, so an idle instance touches nothing.
   const claim = (): void => {
     if (claimed || !win) return
     claimed = true

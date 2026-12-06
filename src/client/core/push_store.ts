@@ -1,26 +1,12 @@
 // Adapted from inertiaui/notifications (js/push.ts), MIT, © Protone Media B.V.
 //
-// Where it departs from the reference, on purpose:
-// - the page never subscribes a device by itself: only `enable()` (a click)
-//   and the rotated VAPID key of a device the server knows do. A browser
-//   that lost its subscription shows off (the reference subscribes it again);
-// - each page re-saves any subscription the browser holds with
-//   `refresh: true`, and releases it (`POST /push/release`, then the
-//   browser's `unsubscribe()`) only when THAT answer says the server does
-//   not know it as this user's (decision 13 of Stage 5): never on the shared
-//   prop alone, which a page rendered before a subscribe committed, or read
-//   from a lagging replica, can get wrong;
-// - every subscribe, refresh, unsubscribe and release runs under one
-//   cross-tab Web Lock (`PUSH_LOCK`), held until the server answered, so two
-//   tabs never interleave them;
-// - pushes close by the item's id in their data, through the thread's tag
-//   (decision 12: one tag per thread, so another item of the thread may
-//   show under it);
-// - a clicked push opens through the inbox when it knows the item (the
-//   same visit as `open(item)`, right for a link to another site), else
-//   through its link (the package's `open` route) with Inertia;
-// - with no `push` in the shared prop nothing is read, registered, locked
-//   or listened to.
+// The page never subscribes a device by itself: only `enable()` (a click)
+// and a VAPID key rotation on a device the server knows do. Each page
+// re-saves the browser's subscription with `refresh: true` and releases it
+// only when that answer says the server does not know it as this user's,
+// never on the shared prop alone, which can be stale. Every write runs under
+// one cross-tab Web Lock (`PUSH_LOCK`). With no `push` in the shared prop
+// nothing is read, registered, locked or listened to.
 import { pushTagOf } from '../../push/tag.js'
 import { isSafeUrl } from '../../url_rule.js'
 import { PUSH_KEY_CHANGED } from '../../wire.js'
@@ -78,16 +64,13 @@ export interface PushState {
   busy: boolean
   /** Why push cannot turn on here, or why the last request failed; `null` when nothing is in the way. */
   reason: PushReason | null
-  /** The request that runs, or the last one when it failed (its retry runs the same action); `null` once it succeeded. */
+  /** The request that runs, or the last one when it failed; `null` once it succeeded. */
   request: PushRequestState | null
-  /**
-   * The user's devices, the most recently active first, once `loadDevices()`
-   * loaded them; `null` before. One `removeDevice()` removes leaves at once.
-   */
+  /** The user's devices, most recently active first, once `loadDevices()` ran; `null` before. */
   devices: readonly PushDevice[] | null
 }
 
-/** The state before anything is known, and while the app sends no pushes (and on the server). */
+/** The state before anything is known, while the app sends no pushes, and on the server. */
 export const INITIAL_PUSH: PushState = Object.freeze({
   available: false,
   supported: false,
@@ -210,10 +193,9 @@ export interface PushStore {
   /** What a server render (and the hydration) shows: `INITIAL_PUSH`. */
   getServerSnapshot(): PushState
   /**
-   * Turns push on for this device: asks for the permission (first, while
-   * the click still counts as a user gesture), registers the worker in its
-   * own scope, subscribes with the app's key and saves the subscription,
-   * undoing it when saving fails. Call it from a click handler.
+   * Turns push on for this device: asks for permission, registers the
+   * worker, subscribes with the app's key and saves the subscription,
+   * undoing it if saving fails. Call it from a click handler.
    */
   enable(): Promise<void>
   /** Turns push off for this device: the server first, then the browser, so a failure leaves it on. */
@@ -221,12 +203,12 @@ export interface PushStore {
   /** Loads the user's devices into `devices` (when a list of them shows). */
   loadDevices(): Promise<void>
   /**
-   * Removes another device of the user, which leaves `devices` at once and
-   * comes back (with the store's `onFailure`) when the server refuses. Use
-   * `disable()` for this device.
+   * Removes another device of the user: it leaves `devices` at once and
+   * comes back (calling `onFailure`) if the server refuses. Use `disable()`
+   * for this device.
    */
   removeDevice(id: string): Promise<void>
-  /** Forgets everything, and every answer on its way: the user changed. */
+  /** Forgets everything and any answer in flight: the user changed. */
   reset(): void
   /**
    * The shared prop's `push` of a new page, after the inbox took the prop.
@@ -234,8 +216,8 @@ export interface PushStore {
    */
   hydrate(settings: InboxPushSettings | null | undefined, opts?: { stale?: boolean }): void
   /**
-   * The registration of the push worker when it is active, for the alerts
-   * to show their system notifications through (decision 6 of Stage 5).
+   * The push worker's registration when active, for the alerts to show
+   * notifications through.
    * @internal
    */
   registration(): Promise<PushRegistration | undefined>
@@ -251,9 +233,9 @@ export interface PushStoreOptions {
   inbox: InboxApi
   /** What a clicked push visits through. */
   bindings?: InertiaBindings | null
-  /** Whether the toast of this item is open: in a tab in front, its push closes. */
+  /** Whether this item's toast is open; in a tab in front, its push closes. */
   seesToast?: (id: string) => boolean
-  /** A device could not be removed (and came back): the error toast. */
+  /** A device could not be removed and came back. */
   onFailure?: (error: unknown) => void
   env?: PushEnvironment
   /** See `PUSH_ACTIVATION_TIMEOUT`; tests pass a shorter one. @internal */
@@ -324,9 +306,9 @@ function base64Url(bytes: Uint8Array): string {
 }
 
 /**
- * What `POST /push/subscribe` takes, from the browser's subscription: with
- * the key it was made with when the browser tells it, so the server stores
- * that key (and answers a key it no longer signs with by a 409).
+ * What `POST /push/subscribe` takes: the browser's subscription with the key
+ * it was made with, when known, so the server stores it (and answers a
+ * stale key with a 409).
  */
 function subscriptionBody(subscription: PushSubscriptionLike): PushSubscribeRequest {
   const json = subscription.toJSON()
@@ -339,11 +321,7 @@ function subscriptionBody(subscription: PushSubscriptionLike): PushSubscribeRequ
   }
 }
 
-/**
- * The server's current key when it refused a subscription made with an
- * older one (409 `vapid-key-changed`), else `undefined`: any other error,
- * a 409 of a proxy, a body without a usable key.
- */
+/** The server's current key when it refused an older one (409 `vapid-key-changed`), else `undefined`. */
 function changedKeyOf(error: unknown): string | undefined {
   if (!(error instanceof InboxHttpError) || error.status !== 409) return undefined
   const body = error.body
@@ -357,10 +335,9 @@ function changedKeyOf(error: unknown): string | undefined {
 }
 
 /**
- * How long a newly registered worker may take to become active, in ms,
- * before turning push on fails (with its retry): it waits inside the
- * cross-tab lock, which a worker stuck in `installing` would otherwise hold
- * for good.
+ * How long a newly registered worker may take to activate, in ms, before
+ * turning push on fails. It waits inside the cross-tab lock, which a worker
+ * stuck in `installing` would otherwise hold forever.
  */
 export const PUSH_ACTIVATION_TIMEOUT = 10_000
 
@@ -392,10 +369,9 @@ function activated(registration: PushRegistration, timeout: number): Promise<Pus
 }
 
 /**
- * The `subscribed` of a well-formed answer of the push routes, or
- * `undefined` for anything else: a body that is not JSON (a login page a
- * redirect led to, a proxy's page), an empty one (204), a missing or
- * non-boolean field. Only a boolean decides anything destructive.
+ * The `subscribed` of a well-formed push answer, or `undefined` for
+ * anything else (a login page, a proxy's page, an empty body). Only a
+ * boolean decides anything destructive.
  */
 function subscribedOf(answer: unknown): boolean | undefined {
   return isRecord(answer) && typeof answer.subscribed === 'boolean' ? answer.subscribed : undefined
@@ -417,9 +393,9 @@ function pick<T>(given: T | null | undefined, name: string): T | undefined {
 let defaultEnvironment: PushEnvironment | null = null
 
 /**
- * Makes the push stores created from now on (`initNotifications`) run in
- * this browser instead of the globals; `null` goes back to the globals.
- * @internal For tests: not exported from the entries.
+ * Makes push stores created from now on run in this browser instead of the
+ * globals; `null` restores them.
+ * @internal For tests.
  */
 export function setPushEnvironment(env: PushEnvironment | null): void {
   defaultEnvironment = env
@@ -433,42 +409,37 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   const page = () => pick(env.document, 'document')
   const notifications = () => pick(env.Notification, 'Notification')
 
-  // Moves when the user changes (or push goes off), so answers for the
-  // previous one change nothing and send nothing more.
+  // Moves when the user changes or push goes off, so stale answers do nothing.
   let generation = 0
   let settings: HeldSettings | null = null
-  // The last person's settings, kept across pages without push (a page
-  // from history, a sign-out): the next person's page compares with it.
+  // The last person's settings, kept across pages without push so the next
+  // person's page can compare with it.
   let lastKnown: HeldSettings | null = null
-  // The current key the server told this page (a 409 `vapid-key-changed`),
-  // over the prop's key it replaced: used instead of it until a page brings
-  // another key (the next page after the deploy brings the told one).
+  // The current key the server told this page (409 `vapid-key-changed`),
+  // used over the prop's key until a page brings another.
   let told409: { over: string; key: string } | null = null
-  // The inbox switched (another identity) since the last page: with a
-  // server too old to send the person's key, that is all there is to go by.
+  // The inbox switched identity since the last page; all there is to go by
+  // with a server too old to send the person's key.
   let inboxSwitched = false
   let environment: PushReason | null = null
   let permission: NotificationPermission = 'default'
   // Whether this device receives pushes. A page's prop changes it only when
-  // the server's answer changes (`told`), so what this page found out is not
-  // undone by a page rendered before it.
+  // the server's answer (`told`) changes, so an older page cannot undo it.
   let subscribed = false
   let told: boolean | undefined
   let request: PushRequestState | null = null
   // This page checked the subscription for the signed-in user.
   let checked = false
-  // Without Web Locks, the writes of this tab still run one at a time.
+  // Without Web Locks, this tab's writes still run one at a time.
   let queue: Promise<unknown> = Promise.resolve()
-  // The devices as the server listed them, those being removed, and the
-  // list without them; each load and removal counts up, so an older list
-  // never replaces a newer one.
+  // The devices as listed, those being removed, and the list without them.
+  // The version makes an older list never replace a newer one.
   let devices: readonly PushDevice[] | null = null
   const removing = new Set<string>()
   let shownDevices: readonly PushDevice[] | null = null
   let devicesVersion = 0
   let snapshot: PushState = INITIAL_PUSH
   const listeners = new Set<() => void>()
-  // What `attach` hooked up, undone by `detach`.
   let attached = false
   let detachers: Array<() => void> = []
   let destroyed = false
@@ -518,8 +489,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
       (agent.includes('Macintosh') && (n?.maxTouchPoints ?? 0) > 1)
     const standalone =
       n?.standalone === true || w.matchMedia?.('(display-mode: standalone)').matches === true
-    // Adding to the Home Screen gives push only to a web app (a manifest):
-    // without one, the icon opens a Safari tab again, so do not ask for it.
+    // Home Screen push needs a web app manifest; without one the icon just opens Safari.
     const found = page()?.querySelector?.('link[rel~="manifest"]')
     const manifest = found !== null && found !== undefined
     return ios && !standalone && manifest ? 'home-screen' : 'unsupported'
@@ -528,10 +498,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   const container = () => nav()?.serviceWorker
   const href = () => win()?.location?.href ?? 'http://localhost/'
   const scriptOf = (target: HeldSettings) => new URL(target.worker, href()).href
-  /** The worker's scope: the folder of its script, which no page of the app is in. */
+  /** The worker's scope: its script's folder, which holds no page of the app. */
   const scopeOf = (target: HeldSettings) => new URL('./', scriptOf(target)).href
 
-  /** The registration of the push worker, without registering it; another scope's (the app's own) does not count. */
+  /** The push worker's registration, without registering it; the app's own worker's does not count. */
   const registrationOf = async (target: HeldSettings): Promise<PushRegistration | undefined> => {
     const scope = scopeOf(target)
     const registration = await container()?.getRegistration(scope)
@@ -549,7 +519,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     return activated(await sw.register(script, { scope: scopeOf(target) }), timeout)
   }
 
-  /** Runs a write of the subscription under the cross-tab lock, held until it settled. */
+  /** Runs a subscription write under the cross-tab lock. */
   const locked = <T>(task: () => Promise<T>): Promise<T> => {
     const locks = nav()?.locks
     if (locks && typeof locks.request === 'function') {
@@ -600,10 +570,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     if (subscribedOf(answer) !== true) throw new Error('The push subscription was not saved.')
   }
 
-  /**
-   * Removes the server's row of an endpoint a key replacement left behind,
-   * once the new subscription is saved; a failure is ignored.
-   */
+  /** Removes the server's row of an endpoint a key replacement left behind; failures are ignored. */
   const removeReplaced = async (endpoint: string | null): Promise<void> => {
     if (endpoint === null) return
     await http.pushUnsubscribe(endpoint).catch(() => {})
@@ -629,18 +596,15 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     }
   }
 
-  // Loads the list again after this device turned push on or off, while it shows.
   const reloadDevices = (): void => {
     if (devices !== null) void loadDevices()
   }
 
   /**
-   * The check of each page, once the user allowed notifications: the
-   * subscription the browser holds is re-saved with `refresh`. The server
-   * answers whether it knows it as this user's device; only that answer
-   * releases it (another user's, or one whose cookie was lost, or a device
-   * removed from elsewhere). A device the server knows whose subscription
-   * has an older key gets a new one. Nothing is ever subscribed otherwise.
+   * The check of each page once notifications are allowed: re-saves the
+   * browser's subscription with `refresh`. Only the server's answer that it
+   * does not know it as this user's releases it. A known device with an
+   * older key gets a new subscription. Nothing is subscribed otherwise.
    */
   const check = (): void => {
     if (checked || settings === null || environment !== null || permission !== 'granted') return
@@ -651,7 +615,6 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     void (async () => {
       const registration = await registrationOf(target).catch(() => undefined)
       if (current !== generation) return
-      // A browser that never turned push on has no worker, and gets none.
       if (!registration) {
         if (subscribed) {
           subscribed = false
@@ -659,7 +622,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
         }
         return
       }
-      // A newer version of the worker reaches the device; its subscription stays.
+      // A newer worker version reaches the device; the subscription stays.
       const script = scriptOf(target)
       if (registration.active && registration.active.scriptURL !== script) {
         void container()
@@ -671,39 +634,34 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
         const subscription = await registration.pushManager.getSubscription().catch(() => null)
         if (current !== generation) return
         if (!subscription) {
-          // The device the server may know has no subscription that works.
           subscribed = false
           emit()
           return
         }
         let known: boolean | undefined
-        // The key to subscribe with again: the page's, or the server's when
-        // it refused a key it no longer signs with (a page rendered before
-        // the keys changed has the old one in its prop).
+        // The key to resubscribe with: the page's, or the server's when it
+        // refused a stale key (the prop may predate the rotation).
         let replaceWith = key
         try {
           known = subscribedOf(
             await http.pushSubscribe({ ...subscriptionBody(subscription), refresh: true })
           )
         } catch (error) {
-          // No answer, or an error status: not knowing is not "unknown".
+          // No answer or an error status leaves the device as it is.
           const changed = changedKeyOf(error)
           if (changed === undefined) return
-          // A device the server knows (it releases one it does not first),
-          // made with a key from before the rotation.
+          // The 409 only happens for a device the server knows, made with a pre-rotation key.
           known = true
           if (current !== generation) return
           learnKey(target, changed)
           replaceWith = base64UrlBytes(changed)
         }
-        // Only a well-formed answer decides: anything else (a login page a
-        // redirect led to, an empty body) leaves the device as the prop says.
+        // Only a well-formed answer decides.
         if (known === undefined || current !== generation) return
         if (!known) {
           await http.pushRelease(subscription.endpoint).catch(() => {})
           await subscription.unsubscribe().catch(() => {})
-          // What shows on screen came from a subscription that is not this
-          // user's (the previous user of a shared computer): it all goes.
+          // Notifications on screen are not this user's (shared computer): close them all.
           await closeAll(target)
           if (current === generation) {
             subscribed = false
@@ -717,27 +675,23 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           emit()
           return
         }
-        // The app rotated its keys: this device, which the server knows,
-        // gets a subscription of the new key without asking. The server's
-        // device and the cookie stay until the new one is saved (which
-        // replaces the old row through the cookie), so a save that fails
-        // turns nothing off: it shows failed, and its retry saves the
-        // subscription the browser now holds, without asking again. The
-        // old subscription cannot be restored once replaced: a browser
-        // holds one subscription per worker, and a new key needs a new one.
+        // The app rotated its keys: resubscribe this known device with the
+        // new key, without asking. The server's device and cookie stay until
+        // the new one is saved, so a failed save turns nothing off; a retry
+        // saves the subscription the browser now holds. The old one cannot
+        // be restored (one subscription per worker).
         try {
           await subscription.unsubscribe()
           await save(current, await subscribeBrowser(registration, replaceWith))
           if (current !== generation) return
-          // The old endpoint's row goes once the new one is saved (without
-          // a device cookie nothing else replaces it); a failure is left to
-          // the sender, which skips it as "another VAPID key".
+          // Without a device cookie nothing else replaces the old row; if
+          // this fails the sender skips it as "another VAPID key".
           await removeReplaced(subscription.endpoint)
           subscribed = true
         } catch (error) {
           if (current !== generation) return
           subscribed = false
-          // Unless a click is running: its request tells what happened.
+          // Unless a click is running, whose request tells what happened.
           request ??= { action: 'subscribe', status: failureOf(error) }
         }
         emit()
@@ -753,7 +707,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     check()
   }
 
-  /** Closes the shown pushes of these items: by their thread's tag when the inbox lists them, else among all. */
+  /** Closes the shown pushes of these items: by thread tag when the inbox lists them, else among all. */
   const closeItems = async (ids: readonly string[]): Promise<void> => {
     if (ids.length === 0 || settings === null || environment !== null) return
     try {
@@ -784,7 +738,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     }
   }
 
-  /** Closes every notification of the registration: one without an item (the test push) too. */
+  /** Closes every notification of the registration, the test push included. */
   const closeAll = async (target: HeldSettings | null): Promise<void> => {
     if (target === null || environment !== null) return
     try {
@@ -811,10 +765,9 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     }
   }
 
-  /** A change here or elsewhere: the pushes of the items it settles close. */
+  /** A change here or elsewhere closes the pushes of the items it settles. */
   const follow = (msg: RealtimeMessage): void => {
     if (msg.event === 'arrived') {
-      // Moved to the top under a new id: the old one's push says nothing more.
       if (msg.replaces !== undefined) void closeItems([msg.replaces])
       return
     }
@@ -825,7 +778,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   const seesToast = (id: string): boolean =>
     page()?.visibilityState !== 'hidden' && opts.seesToast?.(id) === true
 
-  /** An arrival whose toast the user sees now: its push (already on screen) closes. */
+  /** An arrival whose toast the user sees closes its push. */
   const arrived = (item: InboxItem): void => {
     if (seesToast(item.id)) void closeTag(pushTagOf(item), item.id)
   }
@@ -848,19 +801,16 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     if (id !== undefined && !known) known = await fetchInboxItem(inbox, id).catch(() => null)
     if (current !== generation) known = null
     if (known) return inbox.open(known)
-    // The `open` route; it answers a visit to another origin with a 409
-    // and `X-Inertia-Location`, which Inertia follows.
+    // The `open` route answers another origin with a 409 and `X-Inertia-Location`, which Inertia
+    // follows.
     if (opts.bindings) opts.bindings.visit(link, {})
     else win()?.location?.assign?.(link)
   }
 
-  // The worker's messages: a push it showed (closed when its toast is seen)
-  // and a click it asks this window to open.
   /**
-   * Whether a message comes from our worker: its `source` is a service
-   * worker whose script is the page's `worker` url, ignoring the `?v=`
-   * version (an older or newer copy of ours is still ours). The app's own
-   * worker, or a message without a source, is not.
+   * Whether a message comes from our worker: its `source`'s script is the
+   * page's `worker` url, ignoring the `?v=` version. The app's own worker,
+   * or a message without a source, is not.
    */
   const fromOurWorker = (source: unknown): boolean => {
     if (settings === null || !isRecord(source) || typeof source.scriptURL !== 'string') return false
@@ -877,7 +827,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     }
   }
 
-  /** Whether the message's origin is the page's: a worker's message carries its own, which ours shares. */
+  /** Whether the message's origin is the page's. */
   const ofThisOrigin = (event: MessageEvent): boolean => {
     try {
       return event.origin === new URL(href()).origin
@@ -886,15 +836,12 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     }
   }
 
-  // Who may send what. Whether browsers fill `source` for a message of a
-  // worker that does not control the page (ours controls none: its scope
-  // holds no page) is unverified in real browsers. So:
-  // - `shown` can only close a push of our registration whose toast the
-  //   user sees: it is taken from our worker, and also without a source;
-  //   one from another worker (the app's own) is not;
-  // - `visit` navigates: only from our worker, of this origin. When a
-  //   browser leaves `source` null nobody answers, and the worker opens its
-  //   own window after its wait: clicks still work.
+  // Whether browsers fill `source` for a worker that does not control the
+  // page (ours controls none) is unverified, so:
+  // - `shown` only closes a push of our registration, so it is accepted
+  //   from our worker or without a source, not from another worker;
+  // - `visit` navigates, so only from our worker and this origin. With a
+  //   null `source` nobody answers and the worker opens its own window.
   const onMessage = (event: MessageEvent): void => {
     const data: unknown = event.data
     if (!isRecord(data)) return
@@ -908,8 +855,6 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
       return
     }
     if (data.type !== PUSH_VISIT_MESSAGE || !fromOurWorker(source) || !ofThisOrigin(event)) return
-    // Only a link of this origin: the worker opens its fallback itself
-    // when nobody answers.
     const link =
       typeof data.url === 'string' && isSafeUrl(data.url) && sameOrigin(data.url)
         ? data.url
@@ -921,7 +866,6 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
 
   const reset = (): void => {
     if (destroyed) return
-    // Another person (or none): the previous one's notifications leave the screen.
     if (settings !== null) void closeAll(settings)
     generation++
     settings = null
@@ -937,12 +881,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
   }
 
   /**
-   * The inbox changed hands: another identity, which is per owner AND
-   * tenant, or a sign-out. Devices and pushes are the person's (decision 10
-   * of Stage 5), so a tenant switch of the same person changes nothing
-   * here: the next page's `push.owner` (the person's opaque key) tells, in
-   * `hydrate`. A server too old to send it leaves only the identity to go
-   * by: everything resets now, as before.
+   * The inbox changed hands (another owner or tenant, or a sign-out).
+   * Devices belong to the person, so a tenant switch changes nothing: the
+   * next page's `push.owner` decides in `hydrate`. Without that key
+   * (older server) everything resets now.
    */
   const onInboxSwitch = (): void => {
     inboxSwitched = true
@@ -964,9 +906,7 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
     const sw = container()!
     sw.addEventListener('message', onMessage)
     detachers.push(() => sw.removeEventListener('message', onMessage))
-    // Messages posted while the page loaded wait for this.
     sw.startMessages?.()
-    // The user may allow notifications in the site settings while the page shows.
     let gone = false
     detachers.push(() => (gone = true))
     nav()
@@ -1005,11 +945,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
       const current = generation
       const target = settings
       const key = keyOf(target)
-      // Turning push on checks the subscription: the page does not again.
       checked = true
       request = { action: 'subscribe', status: 'pending' }
       emit()
-      // Before anything else, while the click still counts as a user gesture.
+      // First, while the click still counts as a user gesture.
       const api = notifications()
       permission =
         api?.permission === 'default' && typeof api.requestPermission === 'function'
@@ -1030,12 +969,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           if (current !== generation) throw STALE
           const registration = await install(target)
           let subscription = await registration.pushManager.getSubscription()
-          // The endpoint of a subscription of this user replaced by this click.
           let replaced: string | null = null
           if (subscription && !madeWith(subscription, key)) {
-            // A subscription of an older key is replaced in the browser
-            // only: the server's device goes when the new one is saved
-            // (through the device cookie), never on a retry's guess.
+            // Replaced in the browser only; the server's device goes when
+            // the new one is saved.
             if (current !== generation) throw STALE
             replaced = subscription.endpoint
             await subscription.unsubscribe()
@@ -1047,10 +984,8 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
             try {
               await save(current, subscription)
             } catch (error) {
-              // A page rendered before the app rotated its keys subscribed
-              // with the old one: the server's 409 carries the current key,
-              // used as the check of each page uses it. Once: a second
-              // failure is the click's failure.
+              // The page predates a key rotation: retry once with the key
+              // from the 409; a second failure is the click's.
               const changed = changedKeyOf(error)
               if (changed === undefined) throw error
               if (current !== generation) throw STALE
@@ -1061,11 +996,10 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
               await save(current, subscription)
             }
           } catch (error) {
-            // The browser and the server agree: what this click made goes.
+            // Keep browser and server in agreement: drop what this click made.
             await made?.unsubscribe().catch(() => {})
             throw error
           }
-          // Saved: the replaced subscription's row goes (see `check`).
           if (current === generation && replaced !== subscription.endpoint) {
             await removeReplaced(replaced)
           }
@@ -1095,8 +1029,8 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
           const subscription = (await registration?.pushManager.getSubscription()) ?? null
           if (!subscription) return
           if (current !== generation) throw STALE
-          // The server forgets it first: a request that fails, or any answer
-          // but `{ subscribed: false }`, leaves the device on.
+          // The server first: a failure or any answer but `{ subscribed: false }` leaves the device
+          // on.
           if (
             subscribedOf(await http.pushUnsubscribe(subscription.endpoint, { current: true })) !==
             false
@@ -1145,10 +1079,8 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
       inboxSwitched = false
       if (next === null) {
         if (settings !== null || attached) {
-          // Push left the prop (a sign-out): the person's pushes on screen
-          // leave it too. A page from history is no word of the server's.
+          // Push left the prop (a sign-out); a page from history is no word of the server's.
           if (settings !== null && !hydrateOpts?.stale) void closeAll(settings)
-          // Push went off: what runs for it changes nothing any more.
           generation++
           settings = null
           subscribed = false
@@ -1162,9 +1094,8 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
         emit()
         return
       }
-      // Another person: the previous one's state, answers and pushes go.
-      // Both keys known decide; with one missing (a server upgraded or
-      // downgraded between two pages), whether the inbox switched does.
+      // Another person: drop the previous one's state, answers and pushes.
+      // With either key missing (server upgraded or downgraded), the inbox switch decides.
       if (settings !== null) {
         const other =
           settings.owner !== undefined && next.owner !== undefined
@@ -1176,16 +1107,14 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
         next.owner !== undefined &&
         lastKnown.owner !== next.owner
       ) {
-        // The last person was seen before pages without push (from
-        // history, say): their pushes leave the screen now.
+        // Seen before pages without push (e.g. from history).
         void closeAll(lastKnown)
         reset()
       }
       if (lastKnown?.owner !== next.owner) told409 = null
       settings = lastKnown = next
       attach()
-      // A page from history (or a prefetch) was rendered some time ago: its
-      // mark is older than what this page found out.
+      // A history or prefetched page may predate what this page found out.
       if (!hydrateOpts?.stale && next.subscribed !== told) subscribed = told = next.subscribed
       permission = readPermission()
       emit()

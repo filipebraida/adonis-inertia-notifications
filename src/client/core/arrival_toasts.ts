@@ -1,4 +1,5 @@
-// Adapted from inertiaui/notifications (js/realtime.ts arrivalToast/toastContent, js/toast.ts showArrival, syncArrivalToasts, toastCompleter, markToastRead), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/realtime.ts arrivalToast/toastContent, js/toast.ts
+// showArrival, syncArrivalToasts, toastCompleter, markToastRead), MIT, © Protone Media B.V.
 import type { InboxItem, RealtimeMessage } from '../../wire.js'
 import { trans } from '../ui/translations.js'
 import {
@@ -22,17 +23,15 @@ import {
 } from './toast_store.js'
 
 /**
- * Which notifications that arrive in real time show a toast: those whose
- * message asked for one with `.toast(type)` (`'requested'`), every unread
- * one (`'all'`, as a `default` toast when none was asked for), or none.
+ * Which real-time arrivals show a toast: those that asked for one with
+ * `.toast(type)` (`'requested'`), every unread one (`'all'`), or none.
  */
 export type ArrivalToastsOption = 'requested' | 'all' | 'none'
 
 /**
- * The text, image and actions of an item's toast, also for an open toast
- * whose notification was edited: the item's actions, or a "View" link to
- * its url. What running them does to the item (read, completed, locked) is
- * added when they run (`connectArrivalToasts`).
+ * The text, image and actions of an item's toast: the item's actions, or a
+ * "View" link to its url. Used also to refresh a toast whose notification
+ * was edited.
  */
 export function arrivalToastContent(item: InboxItem): ToastUpdate & { title: string } {
   const href = itemHref(item)
@@ -60,11 +59,9 @@ export function arrivalToastContent(item: InboxItem): ToastUpdate & { title: str
 
 /**
  * The toast of an arriving item, or `undefined` for none. Its id is the
- * item's id, given explicitly: a toast the server flashed for the same
- * notification with that id (`ctx.toast(...).id(notification.id)`) is the
- * same toast, not a second one. An announcement never has one, whatever the
- * mode (decision 6 of Stage 7; the reference's `js/realtime.ts`): it is in
- * the center, and its alerts still play.
+ * item's id, so a server toast flashed with that id
+ * (`ctx.toast(...).id(notification.id)`) is the same toast. An
+ * announcement never has one.
  */
 export function arrivalToast(
   item: InboxItem,
@@ -86,11 +83,10 @@ interface PanelTracker {
 const trackers = new WeakMap<InboxApi, PanelTracker>()
 
 /**
- * Tells the arrival toasts of this inbox that a panel showing its items is
- * open: the arrival toasts on screen close (except one whose action still
- * runs), and no new one shows until every panel that called it released it.
- * Returns the release, safe to call more than once. Does nothing for an
- * inbox without arrival toasts (no client, or one destroyed).
+ * Tells the arrival toasts that a panel showing the inbox's items is open:
+ * the toasts on screen close (except one whose action still runs) and no
+ * new one shows until every panel released it. Returns the release, safe to
+ * call more than once; a no-op for an inbox without arrival toasts.
  */
 export function openPanel(inbox: InboxApi): () => void {
   return trackers.get(inbox)?.open() ?? (() => {})
@@ -98,24 +94,17 @@ export function openPanel(inbox: InboxApi): () => void {
 
 /**
  * Shows a toast for each item `inbox.onArrival` announces, following
- * `mode()` (read at each arrival, so `configure()` can change it), and keeps
- * it in step with its notification: closed when the notification is deleted
- * or retracted (here or elsewhere) or moves to the top under a new id (the
- * new id's arrival shows it again), refreshed when it is edited, and every
- * one closed when the inbox becomes someone else's. Reading or archiving
- * the notification leaves its toast open, as in the reference.
+ * `mode()` (read at each arrival), and keeps it in step with its
+ * notification: closed when it is deleted, retracted or moves under a new
+ * id, refreshed when edited, and all closed when the inbox becomes someone
+ * else's. Reading or archiving leaves the toast open.
  *
- * A toast the server sent with an explicit id that is the id of an item a
- * list shows (`ctx.toast(...).id(notification.id)`) is that notification's
- * toast too: the reference tells them by an id prefix, which our wire does
- * not have, so only ids the inbox already lists count (nothing is fetched
- * for an arbitrary id).
+ * A server toast whose id is that of an item the inbox already lists is
+ * that notification's toast too.
  *
- * Running an action of such a toast marks the item read and holds the
- * item's lock (`pendingActions`, the one the panel's rows use) until it
- * settled, so the row and the toast never run it twice; an action that
- * declares a `result` completes the item once it succeeded. A modified
- * click left to the browser marks it read and completes it. Returns the
+ * Running an action of such a toast marks the item read and holds its lock
+ * (`pendingActions`, shared with the panel's rows) until it settles; an
+ * action with a `result` completes the item once it succeeded. Returns the
  * disposer.
  */
 export function connectArrivalToasts(
@@ -124,13 +113,10 @@ export function connectArrivalToasts(
   mode: () => ArrivalToastsOption
 ): () => void {
   let panels = 0
-  // Whose inbox it is: a run that settles after another user signed in (or
-  // a logout) must not act on the next one's inbox.
+  // A run that settles after another user signed in must not act on their inbox.
   let generation = 0
-  // The notification toasts this module follows, by id: shown for an
-  // arrival, found already open for one, or adopted from the server. `view`
-  // is the "View" link of an item without actions (not one of its actions);
-  // `item` the copy it was made from, when no list shows it at click time.
+  // The toasts followed, by id. `view`: the toast has the fallback "View"
+  // link, not item actions. `item`: the copy to use if no list shows it at click time.
   const shown = new Map<string, { view: boolean; item: InboxItem }>()
 
   const openToast = (id: string) =>
@@ -146,8 +132,7 @@ export function connectArrivalToasts(
     if (!content) return
     const open = openToast(item.id)
     const entry = { view: item.actions.length === 0, item }
-    // The server flashed this notification's toast during the user's own
-    // request: it stays as it is.
+    // The server already flashed this toast during the user's request.
     if (
       open &&
       open.title === content.title &&
@@ -158,17 +143,14 @@ export function connectArrivalToasts(
       sync()
       return
     }
-    // An open panel already shows the item, and a new toast would cover it.
-    // An open toast with other content belongs to the message this one
-    // replaced (`key()`): it takes the new content even then, as in the
-    // reference.
+    // An open panel already shows the item. Exception: an open toast with
+    // other content belongs to a message this one replaced (`key()`).
     if (!open && panels > 0) return
     shown.set(item.id, entry)
     toast.show(content.title, content.options)
   })
 
-  // A server toast for an item a list shows is followed like an arrival's;
-  // while a panel is open it would cover the panel, which lists the item.
+  // A server toast for a listed item is followed like an arrival's, unless a panel is open.
   const stopServer = onServerToast(toast, (id) => {
     const listed = listedItem(inbox, id)
     if (!listed) return
@@ -185,8 +167,7 @@ export function connectArrivalToasts(
     if (!entry) return undefined
     const id = open.id
     const action = open.actions[index]
-    // Only the item's own action at that index completes or locks it: an
-    // adopted server toast may carry other actions (marking read is fine).
+    // An adopted server toast may carry other actions; only the item's own completes or locks it.
     const own = (listedItem(inbox, id) ?? entry.item).actions[index]
     const matches =
       !entry.view &&
@@ -209,8 +190,7 @@ export function connectArrivalToasts(
         ? undefined
         : () =>
             (saving ??=
-              // Checked right before: the row (or another tab) may have
-              // completed it meanwhile.
+              // The row or another tab may have completed it meanwhile.
               live() && (current()?.result ?? null) === null
                 ? inbox.complete(id, index)
                 : Promise.resolve())
@@ -223,7 +203,6 @@ export function connectArrivalToasts(
       },
       settle() {
         if (!locks) return
-        // Released once its save settled, as `runItemAction` does.
         void (saving ?? Promise.resolve()).then(
           () => setPendingAction(inbox, id, null),
           () => setPendingAction(inbox, id, null)
@@ -261,17 +240,13 @@ export function connectArrivalToasts(
       })
     }
   }
-  // Remote changes (realtime, another tab), and this tab's own.
   const stopReceive = inbox.onReceive(follow)
   const stopChange = inbox.onChange(follow)
 
-  // A notification that moved to the top under a new id: its old toast
-  // closes as soon as the message comes, as a retracted one's does, and the
-  // new id's arrival shows the toast again. One toast, never two.
+  // The old id's toast closes at once; the new id's arrival shows it again.
   const stopReplace = onInboxReplace(inbox, ({ replaces }) => closeAll([replaces]))
 
-  // A snoozed notification left the inbox: its toast closes at once (an own
-  // snooze before the server answers, or one made elsewhere).
+  // A snoozed notification left the inbox, even before the server answers.
   const stopSnooze = onInboxSnooze(inbox, closeAll)
 
   // Another user's toasts must not stay on screen, nor their runs reach the next inbox.
@@ -280,9 +255,8 @@ export function connectArrivalToasts(
     closeAll([...shown.keys()])
   })
 
-  // The lock of each followed toast's item, shown on the toast (live), and
-  // the ids whose toast closed are forgotten: a later toast reusing the id
-  // (an app's own) is not a notification toast.
+  // Mirrors each item's lock on its toast, and forgets closed toasts so a
+  // later toast reusing the id is not taken for a notification's.
   let syncing = false
   function sync() {
     if (syncing) return
@@ -308,7 +282,7 @@ export function connectArrivalToasts(
   const tracker: PanelTracker = {
     open() {
       panels++
-      // A toast whose action still runs stays, and keeps following its item.
+      // A toast whose action still runs stays.
       for (const id of [...shown.keys()]) {
         const open = openToast(id)
         if (open && open.pendingAction !== null) continue

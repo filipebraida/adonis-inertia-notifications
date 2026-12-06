@@ -33,21 +33,13 @@ export interface InitOptions {
   flashKey?: string
   /** Name of the inbox shared prop. Defaults to 'inbox'. */
   sharedProp?: string
-  /**
-   * Realtime transport; without one (null, false or unset) the inbox
-   * follows page visits (and `poll`).
-   */
+  /** Realtime transport; without one the inbox follows page visits (and `poll`). */
   realtime?: RealtimeAdapter | null | false
-  /**
-   * Counts refresh interval in ms, also usable as a fallback next to
-   * `realtime`. Off when 0, false, null or unset (the default).
-   */
+  /** Counts refresh interval in ms, also usable next to `realtime`. Off by default (0, false, null). */
   poll?: number | false | null
   /**
    * Counts refresh interval in ms while `realtime` reports its connection
-   * down, so the bell keeps moving through an outage the transport does not
-   * recover from. Defaults to 30000; `false` turns it off. Not used when
-   * `poll` is already on.
+   * down. Defaults to 30000; `false` turns it off. Not used when `poll` is on.
    */
   fallbackPoll?: number | false | null
   /** Relays this tab's actions to the other tabs. Defaults to true. */
@@ -58,40 +50,36 @@ export interface InitOptions {
   toasts?: Partial<ToastSettings>
   /**
    * A toast when a request through Inertia's http client fails (403, 419,
-   * 429, 5xx, no answer): visits, where it replaces Inertia's error dialog,
-   * `useHttp` and the `http` helpers. Off by default (in development the
-   * dialog shows the AdonisJS error page); `true` turns it on with the
-   * `error_toast_` translations, an object turns it on with a string per
-   * status replacing its text or `false` leaving it to Inertia. `default`
-   * covers the server errors without a key of their own. 422 never toasts,
-   * nor do the inbox's own requests: the store has `error`.
+   * 429, 5xx, no answer), replacing Inertia's error dialog for visits. Off
+   * by default (in development the dialog shows the AdonisJS error page);
+   * `true` uses the `error_toast_` translations, an object replaces the text
+   * per status (or `false` leaves it to Inertia), with `default` for other
+   * server errors. 422 and the inbox's own requests never toast.
    */
   errorToasts?: ErrorToastsOption
   /**
-   * Which notifications arriving in real time show a toast: `'requested'`
-   * (the default) only those whose message called `.toast(type)`, `'all'`
-   * every unread one (a `default` toast when none was asked for), `'none'`
-   * none. The toast's id is the notification's id, so a toast the server
-   * flashed for it with that id is not shown twice. While the notification
-   * center's panel is open, none shows, and opening it closes them.
+   * Which real-time arrivals show a toast: `'requested'` (the default) only
+   * those that called `.toast(type)`, `'all'` every unread one, `'none'`
+   * none. The toast's id is the notification's id, so a server toast with
+   * that id is not shown twice. None shows while the notification center's
+   * panel is open.
    */
   arrivalToasts?: ArrivalToastsOption
   /**
    * How long an inbox request may wait for its answer, in ms (default
-   * 30000). Past it the request is aborted and fails: an action rolls back
-   * and sets `actionError` (its item's `pendingActions` lock is released),
-   * a load ends in the list's `error`, which a retry loads again.
+   * 30000). Past it the request is aborted: an action rolls back and sets
+   * `actionError`, a load ends in the list's `error`.
    */
   requestTimeout?: number
   /**
    * Browser alerts for a user who is not looking at the page: the unread
-   * count in the tab's title (`titleCount`) and on the installed app's icon
-   * (`appBadge`), and, in one tab of the browser, a sound (`sound`: `true`
-   * for the built-in chime or the URL of a file, at most one per
-   * `soundInterval` ms, default 2000) and a system notification while no tab
-   * is visible (`desktopNotifications`, after `requestNotificationPermission()`
-   * from a click). All off by default; `configure({ alerts })` changes them.
-   * Sound and system notifications need `realtime`.
+   * count in the tab title (`titleCount`) and app icon (`appBadge`), and,
+   * in one tab, a sound (`sound`: `true` for the built-in chime or a file
+   * URL, at most one per `soundInterval` ms, default 2000) and a system
+   * notification while no tab is visible (`desktopNotifications`, after
+   * `requestNotificationPermission()` from a click). All off by default;
+   * sound and system notifications need `realtime`. `configure({ alerts })`
+   * changes them.
    */
   alerts?: AlertsOptions
 }
@@ -109,23 +97,11 @@ export interface RuntimeOptions {
 export interface NotificationsClient {
   inbox: InboxApi
   toast: ToastApi
-  /**
-   * The user's preferences table, loaded from the inbox's routes (which
-   * answer 404 while the app has no `preferences`). Forgotten when the
-   * inbox becomes someone else's.
-   */
+  /** The user's preferences table (404 while the app has no `preferences`). Reset when the inbox changes hands. */
   preferences: PreferencesStore
-  /**
-   * Web push on this device (`usePush()` in React): idle while the page's
-   * inbox prop has no `push`. Forgotten when the inbox becomes someone
-   * else's.
-   */
+  /** Web push on this device (`usePush()` in React); idle while the inbox prop has no `push`. Reset when the inbox changes hands. */
   push: PushStore
-  /**
-   * Changes options without re-creating the client (a Storybook story
-   * switching error toasts on, say). The previous listeners are removed
-   * first, so nothing is registered twice. Ignored after `destroy()`.
-   */
+  /** Changes options without re-creating the client. Ignored after `destroy()`. */
   configure(opts: RuntimeOptions): void
   /**
    * The Inertia bindings the client runs on, used by the bound `runAction`.
@@ -137,13 +113,10 @@ export interface NotificationsClient {
 
 const LOG_PREFIX = '[adonis-inertia-notifications]'
 
-/**
- * One client per page: the stores are what every hook reads, and a second
- * set of Inertia listeners would show each toast twice.
- */
+/** One client per page: a second set of Inertia listeners would show each toast twice. */
 let active: { client: NotificationsClient; opts: InitOptions; warned: boolean } | null = null
 
-/** Who hears that the active client changed (`activeClient`); only mounted components subscribe. */
+/** Listeners of `activeClient`. */
 const clientListeners = new Set<() => void>()
 
 function setActive(next: typeof active) {
@@ -153,11 +126,9 @@ function setActive(next: typeof active) {
 
 /**
  * The client `initNotifications` created (`null` before it ran and after
- * `destroy()`), with a signal when that changes: a component layer that
- * resolves its stores once (Vue's `setup`) follows a client replaced by
- * `destroy()` and a new `initNotifications()` (hot reload). Only browser
- * code subscribes (a mounted component); the server snapshot is always
- * `null`, so a server render never sees a client through it.
+ * `destroy()`), with a change signal so a component layer that resolves its
+ * stores once (Vue's `setup`) follows a client replaced on hot reload. The
+ * server snapshot is always `null`.
  *
  * @internal For the library's framework layers; not exported from
  * `./client`, so its shape may change.
@@ -206,9 +177,8 @@ function sameOptions(a: InitOptions, b: InitOptions) {
 
 /**
  * The prop as the client store reads it: an object with a url, or `null`
- * (logged out). Anything else is left alone rather than fed to the store: a
- * missing prop (a page that does not share it) carries no information,
- * while `null` is a logged-out page and clears the inbox.
+ * (logged out, which clears the inbox). Anything else is `undefined`: a
+ * page that does not share the prop carries no information.
  */
 export function readInboxProp(
   props: Record<string, unknown> | undefined,
@@ -224,12 +194,11 @@ export function readInboxProp(
 
 /**
  * Wires the stores to Inertia, the realtime transport, other tabs and
- * polling. Must run before `createInertiaApp`: Inertia 3 has no getter for
- * the current page, so the first page props only reach listeners that are
- * already subscribed when the initial `navigate` event fires.
+ * polling. Must run before `createInertiaApp`: the first page props only
+ * reach listeners subscribed before the initial `navigate` event.
  *
- * Repeated calls return the existing client (options of later calls are
- * ignored), until `destroy()` clears it.
+ * Repeated calls return the existing client, ignoring later options, until
+ * `destroy()`.
  */
 export function initNotifications(
   bindings: InertiaBindings,
@@ -245,7 +214,7 @@ export function initNotifications(
 
   const flashKey = opts.flashKey ?? 'notifications'
   const sharedProp = opts.sharedProp ?? 'inbox'
-  // `false` is normalized too: `adapter?.uid()` would otherwise call `false.uid`.
+  // Normalizes `false` too, so `adapter?.uid()` stays safe.
   const adapter = opts.realtime || null
   const poll = opts.poll
   const crossTab = opts.crossTab ?? true
@@ -261,8 +230,7 @@ export function initNotifications(
     settings: { ...opts.toasts, limit: opts.toasts?.limit ?? opts.maxToasts },
     bindings,
   })
-  // The base url is read lazily from the store, which gets it from the
-  // shared prop, so `inbox` is only dereferenced once a request is made.
+  // The url is read lazily, so `inbox` is only used once a request is made.
   const http = new InboxHttp(bindings, {
     baseUrl: () => inbox.store.getSnapshot().url,
     uid: () => adapter?.uid() ?? null,
@@ -270,14 +238,12 @@ export function initNotifications(
   })
   const inbox = createInboxApi(http, { bindings })
   const preferences = createPreferencesStore(http, {
-    // No url once destroyed: a table still on screen loads nothing more.
+    // No url once destroyed, so a table still on screen loads nothing.
     url: () => (destroyed ? '' : inbox.store.getSnapshot().url),
     onFailure: preferencesFailureToast(toast),
   })
-  // Idle (nothing read, registered, locked or listened to) until a page's
-  // prop has `push`. Its requests are its own: the inbox aborts its own
-  // when it changes hands, which a tenant switch of the same person does,
-  // and the device is the person's.
+  // Its own http: the inbox aborts its requests when it changes hands (a
+  // tenant switch), but the device belongs to the person.
   const pushHttp = new InboxHttp(bindings, {
     baseUrl: () => inbox.store.getSnapshot().url,
     uid: () => adapter?.uid() ?? null,
@@ -287,7 +253,6 @@ export function initNotifications(
     http: pushHttp,
     inbox,
     bindings,
-    // The item's toast is open (the store adds: in a tab in front).
     seesToast: (id) =>
       toast.store.getSnapshot().toasts.some((t) => t.id === id && t.state !== 'closing'),
     onFailure: pushFailureToast(toast),
@@ -297,45 +262,36 @@ export function initNotifications(
   const disposers: Array<() => void> = []
   let offErrorToasts: () => void = () => {}
   let arrivalToasts: ArrivalToastsOption = opts.arrivalToasts ?? 'requested'
-  // Created when an option first turns on, so an app without alerts gets
-  // nothing new; on a server render (no document) the alerts do nothing.
+  // Created when an option first turns on; does nothing without a document.
   checkAlertsOptions(opts.alerts)
   let alerts: BrowserAlerts | null = null
   const configureAlerts = (changes: AlertsOptions) => {
     if (alerts) return alerts.configure(changes)
-    // Shown through the push worker's registration when it is active
-    // (decision 6 of Stage 5), so its click goes the way of a push.
+    // Through the push worker's registration when active, so a click goes the way of a push.
     alerts = connectBrowserAlerts(inbox, changes, {
       registration: push.registration,
       // `push.preview: 'generic'` covers the page's own notification too.
       genericTitle: () => genericTitleOf(lastProp?.push),
     })
   }
-  // A setup step that throws (an invalid poll interval, a broken adapter)
-  // must not leave the earlier listeners attached to Inertia.
+  // A failing setup step must not leave earlier listeners attached to Inertia.
   try {
     disposers.push(connectToastSources(toast, bindings, flashKey))
     offErrorToasts = connectErrorToasts(toast, bindings, opts.errorToasts)
     // Read at dispose time: `configure()` may have swapped it.
     disposers.push(() => offErrorToasts())
-    // The mode is read at each arrival, so `configure()` changes it in place.
     disposers.push(connectArrivalToasts(inbox, toast, () => arrivalToasts))
-    // A failed action with no list on screen to say so (a toast's action
-    // with the panel closed) is told by a toast.
     disposers.push(connectActionErrorToasts(inbox, toast))
-    // Another user (or tenant), or a logout: the table and the answers on
-    // their way were someone else's.
+    // Another user, tenant or a logout: the table and pending answers are stale.
     disposers.push(onInboxReset(inbox, () => preferences.reset()))
     disposers.push(
       bindings.onPage((props, source) => {
         const prop = readInboxProp(props, sharedProp)
         // A page without the key: nothing to hydrate, but a waiting load ends.
         if (prop === undefined) return inbox.hydrate(undefined)
-        // `router.push()` builds the next page from the props in memory and
-        // announces it like a server visit. The same prop object seen again
-        // is the tell: a server answer is always a new one. Hydrating it
-        // would put back counts a confirmed change already moved. Rows a
-        // page primed lose nothing: with no page event they reload anyway.
+        // `router.push()` reuses the props in memory and announces them like
+        // a server visit. A server answer is always a new object, so seeing
+        // the same one again must not hydrate: it would undo confirmed counts.
         if (prop !== null && prop === lastProp) return
         lastProp = prop
         inbox.hydrate(prop, { source })
@@ -345,27 +301,21 @@ export function initNotifications(
     )
 
     if (adapter) {
-      // The shared prop was rendered before the subscription existed: a
-      // message published in between is lost. So the counts are fetched
-      // again once the server confirms each subscription (the first one,
-      // another user's or tenant's, a refused one that went through), when
-      // nothing published from then on can be missed.
+      // The prop was rendered before the subscription existed, so a message
+      // in between is lost: refetch the counts once each subscription is confirmed.
       disposers.push(
         connectRealtime(inbox, adapter, { onLive: () => void inbox.refresh({ list: false }) })
       )
     }
 
-    // 0, false, null and unset mean off, so `poll: condition && 5000` reads
-    // naturally. NaN is not among them on purpose: it is a broken
-    // computation, not a choice, so it reaches startPolling and throws, like
-    // a negative interval.
+    // 0, false, null and unset mean off, so `poll: condition && 5000` works.
+    // NaN is not among them: it reaches startPolling and throws.
     if (poll !== undefined && poll !== null && poll !== false && poll !== 0) {
       disposers.push(startPolling(inbox, poll))
     }
 
     const polling = poll !== undefined && poll !== null && poll !== false && poll !== 0
-    // Same rules as `poll`: 0, false and null are off, and a broken value
-    // fails here, at setup, not in the middle of an outage.
+    // Same rules as `poll`, validated here so it does not fail mid-outage.
     const fallback = opts.fallbackPoll === undefined ? 30000 : opts.fallbackPoll
     const fallbackOn = fallback !== null && fallback !== false && fallback !== 0
     if (fallbackOn && !(fallback > 0)) {
@@ -376,14 +326,13 @@ export function initNotifications(
       disposers.push(
         adapter.onStatus((up) => {
           stop?.()
-          // Coming back is covered by the reconnect refresh.
           stop = up ? null : startPolling(inbox, fallback)
         })
       )
       disposers.push(() => stop?.())
     }
 
-    // A BroadcastChannel also exists in Node; a server render must not open one.
+    // Node also has a BroadcastChannel; a server render must not open one.
     if (crossTab && typeof window !== 'undefined') disposers.push(connectCrossTab(inbox))
 
     if (opts.alerts) configureAlerts(opts.alerts)
@@ -405,9 +354,7 @@ export function initNotifications(
       if (changes.errorToasts !== undefined) {
         offErrorToasts()
         offErrorToasts = connectErrorToasts(toast, bindings, changes.errorToasts)
-        // The stored options are what a repeated `initNotifications()` (HMR)
-        // compares against: keeping them current avoids a spurious
-        // "options ignored" warning after a runtime change.
+        // Keep the stored options current, or a repeated `initNotifications()` (HMR) warns.
         if (active?.client === client) active.opts.errorToasts = changes.errorToasts
       }
       if (changes.arrivalToasts !== undefined) {
@@ -425,15 +372,10 @@ export function initNotifications(
       if (destroyed) return
       destroyed = true
       for (const dispose of disposers.splice(0)) dispose()
-      // Clears the toasts and every pending timer (exit animations included:
-      // nothing may fire after destroy). Mounted hooks hold on to
-      // this client (see the React client resolver), so the change they get
-      // here re-renders them against these stores rather than a missing one.
+      // Clears toasts and every pending timer; nothing may fire after destroy.
       toast.destroy()
-      // Before the inbox, whose destroy runs its reset listeners: tearing
-      // the client down is no sign-out, so the pushes on screen stay.
+      // Before the inbox, whose destroy runs reset listeners: this is no sign-out.
       push.destroy()
-      // Answers in flight land nowhere, and later inbox calls do nothing.
       inbox.destroy()
       preferences.reset()
       if (active?.client === client) setActive(null)

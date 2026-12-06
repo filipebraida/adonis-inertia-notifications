@@ -1,23 +1,16 @@
-// What a framework provider (`NotificationsProvider`) starts from: the
-// page's inbox prop read as the client store reads it, the snapshot the
-// server render and the browser's hydration share, and the browser's first
-// render priming the client with the page's prop.
 import type { InboxSharedProp } from '../../wire.js'
 import { serverSharedState, type InboxSharedState } from './inbox_store.js'
 import { getNotificationsClient, readInboxProp } from './init.js'
 
 /** What the server render and the browser's hydration both start from. */
 export interface InboxSnapshot {
-  /**
-   * The shared state the page's inbox prop makes (`ready` once there is
-   * one, `inboxAbsent` without); `undefined` without a page.
-   */
+  /** The shared state of the page's inbox prop; `undefined` without a page. */
   shared: InboxSharedState | undefined
-  /** The page's url (path and query), which a list page reads its scope from. */
+  /** The page's url (path and query). */
   url: string | undefined
-  /** The time relative times and day headings use until the page hydrated. */
+  /** The time relative times and day headings use until hydration. */
   now: number | undefined
-  /** The time zone of the list page's day headings, unless the list names one. */
+  /** The time zone of the list page's day headings. */
   timeZone: string | undefined
 }
 
@@ -27,14 +20,11 @@ export interface NotificationsPage {
   props: Record<string, unknown>
 }
 
-// The prop reader is `init.ts`'s (the store reads pages through it): one rule.
 export { readInboxProp }
 
 /**
- * The provider's snapshot of a page: the shared state its inbox prop makes,
- * its url, and the time to render with (`now`, else when the server read
- * the counts, `counts.at`). Nothing is known without a page. A new object
- * per call: memoize it on the prop.
+ * The provider's snapshot of a page. `now` falls back to `counts.at`. Returns
+ * a new object per call: memoize it on the prop.
  */
 export function inboxSnapshot(
   page: NotificationsPage | null | undefined,
@@ -54,11 +44,9 @@ export function inboxSnapshot(
 }
 
 /**
- * The browser's first render: the store takes the page's prop now if
- * Inertia's first `navigate` has not delivered it yet (it can be late:
- * history encryption, Chrome on iOS, a back/forward full load), so the
- * render right after hydration never lacks the tabs or the count. The same
- * prop again later changes nothing. Never on the server, whose stores
+ * Primes the client with the page's prop on the browser's first render, as
+ * Inertia's first `navigate` can arrive late (history encryption, Chrome on
+ * iOS, back/forward full load). Does nothing on the server, whose stores
  * outlive the request.
  */
 export function primeClientFromPage(prop: InboxSharedProp | null | undefined): void {

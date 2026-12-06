@@ -1,12 +1,9 @@
 /**
- * The shape React's `useSyncExternalStore` wants, kept framework-agnostic
- * so the core never imports React (the Vue layer's `useExternalStore` reads
- * it too): a value with a change signal, read with `getSnapshot`
- * (`getServerSnapshot` on the server and while hydrating). `subscribe` may
- * change the snapshot (the minute clock reads the time again), so a consumer
- * reads `getSnapshot()` again right after subscribing, as
- * `useSyncExternalStore` does; the minute clock also calls the new listener
- * on a microtask then, so one that forgets is late by a microtask only.
+ * The shape `useSyncExternalStore` wants, without importing React (the Vue
+ * layer reads it too). `getServerSnapshot` serves the server and hydration.
+ * `subscribe` may change the snapshot, so read `getSnapshot()` again right
+ * after subscribing; the minute clock also notifies the new listener on a
+ * microtask.
  */
 export interface ExternalStore<T> {
   subscribe(fn: () => void): () => void
@@ -14,10 +11,7 @@ export interface ExternalStore<T> {
   getServerSnapshot(): T
 }
 
-/**
- * A minimal store. `getSnapshot` returns the same reference until `set`
- * is called, as `useSyncExternalStore` requires.
- */
+/** A minimal store. `getSnapshot` keeps its reference until `set` is called. */
 export function createStore<T>(initial: T, serverSnapshot: T) {
   let state = initial
   const listeners = new Set<() => void>()

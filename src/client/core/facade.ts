@@ -1,7 +1,6 @@
-// The `toast` function and the one-argument `runAction` every framework
-// entry exports: a facade over the active client (`getNotificationsClient`)
-// for code outside components. One module, so an app that loads two entries
-// gets one object and one "before initNotifications" warning per process.
+// The `toast` function and one-argument `runAction` the framework entries
+// export, over the active client. One module, so two entries share one
+// object and one warning.
 import type { ActionData } from '../../wire.js'
 import { runAction as runActionWith } from './actions.js'
 import { getNotificationsClient } from './init.js'
@@ -33,11 +32,9 @@ function viaClient<T>(fn: (api: ToastApi) => T, fallback: T): T {
 }
 
 /**
- * Runs a notification or toast action (Inertia visit, external link or DOM
- * event) through the active client, for code outside components. Before
- * `initNotifications` there is no router to visit with, so the call is
- * dropped with one warning. The one-argument form of `runAction`: the
- * framework entries export it under that name.
+ * Runs a notification or toast action through the active client, for code
+ * outside components. Before `initNotifications` the call is dropped with
+ * one warning.
  */
 export function runActiveAction(action: ActionData): void {
   const client = getNotificationsClient()
@@ -60,10 +57,9 @@ export type ToastFunction = ((title: string, opts?: ToastOptions) => string) &
 const noop = () => {}
 
 /**
- * Shows toasts from anywhere (event handlers, plain modules) through the
- * active client. Before `initNotifications` there is nowhere to show them,
- * so calls are dropped (with one warning) and the ids returned are empty;
- * `promise` and `track` still run the work and the visit's own callbacks.
+ * Shows toasts from anywhere through the active client. Before
+ * `initNotifications` calls are dropped with one warning and return empty
+ * ids; `promise` and `track` still run the work and the visit's callbacks.
  */
 export const toast: ToastFunction = Object.assign(
   (title: string, opts?: ToastOptions) => viaClient((api) => api.show(title, opts), ''),

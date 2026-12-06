@@ -30,16 +30,11 @@ const detachedBindings: InertiaBindings = {
 let detached: ClientStores | null = null
 
 /**
- * The stores a hook reads. Not a hook itself: the caller keeps the result
- * in a ref and passes it back as `held`.
- *
- * The active client wins. Once a hook has resolved a client it keeps it
- * when that client is destroyed, so a component still mounted at
- * `destroy()` (HMR, tests, teardown) renders the last state instead of
- * throwing. A hook that never had a client fails loudly in the browser,
- * since that is a setup mistake. On the server, where the app may render
- * without ever calling `initNotifications`, it falls back to inert stores
- * whose server snapshots are the same frozen empty states.
+ * The stores a hook reads. The caller keeps the result in a ref and passes
+ * it back as `held`, so a component still mounted when its client is
+ * destroyed keeps the last state instead of throwing. With no client at
+ * all it throws in the browser (a setup mistake) and falls back to inert
+ * stores on the server.
  */
 export function resolveClientStores(held: ClientStores | null): ClientStores {
   const client = getNotificationsClient()
@@ -54,7 +49,6 @@ export function resolveClientStores(held: ClientStores | null): ClientStores {
       toast: createToastApi(),
       bindings: detachedBindings,
       preferences: createPreferencesStore(http, { url: () => '' }),
-      // Never given a page: it stays idle.
       push: createPushStore({ http, inbox }),
     }
   }

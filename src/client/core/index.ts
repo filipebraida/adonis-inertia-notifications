@@ -6,8 +6,7 @@
 export { getNotificationsClient, initNotifications } from './init.js'
 export type { InitOptions, NotificationsClient, RuntimeOptions } from './init.js'
 export type { ArrivalToastsOption } from './arrival_toasts.js'
-// The browser alerts are turned on by `initNotifications({ alerts })`; the
-// permission of system notifications is asked from a click in the app.
+// Alerts are turned on by `initNotifications({ alerts })`; ask the permission from a click.
 export { requestNotificationPermission } from './browser_alerts.js'
 export type { AlertsOptions } from './browser_alerts.js'
 export type {
@@ -22,17 +21,14 @@ export type { BindingsOptions, InertiaBindings, PageSource, RequestFailure } fro
 export { transmitAdapter } from './realtime.js'
 export type { RealtimeAdapter } from './realtime.js'
 export { runAction, runItemAction } from './actions.js'
-// The tracker is a UI helper (it watches elements a component renders) and
-// lives with the other UI helpers; it is exported here so custom lists on
-// any framework reach it from the same entry as the inbox it feeds.
+// A UI helper, exported here so custom lists reach it from the same entry as the inbox.
 export { createSeenTracker } from '../ui/seen_tracker.js'
 export type { SeenTracker, SeenTrackerOptions, VisibilitySource } from '../ui/seen_tracker.js'
 export { InboxAbortedError, InboxHttpError, InboxTimeoutError } from './http.js'
-// A custom list that shows `actionError` itself says so, and the failed
-// action's toast stays away while it is on screen.
+// A custom list that shows `actionError` itself claims it, which silences the toast.
 export { claimActionErrors } from './action_error_toasts.js'
 export { itemHref, unreadCount } from './inbox_store.js'
-// The tag of an item on a device (decision 12 of Stage 5), shared with the server.
+// The tag of an item on a device, shared with the server.
 export { pushTagOf } from '../../push/tag.js'
 export { frequencyApplies, isLocked, receives } from './preferences_store.js'
 export type {
@@ -66,8 +62,8 @@ export type {
   OpenClick,
 } from './inbox_store.js'
 export type { InboxFilter } from './inbox_reducers.js'
-// The end of a pause preset ("for 30 minutes", "until tomorrow"), for a
-// custom pause menu: hand it to `inbox.pause()` at the moment of the click.
+// The end of a pause preset, for a custom pause menu: call it at the click and pass it to
+// `inbox.pause()`.
 export { isSnoozed, pauseEnd } from './inbox_reducers.js'
 export type {
   ActionClick,
@@ -98,8 +94,7 @@ export type {
   TranslationParams,
   TranslationValue,
 } from '../ui/translations.js'
-// What a custom item or list on any framework needs to offer the same
-// controls and groups as the built-in components.
+// For custom items and lists: the same controls and groups as the built-in components.
 export { groupItems, itemControls, runItemControl } from '../ui/inbox_item.js'
 export type {
   BatchControl,
@@ -114,8 +109,7 @@ export type {
 } from '../ui/inbox_item.js'
 // The snooze times (the default of a `snooze` prop) and the actors' texts.
 export { actorsText, snoozeOptions, snoozeTime, stackedActors } from '../ui/inbox_item.js'
-// The header's tabs and links, and the selection, for a custom header or
-// list on any framework.
+// The header's tabs, links and selection, for a custom header or list.
 export { batchControls, runBatchControl } from '../ui/inbox_item.js'
 export { inboxTabs, listHref, listScope, tabForKey, toggleSelected } from '../ui/inbox_header.js'
 export { inboxTabId } from '../ui/inbox_header.js'
@@ -125,8 +119,7 @@ export type {
   InboxTabProps,
   SelectionBarLabels,
 } from '../ui/inbox_header.js'
-// The "More actions" menu and the pause, for a custom header on any
-// framework: give them `inbox.serverNow()` as `now`.
+// The "More actions" menu and the pause, for a custom header: pass `inbox.serverNow()` as `now`.
 export { headerMenu, pauseChoices, pausedLine } from '../ui/inbox_header.js'
 export type { HeaderMenu, PauseChoice, PausePreset } from '../ui/inbox_header.js'
 // The preferences table and its states, for a custom preferences screen.
@@ -147,8 +140,7 @@ export type {
   PreferencesTable,
   PreferencesView,
 } from '../ui/preferences.js'
-// The notification hours editor: the view of each day and the edits, as
-// pure functions that return the next week.
+// The notification hours editor: pure functions that return the next week.
 export {
   addRange,
   dayProblem,

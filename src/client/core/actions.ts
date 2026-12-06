@@ -6,13 +6,12 @@ import { claimActionClick, type ActionClick } from './toast_store.js'
 import type { InertiaBindings, VisitOptions } from './inertia.js'
 
 /**
- * An action as the client runs it: the wire shape, plus an optional callback
- * for actions created in the browser. `target` is what the callback gets
- * (the toast, for a toast action).
+ * An action as the client runs it: the wire shape plus an optional callback
+ * for browser-created actions, which receives `target` (the toast).
  */
 export type RunnableAction = ActionData & { onClick?: (target: never) => unknown }
 
-/** What running an action did: finished at once, still running (a visit or a promise), or refused. */
+/** `done` ran at once, `pending` is still running (a visit or a promise), `failed` was refused. */
 export type ActionOutcome = 'done' | 'pending' | 'failed'
 
 /** `about:blank` pages (some test and sandbox contexts) have no usable origin. */
@@ -21,10 +20,7 @@ function currentUrl(): URL {
   return new URL(/^https?:/.test(href) ? href : 'http://localhost/')
 }
 
-/**
- * Whether an Inertia visit can reach the url. Inertia visits are XHRs, so
- * another origin (or a mailto:/tel: link) has to be a plain navigation.
- */
+/** Inertia visits are XHRs, so another origin (or mailto:/tel:) needs a plain navigation. */
 function isSameOrigin(url: string): boolean {
   if (url.startsWith('/')) return true
   try {
@@ -35,10 +31,8 @@ function isSameOrigin(url: string): boolean {
 }
 
 /**
- * Whether the page a visit lands on is the one the browser shows now, such
- * as after a redirect back. Compares origin, path and query, ignoring the
- * hash and the order of the query's keys (the server may sort them, while
- * Inertia's infinite scroll appends its page key last).
+ * Whether the page a visit lands on is the one shown now (a redirect back).
+ * Ignores the hash and the order of the query keys, which the server may sort.
  */
 export function landsOnCurrentPage(page: { url: string }): boolean {
   const current = currentUrl()
@@ -56,11 +50,7 @@ const isThenable = (value: unknown): value is PromiseLike<unknown> =>
 /** How long a link that leaves this tab waits for its result to save. */
 const SAVE_BEFORE_LEAVING = 1500
 
-/**
- * Leaves once the result saved or failed to: a request may be lost when the
- * page unloads. A server that does not answer in time does not keep the
- * user on the page.
- */
+/** Leaves once the save settled, as a request may be lost on unload, or after a timeout. */
 function leaveAfterSave(saving: Promise<unknown>, leave: () => void) {
   let timer: ReturnType<typeof setTimeout> | undefined
   const go = () => {
@@ -75,19 +65,17 @@ function leaveAfterSave(saving: Promise<unknown>, leave: () => void) {
 
 /**
  * Runs an action the user clicked: dispatches its event, calls its callback,
- * and visits or loads its url. The DOM is only touched here, never at import
- * time, so the module stays SSR-safe.
+ * and visits or loads its url. Touches the DOM only when called, so the
+ * module is SSR-safe.
  *
- * Returns `pending` while a callback's promise or an Inertia visit runs, and
- * `onSettled` then reports whether it succeeded; `done` when it ran at once;
- * `failed` when it could not run (an unsafe url, or another method than GET
- * without Inertia bindings, since the browser loads urls only with GET).
+ * Returns `pending` while a callback's promise or an Inertia visit runs
+ * (`onSettled` then reports success), `done` when it ran at once, and
+ * `failed` when it could not run (an unsafe url, or a non-GET method
+ * without Inertia bindings).
  *
- * `save` stores the action's outcome once it succeeded (see
- * `runItemAction`): before `onSettled` reports the success; at once for an
- * action that ran at once; right after a new tab opened (so the tab still
- * opens within the click); and before a url loads in this tab, which waits
- * for the save (1.5 s at most).
+ * `save` stores the action's result once it succeeded (see `runItemAction`).
+ * A url loading in this tab waits for it, 1.5 s at most; a new tab opens
+ * first so it stays within the click.
  */
 export function runAction(
   action: RunnableAction,
@@ -116,23 +104,20 @@ export function runAction(
     void save?.()
     return 'done'
   }
-  // Client-created toasts bypass the server's url vetting, so the same rule
-  // runs again here: `javascript:` and `data:` urls must never run.
+  // Client-created toasts bypass the server's url vetting.
   if (!isSafeUrl(action.url)) {
     console.warn('[adonis-inertia-notifications] refusing action with an unsafe url')
     return 'failed'
   }
 
   const method = action.method ?? 'get'
-  // The browser loads a url only with GET, so another method (and its data)
-  // always needs an Inertia visit, even with `external` or `newTab`.
+  // The browser loads urls only with GET; other methods need an Inertia visit.
   if (
     method === 'get' &&
     (action.external || action.newTab || !bindings || !isSameOrigin(action.url))
   ) {
     const url = action.url
     if (action.newTab) {
-      // `noopener` so the opened page cannot reach back through window.opener.
       window.open(url, '_blank', 'noopener')
       void save?.()
       return 'done'
@@ -149,10 +134,8 @@ export function runAction(
   if (!bindings) return 'failed'
 
   const options: VisitOptions = { method, data: action.data }
-  // `null` means the action did not choose. Like an Undo that redirects
-  // back, a change that lands on the page the user is on keeps its state and
-  // scroll position; a GET visit starts fresh, like following a link. An
-  // explicit boolean always wins.
+  // Unless the action chose, a change that lands back on the current page
+  // (like an Undo) keeps state and scroll; a GET visit starts fresh.
   const preserve = method === 'get' ? undefined : landsOnCurrentPage
   const preserveScroll = action.preserveScroll ?? preserve
   const preserveState = action.preserveState ?? preserve
@@ -174,36 +157,29 @@ export function runAction(
 }
 
 /**
- * Runs one of an inbox item's actions, as a click on it: marks the item read
- * and runs the action through `runAction` (url rule, visit defaults, `only`,
- * `newTab`). An action that declares a `result` completes the item once it
- * succeeded (`inbox.complete(id, index)`), so the item shows that text in
- * place of its actions, in this tab at once and everywhere once the server
- * stored it. Success is what the action could confirm:
- * - an Inertia visit: its `onSuccess` (a failed, invalid or cancelled visit
- *   saves nothing);
- * - a url the browser loads in this tab: leaving, which waits for the save;
- * - a new tab: opening it (nothing more can be known from here);
- * - an action with only an event: dispatching it.
- * An action refused by the url rule, or that cannot run, saves nothing.
+ * Runs one of an inbox item's actions as a click: marks the item read and
+ * runs the action through `runAction`. An action that declares a `result`
+ * completes the item once it succeeded (`inbox.complete(id, index)`), so
+ * the item shows that text in place of its actions. Success means:
+ * - an Inertia visit: its `onSuccess`;
+ * - a url loaded in this tab: leaving, which waits for the save;
+ * - a new tab: opening it;
+ * - an event-only action: dispatching it.
+ * A refused or failed action saves nothing.
  *
- * Call it synchronously from the click handler: a new tab opened later is
- * blocked as a popup.
+ * Call it synchronously from the click handler, or a new tab is blocked as
+ * a popup.
  *
- * From the call until the action and the save of its result settled (a link
- * that leaves: until it left), the item is in the inbox's `pendingActions`
- * and another call for it does nothing; so does a call for an item already
- * completed. The promise settles at that point; a failed save does not
- * reject it (the row rolls back and `actionError` is set, like any action).
+ * Until the action and the save settle, the item is in `pendingActions` and
+ * another call for it does nothing, as for an already completed item. A
+ * failed save does not reject the promise (the row rolls back and
+ * `actionError` is set).
  *
- * Pass the click `event` when the action control is a link (a GET action
- * with a safe url renders as `<a href>`), as the reference does:
- * - a modified or middle click is left to the browser, which opens the
- *   link its own way; here the item is only marked read and, when the
- *   action declares a `result`, completed (no lock, no visit);
- * - a click while the item's action runs is swallowed (default prevented);
- * - any other click has its default prevented and runs the action.
- * Without an event (keyboard shortcuts, code), the action runs.
+ * Pass the click `event` when the control is a link: a modified or middle
+ * click is left to the browser (the item is only marked read and, with a
+ * `result`, completed), a click while the action runs is swallowed, and any
+ * other click is prevented and runs the action. Without an event, the
+ * action runs.
  */
 export function runItemAction(
   inbox: InboxApi,
@@ -217,12 +193,10 @@ export function runItemAction(
   const busy = item.id in inbox.store.getSnapshot().pendingActions
   const claim = claimActionClick(action, event, busy)
   if (claim === 'blocked') return Promise.resolve()
-  // The copy a list shows may be newer than the caller's (completed since).
+  // The listed copy may be newer than the caller's.
   const current = listedItem(inbox, item.id) ?? item
   if (current.result !== null) return Promise.resolve()
   if (claim === 'browser') {
-    // The browser follows the link; what can be known here is that the
-    // user opened it.
     const saving: Array<Promise<void>> = []
     if (current.readAt === null) saving.push(inbox.read(item.id))
     if (action.result) saving.push(inbox.complete(item.id, index))
@@ -233,8 +207,7 @@ export function runItemAction(
 
   if (current.readAt === null) void inbox.read(item.id)
   let saving: Promise<void> | undefined
-  // Checked again right before completing: an arrival toast (or another
-  // tab) may have completed the item while this action ran.
+  // Checked again: an arrival toast or another tab may have completed it meanwhile.
   const completed = () => (listedItem(inbox, item.id)?.result ?? null) !== null
   const save = action.result
     ? () => (saving ??= completed() ? Promise.resolve() : inbox.complete(item.id, index))
@@ -244,15 +217,13 @@ export function runItemAction(
       setPendingAction(inbox, item.id, null)
       resolve()
     }
-    // A link that leaves waits for the same promise and was registered on
-    // it first, so the item is released after it left.
+    // A leaving link registered on `saving` first, so release follows the leave.
     const settle = () => void (saving ?? Promise.resolve()).then(release)
     let outcome: ActionOutcome
     try {
       outcome = runAction(action, bindings, settle, undefined, save)
     } catch (error) {
-      // Should running it throw (a browser refusing window.open), the item
-      // must not stay locked; the promise rejects with that error.
+      // E.g. a browser refusing window.open: do not leave the item locked.
       setPendingAction(inbox, item.id, null)
       throw error
     }

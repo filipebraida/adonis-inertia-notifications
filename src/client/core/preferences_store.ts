@@ -1,4 +1,6 @@
-// Adapted from inertiaui/notifications (js/preferences.ts: `createPreferencesStore`, `parsePreferences`, `receives`, `setFrequency`, `setNotificationHours`, `parseNotificationHours`, `browserTimezone`), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications (js/preferences.ts: `createPreferencesStore`,
+// `parsePreferences`, `receives`, `setFrequency`, `setNotificationHours`, `parseNotificationHours`,
+// `browserTimezone`), MIT, © Protone Media B.V.
 import type {
   InboxDigestFrequency,
   InboxNotificationHours,
@@ -46,11 +48,10 @@ export const BUSY_RETRY_MS = 1_000
 export const BUSY_RETRIES = 2
 
 /**
- * Why the server refused a frequency or the notification hours (a 422),
- * shown by the control it names: a frequency not offered (`frequency`), a
- * malformed range (`range`), more than 4 ranges in a day (`tooMany`), a
- * week left without a range while the hours are on (`emptyWeek`), anything
- * else of the hours, such as the zone (`invalid`).
+ * Why the server refused (422) a frequency or the notification hours: a
+ * frequency not offered (`frequency`), a malformed range (`range`), more
+ * than 4 ranges in a day (`tooMany`), a week without a range while the
+ * hours are on (`emptyWeek`), or anything else such as the zone (`invalid`).
  */
 export type PreferencesProblem = 'frequency' | 'range' | 'tooMany' | 'emptyWeek' | 'invalid'
 
@@ -60,41 +61,35 @@ export interface PreferencesInvalid {
   message: string
 }
 
-/**
- * A change of the notification hours: whether they are on, and the ranges
- * of the days that change. An empty list is a day without hours.
- */
+/** A change of the notification hours: whether they are on, and the ranges of the days that change (an empty list is a day off). */
 export type NotificationHoursChange = NonNullable<PreferencesUpdate['notificationHours']>
 
 /**
- * The user's preferences as the store holds them: `data` is the table the
- * server saved, with the choices still being saved shown on top. `idle`
- * before anything loaded (and after the user changed), `loading` during
- * the first load, `error` when the newest load failed. A later load runs
- * with the table still on screen (`reloading`); when it fails, `error`
- * comes with the table kept (`data` not null), and the switches still
- * save. The error stays until a load succeeds: a save does not clear it.
+ * The user's preferences as the store holds them: `data` is the saved
+ * table with the choices still being saved on top. `idle` before anything
+ * loaded (and after the user changed), `loading` during the first load,
+ * `error` when the newest load failed. A later load keeps the table on
+ * screen (`reloading`); if it fails, `error` comes with `data` kept and
+ * saves still work. The error stays until a load succeeds.
  */
 export interface PreferencesState {
   status: 'idle' | 'loading' | 'ready' | 'error'
   data: PreferencesResponse | null
-  /** A load runs while a table is on screen (a retry after an error, among others). */
+  /** A load runs while a table is on screen. */
   reloading: boolean
   /**
-   * What the server refused of the last frequency or hours saves (it went
-   * back), by control: `frequency:<category>`, `hours:<day>` for a day,
-   * `hours` for the editor as a whole. Absent while nothing is refused; an
-   * entry goes when its control changes again or saves, and on a user
-   * change.
+   * What the server refused of the last frequency or hours saves, by
+   * control: `frequency:<category>`, `hours:<day>`, or `hours` for the
+   * editor as a whole. An entry goes when its control changes again or
+   * saves, and on a user change.
    */
   invalid?: Readonly<Record<string, PreferencesInvalid>>
 }
 
 /**
- * The preferences table of the current user, shared by every component
- * that shows it. Each switch is saved on its own and shown at once; there
- * is no realtime for preferences (another tab sees a change on its next
- * `load()`, or in the answer to its own next save).
+ * The preferences table of the current user, shared by every component that
+ * shows it. Each switch is shown at once and saved on its own. There is no
+ * realtime: another tab sees a change on its next `load()` or save.
  */
 export interface PreferencesStore {
   /** The same object until something changes. */
@@ -102,47 +97,38 @@ export interface PreferencesStore {
   subscribe(listener: () => void): () => void
   /** Reads the table from `GET {inbox url}/preferences`. Never rejects. */
   load(): Promise<void>
-  /**
-   * `load()`, unless a load is already on its way for this user: then that
-   * one. For a component's mount, so a table and a standalone hours editor
-   * mounting together make one request. Never rejects.
-   */
+  /** `load()`, unless one is already on its way: components mounting together make one request. Never rejects. */
   loadOnce(): Promise<void>
   /**
-   * Shows a table the page already has (a page prop, for the server
-   * render), without a request. Only while the store has no table (`idle`,
-   * the first load still on its way, or a failed first load): once it has
-   * one, it does nothing, as a page prop restored from history is stale by
-   * nature. A load on its way is not cancelled, and its answer replaces the
-   * prop. The component still calls `load()` after it, to read the current
-   * table.
+   * Shows a table the page already has (a prop, for the server render)
+   * without a request. Does nothing once the store has a table, as a prop
+   * restored from history is stale. A load on its way is not cancelled and
+   * its answer replaces the prop; call `load()` after it for the current table.
    */
   hydrate(data: PreferencesResponse): void
   /**
-   * Turns a category on or off on a channel. Ignored for a locked
-   * category, a channel the category does not offer, or a value it already
-   * shows. Resolves once the switch is saved (or put back). Never rejects.
+   * Turns a category on or off on a channel. Ignored for a locked category,
+   * a channel it does not offer, or a value already shown. Resolves once
+   * saved or put back. Never rejects.
    */
   setPreference(category: string, channel: string, enabled: boolean): Promise<void>
   /** Turns a channel with a switch on or off for every category; as `setPreference`. */
   setChannel(channel: string, enabled: boolean): Promise<void>
   /**
    * Sets how often a category's digest channels reach the user, with the
-   * browser's zone. Ignored while the table has no `frequencies` (digests
-   * off, or an older server), for a category without a frequency, a
-   * frequency not offered, or the one shown. Saves like `setPreference`.
+   * browser's zone. Ignored without `frequencies` in the table, for a
+   * category without a frequency, a frequency not offered, or the one
+   * shown. Saves like `setPreference`.
    */
   setFrequency(category: string, frequency: InboxDigestFrequency): Promise<void>
   /**
    * Turns the notification hours on or off and changes the ranges of the
    * given days (`{ days: { saturday: ['10:00-14:00'] } }`; an empty list
    * turns a day off), with the browser's zone. Only what differs from the
-   * table shown is sent, so another tab's change of another day stays.
-   * Ignored while the table has no `notificationHours` (hours off, or an
-   * older server), and, as the server would refuse it, for a range that is
-   * not `HH:MM-HH:MM`, more than 4 ranges in a day, or a week left without
-   * a range while the hours are on. Unknown days are left out. Saves like
-   * `setPreference`.
+   * table shown is sent. Ignored without `notificationHours` in the table
+   * and for what the server would refuse: a range not `HH:MM-HH:MM`, more
+   * than 4 ranges in a day, or a week without a range while the hours are
+   * on. Unknown days are left out. Saves like `setPreference`.
    */
   setNotificationHours(change: NotificationHoursChange): Promise<void>
   /** Forgets the table and every answer on its way: the user changed. */
@@ -152,14 +138,11 @@ export interface PreferencesStore {
 export interface PreferencesStoreOptions {
   /** The inbox routes' url; empty while there is no inbox. */
   url: () => string
-  /** A switch could not be saved, and went back: the error toast. */
+  /** A switch could not be saved and went back. */
   onFailure?: (error: unknown) => void
-  /** The timer of the second re-read after a timeout; tests pass their own. */
+  /** Timers of the second re-read after a timeout; tests pass their own. */
   timers?: HttpTimers
-  /**
-   * The browser's zone, sent with a frequency or hours save; read only
-   * then, so never on the server. Defaults to `Intl`'s; tests pass their own.
-   */
+  /** The browser's zone, read only when a frequency or hours save is sent. Defaults to `Intl`'s. */
   timeZone?: () => string | undefined
 }
 
@@ -180,17 +163,13 @@ function browserTimeZone(): string | undefined {
 type Channel = PreferencesResponse['channels'][number]
 type Category = PreferencesResponse['categories'][number]
 
-/**
- * What a save changes: a switch (a channel of a category, or a channel's
- * own switch when the category is null), a category's frequency, or the
- * notification hours.
- */
+/** What a save changes: a switch (a channel's own when the category is null), a frequency, or the hours. */
 type Cell =
   | { kind: 'switch'; category: string | null; channel: string }
   | { kind: 'frequency'; category: string }
   | { kind: 'hours' }
 
-/** The value of a cell; for the hours, the change still to save (only what differs). */
+/** The value of a cell; for the hours, the change still to save. */
 type CellValue = boolean | InboxDigestFrequency | NotificationHoursChange
 
 const IDLE: PreferencesState = Object.freeze({ status: 'idle', data: null, reloading: false })
@@ -232,12 +211,10 @@ function readHours(value: unknown): InboxNotificationHours | undefined {
 }
 
 /**
- * The table an answer holds, or null for anything else. Entries without a
- * key are left out, and fields an older server leaves out take their
- * default (no `groups` is no groups, no `digest` is not one, no valid
- * `frequency` is none). The Stage 6 keys (`frequencies`,
- * `notificationHours`, `timezone`) are kept only when the answer has them:
- * absent, the feature is off, and nothing of it is ever sent.
+ * The table an answer holds, or null. Entries without a key are dropped and
+ * fields an older server leaves out take defaults. The optional keys
+ * (`frequencies`, `notificationHours`, `timezone`) are kept only when
+ * present: absent means the feature is off and nothing of it is sent.
  */
 function normalize(value: unknown): PreferencesResponse | null {
   if (!isRecord(value) || !Array.isArray(value.channels) || !Array.isArray(value.categories)) {
@@ -303,22 +280,16 @@ function normalize(value: unknown): PreferencesResponse | null {
   return table
 }
 
-/**
- * A preferences table handed in by the page (a page prop), read as the
- * store reads an answer; `null` when it is not one. Internal: the React
- * component shows it on the server render, before the store has it.
- */
+/** A preferences table from a page prop, read as the store reads an answer. Internal: used on the server render. */
 export function readPreferences(value: unknown): PreferencesResponse | null {
   return normalize(value)
 }
 
 /**
  * Whether the user receives the category on the channel, as the server
- * decides it: always for a locked category, and for what the preferences
- * do not cover (a category outside the table, a channel the category does
- * not offer); otherwise while both the choice and the channel are on. The
- * push channel also needs the category on in the app (decision 15 of
- * Stage 5: push only sends what the inbox stores), see `needsInbox`.
+ * decides: always for a locked category and for what the table does not
+ * cover; otherwise while the choice and the channel are on. Push also needs
+ * the category on in the app, see `needsInbox`.
  */
 export function receives(data: PreferencesResponse, category: string, channel: string): boolean {
   const entry = data.categories.find(({ key }) => key === category)
@@ -331,10 +302,8 @@ export function receives(data: PreferencesResponse, category: string, channel: s
 
 /**
  * Whether the category's push waits for its in-app channel: the channel is
- * the push one (`push` mark), the table has another channel marked `inbox`
- * that the category offers, and the user does not receive the category
- * there (that choice off, or the in-app channel off at its own switch). A
- * locked category never waits. Internal: `receives` and the table use it.
+ * the push one, the category offers an `inbox` channel, and the user does
+ * not receive it there. A locked category never waits.
  */
 export function needsInbox(data: PreferencesResponse, category: string, channel: string): boolean {
   const own = data.channels.find(({ key }) => key === channel)
@@ -352,11 +321,7 @@ export function isLocked(data: PreferencesResponse, category: string): boolean {
   return data.categories.some(({ key, locked }) => key === category && locked)
 }
 
-/**
- * Whether a category's frequency changes anything: it has one, and the
- * user receives it on a digest channel it offers. Otherwise the frequency
- * menu is disabled (with the reason), never a menu that does nothing.
- */
+/** Whether a category's frequency changes anything: it has one and the user receives it on a digest channel. */
 export function frequencyApplies(data: PreferencesResponse, category: string): boolean {
   const entry = data.categories.find(({ key }) => key === category)
   if (!entry || entry.frequency === null) return false
@@ -429,11 +394,7 @@ function applied(data: PreferencesResponse, cell: Cell, value: CellValue): boole
   return valueIn(data, cell) === value
 }
 
-/**
- * The table with the value in the cell. Only a cell the table has takes
- * it, so one the server stopped offering stays out; the rest keeps its
- * references.
- */
+/** The table with the value in the cell; a cell the server stopped offering stays out. */
 function withValue(
   data: PreferencesResponse,
   cell: Cell,
@@ -476,10 +437,9 @@ function withValue(
 }
 
 /**
- * The table with the server's value of the cell taken from another table
- * (an answer, or the table before a load): only that cell, as the other
- * table may be older than another cell's save. A frequency or hours save
- * also takes the zone the server saved with it.
+ * The table with one cell's value taken from another table, as the other
+ * may be older than another cell's save. A frequency or hours save also
+ * takes the zone saved with it.
  */
 function withCellOf(
   to: PreferencesResponse,
@@ -545,11 +505,7 @@ function zoneMessage(error: unknown): string {
   return isRecord(first) ? textOr(first.message, '') : ''
 }
 
-/**
- * A queued change of the hours without the parts the server just refused
- * (`refused`, unchanged since): they are not sent again. A part the user
- * changed after the refused save is a new choice, and stays.
- */
+/** A queued change of the hours without the parts the server just refused; parts changed since stay. */
 function withoutRefused(
   newest: NotificationHoursChange,
   refused: NotificationHoursChange
@@ -582,33 +538,30 @@ export function createPreferencesStore(
   http: Pick<InboxHttp, 'preferences' | 'savePreferences'>,
   opts: PreferencesStoreOptions
 ): PreferencesStore {
-  // Moves when the user changes, so that answers for the previous user are ignored.
+  // Moves when the user changes, so answers for the previous user are ignored.
   let generation = 0
   // Moves with each load: only the newest one's answer counts.
   let request = 0
   let tick = 0
-  // The loads (and hydrates) that went through, so a re-read knows it did.
+  // Loads and hydrates that went through, so a re-read knows it did.
   let reads = 0
-  // The newest load on its way.
   let loading: Promise<void> | null = null
   // Whether the newest load is still waiting for its answer.
   let pending = false
   // The table as the server saved it.
   let saved: PreferencesResponse | null = null
-  // The user's newest choice of each cell being saved, the saves on their
-  // way (at most one per cell), and when each cell was last saved.
+  // The newest choice of each cell being saved, the saves in flight (one per
+  // cell), and when each cell was last saved.
   const wanted = new Map<string, { cell: Cell; value: CellValue }>()
   const sending = new Map<string, Promise<void>>()
   const acknowledged = new Map<string, { cell: Cell; at: number }>()
-  // The server's refusals, by control.
   let invalid: Record<string, PreferencesInvalid> = {}
   let state: PreferencesState = IDLE
   const listeners = new Set<() => void>()
   const timers = opts.timers ?? realTimers
   const timeZone = opts.timeZone ?? browserTimeZone
-  // The waits before a second re-read or a busy retry, which a reset ends at once.
+  // Waits a reset ends at once.
   const waits = new Set<{ handle: unknown; done: () => void }>()
-  // The re-read on its way, and the one more asked for while it runs.
   let rereading: Promise<boolean> | null = null
   let queued: Promise<boolean> | null = null
 
@@ -618,7 +571,6 @@ export function createPreferencesStore(
     for (const listener of [...listeners]) listener()
   }
 
-  // Shows what the server saved, with the choices still being saved.
   const show = (status: PreferencesState['status'] = state.status) =>
     update({
       status,
@@ -638,7 +590,6 @@ export function createPreferencesStore(
     const current = generation
     const id = ++request
     const startedAt = tick
-    // A failed load says so; a table already on screen stays.
     const fail = () => {
       pending = false
       update({ status: 'error', data: state.data })
@@ -652,8 +603,7 @@ export function createPreferencesStore(
         if (current !== generation || id !== request) return
         if (answer === null) return fail()
         pending = false
-        // A cell saved after the request started keeps what the server
-        // answered to the save: this read may predate it.
+        // A read may predate a save made while it ran: keep the save's answer.
         const before = saved
         saved = [...acknowledged.values()]
           .filter(({ at }) => at > startedAt)
@@ -680,8 +630,7 @@ export function createPreferencesStore(
   /**
    * A re-read after a save without an answer. Saves that time out together
    * share them: one asked while another runs waits for one more read after
-   * it (it may have been sent before the save's own request gave up), and
-   * every save asking meanwhile shares that one.
+   * it, as it may predate the save's request giving up.
    */
   function reread(): Promise<boolean> {
     if (rereading === null) {
@@ -714,11 +663,7 @@ export function createPreferencesStore(
     })
   }
 
-  /**
-   * The body of a save: only its cell. A frequency or the hours go with the
-   * browser's zone (decision 5), read now, and only when the table has the
-   * `timezone` key (a server that knows it).
-   */
+  /** The body of a save: only its cell. Frequency and hours go with the browser's zone if the table has `timezone`. */
   function bodyOf(cell: Cell, value: CellValue): PreferencesUpdate {
     if (cell.kind === 'switch') {
       return cell.category === null
@@ -735,9 +680,8 @@ export function createPreferencesStore(
   }
 
   /**
-   * Posts a save. A busy server (503: nothing was written) is asked again
-   * after a moment, a few times; a refused zone alone is left out and the
-   * rest sent again, as the zone only helps.
+   * Posts a save. A busy server (503, nothing written) is retried a few
+   * times; a refused zone alone is dropped and the rest resent.
    */
   async function post(cell: Cell, value: CellValue, current: number): Promise<unknown> {
     let body = bodyOf(cell, value)
@@ -756,8 +700,7 @@ export function createPreferencesStore(
         if (body.timezone !== undefined && onlyZoneRefused(error)) {
           body = { ...body }
           delete body.timezone
-          // Not silent: the hours and digests keep the zone saved before,
-          // which the editor says until the next frequency or hours change.
+          // Hours and digests keep the zone saved before; the editor shows this.
           invalid = { ...invalid, timezone: { problem: 'invalid', message: zoneMessage(error) } }
           continue
         }
@@ -770,21 +713,19 @@ export function createPreferencesStore(
     const current = generation
     const value = wanted.get(key)!.value
     let failure: unknown = null
-    // A 422 on the hours: the week shown may be stale (another tab), so the
-    // table is read again, and what was refused is not sent again.
+    // A 422 on the hours: the week shown may be stale, so reload the table.
     let refusedHours = false
     try {
       const answer = normalize(await post(cell, value, current))
       if (current !== generation) return
       if (answer === null || valueIn(answer, cell) === undefined) {
-        // The server ignored the cell (no longer offered, or not a table):
-        // nothing says it was saved.
+        // The server ignored the cell: nothing says it was saved.
         failure = new Error('The preferences answer left the switch out')
       } else {
-        // Only this cell: the answer may be older than another cell's save.
+        // Only this cell; the answer may predate another cell's save.
         saved = withCellOf(saved!, cell, answer)
         acknowledged.set(key, { cell, at: ++tick })
-        // It kept another value (a category locked meanwhile).
+        // E.g. a category locked meanwhile.
         if (!applied(answer, cell, value)) {
           failure = new Error('The preferences answer kept another value')
         } else {
@@ -794,12 +735,9 @@ export function createPreferencesStore(
     } catch (error) {
       if (current !== generation) return
       if (error instanceof InboxTimeoutError) {
-        // No answer in time: the server may have saved it all the same. The
-        // cell stays as the user left it (and its queue waits) while the
-        // table is read again. A read that says "not applied" is followed
-        // by a second one a little later, as the slow request may still be
-        // committed (the inbox's rule); only then, or with no read at all,
-        // the cell goes back.
+        // No answer in time, but the server may have saved it: keep the
+        // cell while the table is read again. A read saying "not applied" is
+        // followed by a second one, as the slow request may still commit.
         let read = await reread()
         if (current !== generation) return
         if (read && !applied(saved!, cell, value)) {
@@ -818,8 +756,7 @@ export function createPreferencesStore(
       }
     }
     let newest = wanted.get(key)?.value
-    // The refused parts of the hours leave the queued change; when some
-    // did, the refusal is the user's to hear (nothing newer replaced them).
+    // Refused parts of the hours leave the queued change.
     let refusedDropped = false
     if (refusedHours && newest !== undefined && newest !== value) {
       const { kept, dropped } = withoutRefused(
@@ -829,14 +766,12 @@ export function createPreferencesStore(
       newest = kept
       refusedDropped = dropped
     }
-    // A newer choice of the cell reports for itself, or is what the server
-    // has: only the newest choice's failure is told.
+    // Only the newest choice's failure is reported.
     if (failure !== null && (newest === value || refusedDropped)) opts.onFailure?.(failure)
     if (newest === value || newest === undefined) {
       wanted.delete(key)
     } else {
-      // The user changed the cell again meanwhile: what of it the server
-      // does not have yet is saved next (nothing, when changed back).
+      // Changed again meanwhile: save what the server does not have yet.
       const left =
         cell.kind === 'hours'
           ? hoursLeft(saved!.notificationHours, newest as NotificationHoursChange)
@@ -851,7 +786,7 @@ export function createPreferencesStore(
     if (wanted.has(key)) await send(cell, key)
   }
 
-  // Shows the change at once and saves it, after the save of the same cell on its way.
+  // Shows the change at once and saves it after any save of the same cell in flight.
   function change(cell: Cell, value: CellValue): Promise<void> {
     const key = keyOf(cell)
     wanted.set(key, { cell, value })
@@ -866,7 +801,7 @@ export function createPreferencesStore(
     return saving
   }
 
-  /** The part of a change of the hours that differs from those shown; null when refused or nothing. */
+  /** The part of a change of the hours that differs from those shown; null when invalid or nothing. */
   function hoursChange(
     hours: InboxNotificationHours,
     given: NotificationHoursChange
@@ -880,7 +815,6 @@ export function createPreferencesStore(
     if (given.days !== undefined) {
       if (!isRecord(given.days)) return null
       for (const [day, ranges] of Object.entries(given.days)) {
-        // Unknown days are left out, as the server does.
         if (!isWeekday(day)) continue
         if (
           !Array.isArray(ranges) ||
@@ -893,7 +827,6 @@ export function createPreferencesStore(
       }
     }
     const next = withHours(hours, asked)
-    // The server refuses a week without a range while the hours are on.
     if (next.enabled && !weekHasHours(next.days)) return null
     return hoursLeft(hours, asked)
   }
@@ -909,8 +842,7 @@ export function createPreferencesStore(
     load,
     loadOnce: () => loading ?? load(),
     hydrate(data) {
-      // Only the first table: a load that answered is newer. A load on its
-      // way answers over it.
+      // Only the first table: a load that answered is newer.
       if (saved !== null) return
       const answer = normalize(data)
       if (answer === null) return
@@ -957,7 +889,6 @@ export function createPreferencesStore(
       if (asked === null) return Promise.resolve()
       const cell: Cell = { kind: 'hours' }
       clearInvalid([...controlsOf(cell, asked), 'timezone'])
-      // On top of what of the hours is still being saved.
       const before = wanted.get(keyOf(cell))?.value as NotificationHoursChange | undefined
       const value: NotificationHoursChange = { ...before, ...asked }
       if (before?.days || asked.days) value.days = { ...before?.days, ...asked.days }
@@ -981,8 +912,7 @@ export function createPreferencesStore(
       acknowledged.clear()
       invalid = {}
       update(IDLE)
-      // A table on screen shows the new user's preferences. Later, so the
-      // inbox has taken the new user's url by then.
+      // A table on screen reloads for the new user, once the inbox has their url.
       if (listeners.size > 0) {
         const current = generation
         queueMicrotask(() => {

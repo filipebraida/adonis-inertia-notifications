@@ -1,9 +1,6 @@
 import type { http as InertiaHttp, router as InertiaRouter } from '@inertiajs/core'
 
-/**
- * A response as the rest of the client sees it: header names lowercased
- * and the body parsed (on first read), whatever HTTP client Inertia is using.
- */
+/** A response as the client sees it: lowercased header names and a lazily parsed body. */
 export interface HttpResponseLike {
   status: number
   headers: Record<string, string>
@@ -11,18 +8,16 @@ export interface HttpResponseLike {
 }
 
 /**
- * Where a page's props came from. Only a `server` page is a fresh answer:
- * a `client` visit (`router.push`/`replace`, `replaceProp`) reuses the props
- * already in memory, and a `history` entry or a prefetch `cached` page was
- * rendered some time ago.
+ * Where a page's props came from. Only `server` is a fresh answer; `client`
+ * visits reuse props in memory, and `history` and `cached` pages may be old.
  */
 export type PageSource = 'server' | 'client' | 'history' | 'cached'
 
 export interface BindingsOptions {
   /**
-   * How long, in ms, a failure reported by Inertia's http client waits for
-   * the `request()` calls in flight to settle (and claim their own errors)
-   * before it is reported anyway. Defaults to 10000.
+   * How long, in ms, a failure from Inertia's http client waits for the
+   * `request()` calls in flight to settle before it is reported anyway.
+   * Defaults to 10000.
    */
   claimTimeout?: number
 }
@@ -48,58 +43,43 @@ export interface VisitOptions {
   onFinish?: () => void
 }
 
-/**
- * The few things the client core needs from Inertia. Going through this
- * interface keeps the core testable without a browser router and keeps
- * every Inertia-specific detail in one file.
- */
+/** What the client core needs from Inertia, so it is testable without a router. */
 export interface InertiaBindings {
   onFlash(listener: (flash: Record<string, unknown>) => void): () => void
   /**
-   * Fires with the page props after every navigation (including the
-   * initial one, when subscribed before Inertia fires it) and after every
-   * successful visit, partial reloads included.
+   * Fires with the page props after every navigation (the initial one too,
+   * if subscribed before Inertia fires it) and every successful visit.
    */
   onPage(listener: (props: Record<string, unknown>, source: PageSource) => void): () => void
   /** Every response that goes through Inertia's http client, errors included. */
   onHttpResponse(listener: (res: HttpResponseLike) => void): () => void
   /**
-   * A visit got an answer Inertia would show in its error dialog: an error
-   * status, or a response that is not an Inertia page. Return `false` to
-   * cancel the default (the dialog, or rendering an Inertia error page).
-   * Router event: requests made with `request()` never fire it.
+   * A visit got an answer Inertia would show in its error dialog. Return
+   * `false` to cancel the default. Requests made with `request()` never fire it.
    */
   onHttpException(listener: (res: HttpResponseLike) => boolean | void): () => void
   /**
-   * A request through Inertia's http client failed: visits, `useHttp` and
-   * the `http` helpers alike, but never the requests made with `request()`
-   * (the inbox's own). Cancellations and errors other than an error status
-   * or a real network failure are left out. Reported at once, or, while a
-   * `request()` call is in flight, once those calls have settled.
+   * A request through Inertia's http client failed (visits, `useHttp`, the
+   * `http` helpers), except those made with `request()`. Cancellations are
+   * left out. Reported once any `request()` calls in flight have settled.
    */
   onRequestFailure(listener: (failure: RequestFailure) => void): () => void
   visit(url: string, opts: VisitOptions): void
   /**
-   * Changes the address bar without a request: Inertia's client-side visit
-   * (`router.push`, or `router.replace` with `replace`), which keeps the
-   * page's props, its state and the scroll, and stores the entry in the
-   * history the way Inertia restores it on back and forward. Optional:
-   * bindings without it leave the url to `history.replaceState`.
+   * Changes the address bar without a request, through Inertia's
+   * client-side visit (`router.push`, or `router.replace` with `replace`),
+   * keeping props, state and scroll. Optional: without it the url is left
+   * to `history.replaceState`.
    *
-   * May return a promise that settles once the visit is over: written to
-   * the address bar, or dropped because a newer visit superseded it
-   * (Inertia then leaves the address alone). From then on the list page
-   * takes the address bar as its url again. Without one, the list counts
-   * its write until the address bar moves. Settle it only once the address
-   * is written or the visit dropped (Inertia's `onFinish`): an `async`
-   * function that only calls `router.push` settles before Inertia writes
-   * the history entry, and the list goes back to the old tab for a moment.
+   * May return a promise that settles once the address is written or the
+   * visit was dropped (Inertia's `onFinish`); the list page then takes the
+   * address bar as its url again. Settling earlier, such as an `async`
+   * function that only calls `router.push`, makes the list flash the old tab.
    */
   setUrl?(url: string, opts?: { replace?: boolean }): void | Promise<void>
   /**
    * `opts.signal` aborts the request (the inbox's timeout); bindings that
-   * cannot abort may ignore it: the caller stops waiting anyway. `data` is
-   * a JSON body for `'post'` and for `'delete'` too (`unmuteGroup()`).
+   * cannot abort may ignore it. `data` is a JSON body for `'post'` and `'delete'`.
    */
   request(
     method: 'get' | 'post' | 'delete',
@@ -129,25 +109,21 @@ interface CancelableEvent<D> {
 }
 
 /**
- * The slices of Inertia 3's `router` and `http` we use, as declared in
- * `@inertiajs/core/types/{router,http,types}.d.ts`. Inertia's own `.d.ts`
- * files use extensionless relative imports, which this package's NodeNext
- * resolution cannot follow (they degrade to `any`), so we narrow to these
- * shapes to keep the adapter type-checked. Apps resolving with `bundler`
- * still see the real types on the public signature.
+ * The slices of Inertia 3's `router` and `http` we use. Inertia's `.d.ts`
+ * files use extensionless imports that NodeNext cannot follow (they degrade
+ * to `any`), so we declare the shapes to keep the adapter type-checked.
  */
 interface ClientVisitParams {
   url: string
   preserveScroll: boolean
   preserveState: boolean
-  /** Called once the visit is over, also when a newer visit made Inertia drop it. */
+  /** Called once the visit is over, also when dropped for a newer one. */
   onFinish: () => void
 }
 
 interface RouterLike {
   on(type: 'flash', cb: (event: { detail: { flash: unknown } }) => void): () => void
-  // A callback returning `false` makes Inertia call preventDefault()
-  // (`onGlobalEvent` in @inertiajs/core 3.11).
+  // A callback returning `false` makes Inertia call preventDefault().
   on(
     type: 'httpException',
     cb: (event: CancelableEvent<{ response: RawResponse }>) => boolean | void
@@ -194,12 +170,9 @@ interface HttpLike {
 }
 
 /**
- * Inertia's XHR client already lowercases header names, but a custom
- * client (the axios adapter, an app's own) may not, so we do it again.
- *
- * The body is parsed on first read and cached: every Inertia response
- * (whole pages included) reaches the response listeners, and the toast
- * listener only needs the headers.
+ * Lowercases header names (a custom client may not) and parses the body on
+ * first read: every response, whole pages included, reaches the listeners,
+ * and most only need the headers.
  */
 function normalize(res: RawResponse): HttpResponseLike {
   const headers: Record<string, string> = {}
@@ -232,11 +205,7 @@ function parseBody(data: unknown): unknown {
   }
 }
 
-/**
- * Inertia's client rejects with `HttpResponseError` on >= 400. We check its
- * shape rather than `instanceof`, so a second copy of @inertiajs/core in the
- * app's bundle does not break the check.
- */
+/** Reads the response of Inertia's `HttpResponseError` by shape, as a second copy of the package would break `instanceof`. */
 function responseOf(error: unknown): RawResponse | null {
   if (typeof error !== 'object' || error === null || !('response' in error)) return null
   const response = (error as { response: unknown }).response
@@ -244,12 +213,7 @@ function responseOf(error: unknown): RawResponse | null {
   return response as RawResponse
 }
 
-/**
- * What a client error says about the request, or null for what is not a
- * failed request: a cancellation (`ERR_CANCELLED`) or any other error.
- * Checked by shape (`HttpResponseError` and `HttpNetworkError` in Inertia
- * 3.11 carry `code`, `url` and, for a response, `response`).
- */
+/** What a client error says about the request, or null for a cancellation or any other error. Checked by shape. */
 function failureOf(error: unknown): RequestFailure | null {
   if (typeof error !== 'object' || error === null) return null
   const { code, url } = error as { code?: unknown; url?: unknown }
@@ -261,10 +225,7 @@ function failureOf(error: unknown): RequestFailure | null {
   return null
 }
 
-/**
- * A listener bug must not break Inertia's own request pipeline, so its
- * error is reported (as an uncaught error would be) instead of thrown.
- */
+/** Reports a listener's error instead of throwing, so it cannot break Inertia's pipeline. */
 function safely(fn: () => void) {
   try {
     fn()
@@ -275,13 +236,12 @@ function safely(fn: () => void) {
 }
 
 /**
- * Adapts Inertia 3's `router` and `http` to `InertiaBindings`. Nothing is
- * touched until a method is called, so this is safe to call during SSR.
+ * Adapts Inertia 3's `router` and `http` to `InertiaBindings`. Safe during
+ * SSR: nothing is touched until a method is called.
  *
- * Inertia 3 has no public getter for the current page: the initial page
- * arrives through the `navigate` event (`type: 'initial'`), fired after
- * `createInertiaApp` mounts. Subscribers registered after that must read
- * the initial props from the app (`usePage`) themselves.
+ * Inertia 3 has no getter for the current page: the initial page arrives
+ * through `navigate` after `createInertiaApp` mounts. Later subscribers must
+ * read the initial props from the app (`usePage`).
  */
 export function createInertiaBindings(
   inertiaRouter: typeof InertiaRouter,
@@ -291,9 +251,9 @@ export function createInertiaBindings(
   const router = inertiaRouter as unknown as RouterLike
   const http = inertiaHttp as unknown as HttpLike
   const claimTimeout = options.claimTimeout ?? 10_000
-  /** Errors of the requests made with `request()`, claimed in its catch. */
+  /** Errors of `request()` calls, claimed in its catch. */
   const own = new WeakSet<object>()
-  /** One promise per `request()` call in flight, resolved (never rejected) once it settled. */
+  /** One promise per `request()` call in flight, resolved once it settled. */
   const inFlight = new Set<Promise<void>>()
   return {
     onFlash(listener) {
@@ -303,10 +263,7 @@ export function createInertiaBindings(
     },
 
     onPage(listener) {
-      // A regular visit fires `navigate` and then `success` with the same
-      // page object; reporting it once spares listeners a duplicate. A
-      // client-side visit (`router.push`/`replace`, `replaceProp`) fires
-      // `clientVisit`, and no `navigate` at all when it replaces.
+      // A visit fires `navigate` then `success` with the same page: report it once.
       let last: PageLike | null = null
       const emit = (page: PageLike, source: PageSource) => {
         if (page === last) return
@@ -314,16 +271,13 @@ export function createInertiaBindings(
         listener(page.props, source)
       }
       const offNavigate = router.on('navigate', (event) => {
-        // `type` exists since Inertia 3.11 (the package's floor). A back or
-        // forward restores props saved in the history entry, and a
-        // prefetched page comes from a cache: both may be old.
+        // History and prefetched pages may be old.
         const { page, type, cached } = event.detail
         emit(page, type === 'history' ? 'history' : cached ? 'cached' : 'server')
       })
-      // A visit Inertia answers from its prefetch cache sends no request, so
-      // it fires `before` but never `start`. With `replace` it fires no
-      // `navigate` either (which carries `cached`), only `success`: that is
-      // where a cached page is told apart. Prefetches have their own visits.
+      // A visit answered from the prefetch cache fires `before` but never
+      // `start`, and with `replace` no `navigate` either, so `success` is
+      // where a cached page is told apart.
       const announced = new Set<unknown>()
       const started = new Set<unknown>()
       const forget = (id: unknown) => {
@@ -333,7 +287,7 @@ export function createInertiaBindings(
       const offBefore = router.on('before', (event) => {
         const visit = event.detail.visit
         if (visit.prefetch) return
-        // A cancelled visit never reaches `success`: keep the set small.
+        // A cancelled visit never reaches `success`: bound the set.
         if (announced.size >= 50) forget(announced.values().next().value)
         announced.add(visit.id)
       })
@@ -363,8 +317,7 @@ export function createInertiaBindings(
         safely(() => listener(normalize(response)))
         return response
       })
-      // Error statuses skip the response handlers in Inertia 3 and go to
-      // the error handlers instead; they can carry toasts too.
+      // Inertia 3 sends error statuses to the error handlers; they can carry toasts too.
       const offError = http.onError((error) => {
         const response = responseOf(error)
         if (response) safely(() => listener(normalize(response)))
@@ -377,7 +330,7 @@ export function createInertiaBindings(
 
     onHttpException(listener) {
       return router.on('httpException', (event) => {
-        // An earlier listener (or the app's own) already handled it.
+        // Already handled by an earlier listener.
         if (event.defaultPrevented) return
         return listener(normalize(event.detail.response))
       })
@@ -392,19 +345,15 @@ export function createInertiaBindings(
       const off = http.onError((error) => {
         const failure = failureOf(error)
         if (!failure) return
-        // Inertia runs the error handlers inside the client call and only
-        // then rethrows the same error object to the caller, which is where
-        // `request()` claims it. So an error of ours always arrives while
-        // its call is in flight: with none in flight, the failure is the
-        // app's, decided now.
+        // Inertia runs the error handlers, then rethrows the same error
+        // object, where `request()` claims it. So one of ours always arrives
+        // while its call is in flight; with none in flight it is the app's.
         if (inFlight.size === 0) return report(error, failure)
-        // Otherwise wait until every call in flight right now has settled
-        // (each claims its error in its catch, before settling), however
-        // long the app's own error handlers take before Inertia rethrows.
-        // Bounded, so a hung request cannot hold a toast forever. Identity,
-        // not the url, so an app request to the same url still counts.
-        // Nothing is returned: Inertia awaits each handler, and the inbox
-        // call cannot settle before the handlers are done.
+        // Wait for the calls in flight to settle (each claims its error
+        // first), bounded so a hung request cannot hold a toast forever.
+        // Claimed by identity, not url, so an app request to the same url
+        // still counts. Not returned: Inertia awaits handlers, which would
+        // deadlock with the inbox call.
         let timer: ReturnType<typeof setTimeout> | undefined
         const bound = new Promise<void>((resolve) => {
           timer = setTimeout(resolve, claimTimeout)
@@ -426,7 +375,7 @@ export function createInertiaBindings(
 
     visit(url, opts) {
       const { method, data, ...rest } = opts
-      // Only the options that were set: Inertia's defaults apply to the rest.
+      // Only options that were set, so Inertia's defaults apply to the rest.
       const extra = Object.fromEntries(Object.entries(rest).filter(([, v]) => v !== undefined))
       router.visit(url, {
         method: (method ?? 'get').toLowerCase() as VisitMethod,
@@ -436,12 +385,9 @@ export function createInertiaBindings(
     },
 
     setUrl(url, opts = {}) {
-      // A client-side visit: no request, the same props (the inbox's
-      // shared prop keeps its identity, so the store ignores it).
-      // Inertia queues it and, when a newer visit supersedes it before it
-      // is written (`Page.set`), drops it without touching the address; it
-      // calls `onFinish` in both cases, after the history write when there
-      // is one.
+      // No request and the same props (the shared prop keeps its identity,
+      // so the store ignores it). Inertia drops it if a newer visit
+      // supersedes it, and calls `onFinish` either way.
       return new Promise<void>((resolve) => {
         const params = { url, preserveScroll: true, preserveState: true, onFinish: () => resolve() }
         if (opts.replace) router.replace(params)
@@ -450,8 +396,7 @@ export function createInertiaBindings(
     },
 
     async request(method, url, data, headers = {}, opts = {}) {
-      // Inertia's client sends the XSRF cookie back as a header, which is
-      // why we use it instead of fetch.
+      // Inertia's client sends the XSRF cookie back as a header; fetch would not.
       const config = {
         method,
         url,
@@ -465,16 +410,14 @@ export function createInertiaBindings(
       try {
         return normalize(await http.getClient().request(config))
       } catch (error) {
-        // Ours: kept out of onRequestFailure (the inbox reports its own
-        // failures in its state).
+        // Keep our errors out of onRequestFailure.
         if (typeof error === 'object' && error !== null) own.add(error)
-        // An error status is an answer, not a failure: the caller decides
-        // what to do with it. Network errors and cancellations propagate.
+        // An error status is an answer; network errors and cancellations propagate.
         const response = responseOf(error)
         if (response) return normalize(response)
         throw error
       } finally {
-        // After the catch above: whoever waits on it sees the claim.
+        // After the catch, so waiters see the claim.
         inFlight.delete(settled)
         settle()
       }
