@@ -7,14 +7,12 @@ import { TOASTS_HEADER, type ToastData } from '../wire.js'
 import { translatorOf } from '../i18n.js'
 import { previousToasts, toastFlashKey } from './flash.js'
 
-// Kept here too, where it was first exported.
+// Re-exported for apps that import it from the middleware.
 export { TOASTS_HEADER }
 
 /**
- * The largest header value the middleware sends. Servers and proxies
- * commonly refuse a header block over 8 KB (nginx and Node's defaults are
- * 8 or 16 KB for all headers together), and a response refused there loses
- * far more than its toasts.
+ * The largest header value the middleware sends: proxies commonly refuse a
+ * header block over 8 KB, which would lose far more than the toasts.
  */
 export const MAX_TOASTS_HEADER_BYTES = 8192
 
@@ -22,8 +20,8 @@ const encode = (toasts: ToastData[]) =>
   Buffer.from(JSON.stringify(toasts), 'utf8').toString('base64')
 
 /**
- * The newest toasts whose encoded list fits in the header, in the order
- * they were queued, and the older ones that did not fit.
+ * The newest toasts whose encoded list fits in the header, and the older
+ * ones that did not.
  */
 function fitHeader(toasts: ToastData[]): { value: string; rest: ToastData[] } {
   const kept: ToastData[] = []
@@ -50,20 +48,15 @@ function uniqueById(toasts: ToastData[]): ToastData[] {
 
 /**
  * Whether the caller can read the response's headers: code that called the
- * server (fetch, `useHttp`, the inbox) and handles the answer. A navigation
- * (a link, a form, the address bar, a download), an `EventSource` (the
- * Transmit stream) and a subresource (an image, a script, a font…) never
- * look at them, so their toasts are kept for the next page. In order:
+ * server (fetch, `useHttp`, the inbox). A navigation, an `EventSource` or a
+ * subresource never looks at them, so their toasts are kept for the next
+ * page. In order:
  *
- * 1. `Accept: text/event-stream` (an `EventSource`) never reads them.
- * 2. With `Sec-Fetch-Dest` (every current browser, on https and
- *    localhost): only `empty`, the destination of fetch and XHR, reads them.
- * 3. With only `Sec-Fetch-Mode`: `cors` and `same-origin` read them;
- *    `navigate` and `no-cors` (subresources) do not.
- * 4. Without them (plain http on a LAN address, older browsers, other
- *    clients): `X-Requested-With` (Inertia's clients, jQuery) reads them,
- *    then an `Accept` that prefers JSON to HTML. Anything else, no `Accept`
- *    and a bare `* / *` included, does not.
+ * 1. `Accept: text/event-stream` never reads them.
+ * 2. With `Sec-Fetch-Dest`: only `empty` (fetch and XHR) reads them.
+ * 3. With only `Sec-Fetch-Mode`: `cors` and `same-origin` read them.
+ * 4. Without either (plain http on a LAN, older browsers): `X-Requested-With`,
+ *    then an `Accept` that prefers JSON to HTML.
  */
 export function readsHeaders(request: HttpContext['request']): boolean {
   const accept = request.header('accept')
@@ -79,43 +72,29 @@ export function readsHeaders(request: HttpContext['request']): boolean {
 
 /**
  * Delivers the toasts nobody rendered. Register it after the session
- * middleware, so the flash below is committed with the session.
+ * middleware, so the flash is committed with the session.
  *
- * - A redirect (or Inertia's 409 external redirect) has no page to show
- *   them, so they ride the session flash to the next request, where
- *   `flashToasts` picks them up. Toasts flashed by the previous request and
- *   not rendered yet go along, since flash messages only last one request
- *   and a redirect chain would otherwise lose them.
- * - A non-Inertia request whose caller never reads the headers (a
- *   navigation to a download or a plain page, an `EventSource`, an image or
- *   another subresource; see `readsHeaders`) cannot show them either: they
- *   are flashed like a redirect's, for the next Inertia page. So are they
- *   when the response's headers were already sent (a stream).
- * - The answer to a non-Inertia request from code that reads the headers (a
- *   fetch or `useHttp` call answered with JSON, a 204, text, a file…) gets
- *   them in a header, base64
- *   so any UTF-8 title survives as a header value, together with the ones
- *   the previous request flashed and no page showed yet (a poll landing
- *   right after a redirect). They are not flashed as well, so a toast never
- *   shows twice. The header is kept under `MAX_TOASTS_HEADER_BYTES`: the
- *   newest toasts that fit are sent, and the older ones are flashed for the
- *   next page (dropped, with a warning, only without a session).
- * - An Inertia response that is not a page has no way to show them, and
- *   they are dropped rather than resurfacing on some unrelated later page.
- * - An error that escapes the handler keeps them in the flash, like a
- *   redirect, and is rethrown as is.
+ * - A redirect has no page to show them, so they ride the session flash to
+ *   the next request (`flashToasts` picks them up), together with toasts
+ *   flashed by the previous request and not rendered yet.
+ * - A non-Inertia request whose caller never reads headers, or whose headers
+ *   were already sent, flashes them the same way.
+ * - The answer to a non-Inertia request from code that reads headers gets
+ *   them base64-encoded in a header, up to `MAX_TOASTS_HEADER_BYTES`: the
+ *   newest fit, the older are flashed (dropped with a warning without a
+ *   session). They are not flashed as well, so a toast never shows twice.
+ * - An Inertia response that is not a page drops them, rather than showing
+ *   them on some unrelated later page.
+ * - An error that escapes the handler keeps them in the flash and is
+ *   rethrown as is.
  */
 export default class ToastMiddleware {
   async handle(ctx: HttpContext, next: NextFn) {
     try {
       await next()
     } catch (error) {
-      // AdonisJS usually turns a handler's error into a response before it
-      // reaches here, but an error that escapes (a failing exception
-      // handler, a middleware outside the router's error handling) would
-      // otherwise lose the toasts flashed by the previous request and those
-      // queued in this one. They are kept in the flash in case the session
-      // is still committed, and the original error goes on untouched.
+      // An error that escapes the exception handler would lose the queued
+      // toasts: keep them in the flash and rethrow.
       this.#safely(ctx, () => this.#flash(ctx))
       throw error
     }
@@ -134,8 +113,7 @@ export default class ToastMiddleware {
 
   /** Carries the undelivered toasts to the next request through the session flash. */
   #flash(ctx: HttpContext) {
-    // Translated now, in this request's locale: the next request only
-    // passes the flashed data along.
+    // Translated here, in this request's locale; the next one only passes them on.
     this.#flashList(
       ctx,
       uniqueById([...previousToasts(ctx), ...ctx.toast.drain(translatorOf(ctx))])
@@ -165,12 +143,10 @@ export default class ToastMiddleware {
     if (redirect) return this.#flash(ctx)
 
     if (!request.header('X-Inertia')) {
-      // Nobody would read the header (a navigation, a stream, a subresource),
-      // or it can no longer be set: keep them for the next page.
+      // Nobody would read the header, or it can no longer be set.
       if (!readsHeaders(request) || response.response.headersSent) return this.#flash(ctx)
 
-      // Whatever the body (JSON, none, text, a file), the caller reads
-      // headers: `fromHeaders()` for a fetch, the http client on its own.
+      // Whatever the body, this caller reads headers.
       const toasts = uniqueById([...previousToasts(ctx), ...queue.drain(translatorOf(ctx))])
       if (toasts.length === 0) return
       const { value, rest } = fitHeader(toasts)
@@ -186,8 +162,7 @@ export default class ToastMiddleware {
 
     if (queue.isEmpty()) return
 
-    // Usually an Inertia page rendered without `flashToasts` in the
-    // middleware's `flash()`, which is worth spotting when debugging.
+    // Often an Inertia page rendered without `flashToasts` in `flash()`.
     ctx.logger.debug('adonis-inertia-notifications: toasts discarded, nothing could deliver them')
     queue.drain()
   }

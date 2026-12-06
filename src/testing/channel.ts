@@ -15,17 +15,14 @@ export interface TestChannelSend<Message = unknown, Targets = unknown> {
 
 /**
  * A Facteur channel that sends nothing and records each message it is
- * handed, for tests that send for real. Facteur's `fake()` records the
- * send before any `shouldSend()` runs, so it cannot show that a mute, a
- * `once()` key or a switched-off preference skipped a channel; a real send
- * through this channel can. It is its own config provider, so it stands in
- * `config/notifications.ts` where a channel goes:
+ * handed. Unlike Facteur's `fake()`, which records before `shouldSend()`
+ * runs, it shows whether a mute, a `once()` key or a preference skipped the
+ * channel. Use it in `config/notifications.ts` where a channel goes:
  *
  *   export const mailbox = new TestChannel('mail')
  *   // channels: { mail: app.inTest ? mailbox : channels.mail() }
  *
- * One instance lives as long as the process: call `clear()` before each
- * test.
+ * Call `clear()` before each test.
  */
 export class TestChannel<Message = unknown, Targets = unknown> implements Channel<
   {},
@@ -33,10 +30,10 @@ export class TestChannel<Message = unknown, Targets = unknown> implements Channe
   void,
   Targets
 > {
-  // Only carries the targets type for Facteur's inference, like its own channels.
+  // Carries the targets type for Facteur's inference.
   [kTargetSymbol] = null as unknown as Targets
 
-  /** As a config provider: AdonisJS resolves it to the channel itself. */
+  /** Marks it as a config provider. */
   readonly type = 'provider' as const
 
   /** Every send since the last `clear()`, oldest first. */

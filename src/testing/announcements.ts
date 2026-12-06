@@ -1,14 +1,12 @@
-// After inertiaui/notifications' testing helpers for announcements
-// (docs/notification-center/testing.md), MIT, © Protone Media B.V.
+// After inertiaui/notifications' testing helpers for announcements, MIT, © Protone Media B.V.
 import type { AnnouncementManager } from '../announcements/announcement_manager.js'
 import type { AnnouncementRow } from '../announcements/visibility.js'
 import type { NotifiableRef } from '../types.js'
 import type { ToastAssert } from './toasts.js'
 
 /**
- * The part of the manager the announcement helpers read: any
- * `InboxManager` fits, such as the app's `services/main`. Passed in, not
- * resolved here, so this entry imports no AdonisJS module.
+ * The part of the manager the helpers read: any `InboxManager` fits. Passed
+ * in, so this entry imports no AdonisJS module.
  */
 export type AnnouncementAssertManager = {
   config: { announcements: unknown }
@@ -16,9 +14,8 @@ export type AnnouncementAssertManager = {
 }
 
 /**
- * What an announcement is matched by: a string is its id or its title as
- * published (the untranslated key); a function receives the row as the
- * person sees it (`data.titleValues`, `readAt`...).
+ * What an announcement is matched by: a string is its id or its title key;
+ * a function receives the row as the person sees it.
  */
 export type AnnouncementMatcher = string | ((row: AnnouncementRow) => boolean)
 
@@ -56,11 +53,9 @@ function listed(rows: AnnouncementRow[]): string {
 const OFF = 'announcements are off (no "announcements" in config/inbox.ts)'
 
 /**
- * Fails unless the target sees an announcement that matches, read by the
- * notification center's own visibility query (its audience, tenant,
- * expiry, switched-off categories and removal); without a matcher,
- * unless it sees any. The failure lists what it sees. Fails while
- * announcements are off.
+ * Fails unless the target sees an announcement that matches (any, without a
+ * matcher), using the inbox's own visibility query. The failure lists what
+ * it sees. Fails while announcements are off.
  *
  *   await assertAnnouncementVisible(assert, inbox, target, 'announcements.maintenance')
  */
@@ -84,8 +79,7 @@ export async function assertAnnouncementVisible(
 
 /**
  * Fails if the target sees an announcement that matches (see
- * `assertAnnouncementVisible`), naming it. Fails while announcements are
- * off, as nothing could show then.
+ * `assertAnnouncementVisible`). Fails while announcements are off.
  */
 export async function assertAnnouncementHidden(
   assert: ToastAssert,

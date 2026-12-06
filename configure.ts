@@ -12,10 +12,9 @@ type Codemods = Awaited<ReturnType<Configure['createCodemods']>>
 type Dialect = 'mysql' | 'other' | 'any'
 
 /**
- * Where and for which database the app's migrations go, from the default
- * connection in `config/database.ts`: its `migrations.paths` (an app may
- * keep them in modules, as the starter kit does), else the app's
- * migrations directory, relative to the app root; and its `client`.
+ * Where and for which database the app's migrations go: the default
+ * connection's `migrations.paths` (else the app's migrations directory) and
+ * its `client`.
  */
 async function migrationTarget(
   command: Configure
@@ -40,15 +39,13 @@ async function migrationTarget(
 }
 
 /**
- * The app's database config. `node ace configure` does not boot the app, so
- * `app.config` is not loaded there: the config file is imported instead
- * (it reads `#start/env`, which loads `.env`). `null` when the app has no
- * such file; the app's migrations directory is used then. A file that fails
- * to import (a failed env validation) throws: its folders are unknown.
+ * The app's database config. `configure` does not boot the app, so the
+ * config file is imported instead; `null` when there is none. A file that
+ * fails to import throws, since its folders are unknown.
  */
 async function databaseConfig(command: Configure): Promise<any> {
   const app = command.app
-  // `app.config` is a getter over a config that exists only once booted.
+  // `app.config` only exists once the app is booted.
   const loaded = (app as { config?: { get<T>(key: string, fallback: T): T } }).config
   if (loaded) return loaded.get<any>('database', null)
   const exists = (name: string) =>
@@ -57,8 +54,7 @@ async function databaseConfig(command: Configure): Promise<any> {
       () => false
     )
   if (!(await exists('database.ts')) && !(await exists('database.js'))) return null
-  // A URL: the app's importer hands an absolute path to `import()`, which
-  // Node on Windows refuses.
+  // A URL: Node on Windows refuses an absolute path in `import()`.
   const module = await app.import(pathToFileURL(app.configPath('database.js')).href)
   return (module as { default?: unknown }).default ?? null
 }
@@ -77,9 +73,8 @@ async function publishedMigrations(command: Configure, folders: string[]) {
 const names = (contents: string, word: string) => new RegExp(`(['"\`])${word}\\1`).test(contents)
 
 /**
- * The tables of each feature, one migration each, after the create one.
- * An app whose create migration already makes a feature's table (the
- * single migration of 0.1.0 and 0.2.0) does not get it again.
+ * The tables of each feature, one migration each, after the create one. An
+ * app whose create migration already makes a table does not get it again.
  */
 const FEATURES = [
   { stub: 'inbox_preferences', table: 'inbox_preferences' },
@@ -118,8 +113,7 @@ async function publish(
 export async function configure(command: Configure) {
   const codemods = await command.createCodemods()
 
-  // Read before anything is written: without the app's migration folders,
-  // configure would publish into the wrong one.
+  // Read before writing anything: configure would publish into the wrong folder.
   let target: Awaited<ReturnType<typeof migrationTarget>>
   try {
     target = await migrationTarget(command)
@@ -137,10 +131,8 @@ export async function configure(command: Configure) {
   await codemods.makeUsingStub(stubsRoot, 'config/inbox.stub', {})
   /**
    * A migration's file name carries a timestamp, so running configure again
-   * would publish a second copy and the next migrate would fail with "table
-   * already exists". Each one is published once, looking in every folder
-   * the app's migrate reads; the others go next to the create one. The
-   * timestamps follow each other, so they run in order.
+   * would publish a second copy. Each is published once, looking in every
+   * folder the app's migrate reads, with increasing timestamps.
    */
   const migrations = await publishedMigrations(command, folders)
   const published = migrations.map(({ file }) => file)
@@ -162,8 +154,7 @@ export async function configure(command: Configure) {
     null
   )
   if (create) {
-    // A create migration from before the lifecycle schema (its `throttled`
-    // column tells) gets the alter migration that brings it up to date.
+    // An older create migration (no `throttled` column) gets the alter migration.
     const hasLifecycle = names(contents, 'throttled') ? 'the create migration already has it' : null
     await publish(command, codemods, next('inbox_lifecycle'), published, hasLifecycle)
   }
@@ -178,9 +169,8 @@ export async function configure(command: Configure) {
   })
 
   /**
-   * Router middleware runs after the session middleware in the default
-   * kernel, which the toast middleware needs: its flash is only committed
-   * when it runs inside the session.
+   * Router middleware runs after the session middleware, which the toast
+   * middleware needs to commit its flash.
    */
   await codemods.registerMiddleware('router', [
     { path: 'adonis-inertia-notifications/toast_middleware' },

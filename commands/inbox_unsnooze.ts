@@ -1,14 +1,11 @@
-// Adapted from inertiaui/notifications (src/Console/UnsnoozeCommand.php), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications, MIT, © Protone Media B.V.
 import { BaseCommand } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 
 /**
- * Optional: the reads already bring a user's ended snoozes back (and an
- * open tab reads at `counts.wakeAt`). Scheduled every minute, this also
- * brings them back for users who are not around, on time: each item comes
- * back on top as new and is announced on realtime (open tabs count it).
- * Nothing else is sent: no mail nor any other channel. The reference's
- * `inertia-notifications:unsnooze`.
+ * Optional: reads already bring a user's ended snoozes back. Scheduled every
+ * minute, this also does it for users who are not around: each item comes
+ * back on top as new and is announced on realtime. Nothing else is sent.
  */
 export default class InboxUnsnooze extends BaseCommand {
   static commandName = 'inbox:unsnooze'

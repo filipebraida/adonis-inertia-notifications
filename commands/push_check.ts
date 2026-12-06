@@ -1,4 +1,4 @@
-// Adapted from inertiaui/notifications (src/Console/CheckPushCommand.php), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications, MIT, © Protone Media B.V.
 import { BaseCommand } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 import type { Database } from '@adonisjs/lucid/database'
@@ -6,10 +6,8 @@ import type { Database } from '@adonisjs/lucid/database'
 import type { InboxManager } from '../src/inbox/inbox_manager.js'
 
 /**
- * What the checks use of the package, imported when the command runs:
- * `node ace` imports every command module to list it, so the module
- * itself loads nothing but Ace (the push layer, the models, vine and
- * Lucid would load with every Ace command of the app).
+ * What the checks use of the package, imported when the command runs: `node
+ * ace` imports every command module to list it, so this module loads only Ace.
  */
 async function load() {
   const [config, routes, keys, manager, listeners, provider, fs] = await Promise.all([
@@ -36,9 +34,7 @@ type Lib = Awaited<ReturnType<typeof load>>
 
 /**
  * The domains of a subject Apple's push service refuses (403
- * `BadJwtToken`). Reported by the reference
- * (`REF/src/WebPush/Vapid.php`, `REF/docs/notification-center/web-push.md`),
- * not verified here.
+ * `BadJwtToken`), as reported by other implementations; not verified here.
  */
 const PLACEHOLDER_DOMAINS = ['localhost', 'example.com', 'example.net', 'example.org']
 
@@ -46,16 +42,13 @@ const MIGRATE =
   'run "node ace migration:run" (an app installed before web push publishes the migration first with "node ace configure adonis-inertia-notifications")'
 
 /**
- * Checks each part of the web push setup, one line per part, and says the
- * fix of each failure on the line after it. Exits with 1 when any part
- * fails, so a deploy can run it; a warning (something that works but
- * often goes wrong later) does not fail. Prints no key material but the
+ * Checks each part of the web push setup, one line per part, with the fix of
+ * each failure on the next line. Exits 1 when any part fails, so a deploy
+ * can run it; a warning does not fail. Prints no key material but the
  * public key, shortened.
  *
- * The app boots inside the command (not before it), so a boot that fails
- * is reported as a failed check with its own message: keys that are not
- * one P-256 pair (decision 18 of Stage 5) or only some of them set, with
- * the VAPID fix, or any other reason, said as it is.
+ * The app boots inside the command, so a failed boot is reported as a failed
+ * check with its own message.
  */
 export default class PushCheck extends BaseCommand {
   static commandName = 'inbox:push:check'
@@ -88,9 +81,8 @@ export default class PushCheck extends BaseCommand {
       if (!this.app.isBooted) await this.app.boot()
       if (!this.app.isReady) await this.app.start(() => {})
     } catch (error) {
-      // Said as it is: keys that are not one pair, or only some of them set,
-      // but also any other reason. A message of the package names the key
-      // and its fix, never a key's value; any url in it is redacted.
+      // Said as it is: a package message names the key and its fix, never a
+      // key's value, and any url in it is redacted.
       const message = this.#lib.redacted(error)
       const keys = /VAPID|"push\./.test(message)
       this.#fail(
@@ -137,7 +129,7 @@ export default class PushCheck extends BaseCommand {
         `${push.publicKey.slice(0, 8)}…${push.publicKey.slice(-4)} (one P-256 pair)`
       )
     } else {
-      // Unreachable once booted (the provider refuses such keys); kept for an app that skipped it.
+      // Unreachable once booted: the provider refuses such keys.
       this.#fail('VAPID keys', problem, 'generate a new pair with "node ace inbox:push:vapid"')
     }
 
@@ -194,9 +186,8 @@ export default class PushCheck extends BaseCommand {
   }
 
   /**
-   * The worker route is registered and serves the worker file of the
-   * installed package (no request is made). Its path is read from the
-   * route itself, with any prefix of a group the app wrapped it in.
+   * The worker route is registered and serves the installed package's worker
+   * file (no request is made).
    */
   async #checkWorker(manager: InboxManager) {
     const label = 'Service worker route'
@@ -230,7 +221,7 @@ export default class PushCheck extends BaseCommand {
     this.#pass(label, json.pattern)
   }
 
-  /** Decision 14 of Stage 5: the app declares the push column. */
+  /** The app must declare the push column. */
   #checkPreferences(manager: InboxManager) {
     const label = 'Push preference column'
     const preferences = manager.config.preferences
@@ -280,8 +271,7 @@ export default class PushCheck extends BaseCommand {
       )
       return
     }
-    // A fresh deploy: no device yet. Without push.url each device's links
-    // use the origin it subscribes from, which is what most apps want.
+    // A fresh deploy has no device yet; links then use each device's origin.
     this.#pass(
       label,
       "each device's origin (no push.url): nothing to check until a device subscribes"

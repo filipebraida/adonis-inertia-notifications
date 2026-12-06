@@ -1,4 +1,4 @@
-// Adapted from inertiaui/notifications (src/ToastAction.php), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications, MIT, © Protone Media B.V.
 
 import { sanitizeUrl } from '../http/safe_url.js'
 import { translate, type Translator } from '../i18n.js'
@@ -8,9 +8,8 @@ import type { ActionData, JsonObject, StoredActionData } from '../types.js'
 type Method = ActionData['method']
 
 /**
- * Every field of an action with its default. Actions stored by older
- * versions lack the newer fields, so the inbox serializer fills them from
- * here and the client always receives the same shape.
+ * Every field of an action with its default, so the client always receives
+ * the same shape, including for actions stored without newer fields.
  */
 export const ACTION_DEFAULTS: Omit<ActionData, 'label'> = Object.freeze({
   url: null,
@@ -32,10 +31,9 @@ type Values = Record<string, unknown>
 
 /**
  * A button or link attached to an inbox item or a toast. Its texts (label,
- * altText, result) are translation keys or literals with `{placeholders}`,
- * like titles: a toast translates them when it is delivered (`serialize`),
- * an inbox item stores them raw with their values (`toStored`) and the
- * serializer translates them when the item is read.
+ * altText, result) are translation keys or literals with `{placeholders}`.
+ * A toast translates them on delivery; an inbox item stores them raw and
+ * translates them when read.
  */
 export class ToastAction {
   #data: ActionData
@@ -103,7 +101,7 @@ export class ToastAction {
 
   /**
    * Keeps the page's scroll position after the Inertia visit. Unset, the
-   * client picks the default for the method; `false` overrides it.
+   * client picks the default for the method.
    */
   preserveScroll(flag = true): this {
     this.#data.preserveScroll = flag
@@ -129,8 +127,8 @@ export class ToastAction {
   }
 
   /**
-   * Tells screen reader users how to do the same without the toast, such
-   * as "Undo from the Trash page": a toast may close before they reach it.
+   * Tells screen reader users how to do the same without the toast, such as
+   * "Undo from the Trash page".
    */
   altText(text: string | null, values: Values = {}): this {
     this.#data.altText = text
@@ -149,10 +147,9 @@ export class ToastAction {
   }
 
   /**
-   * The wire shape, with the texts resolved by the translator (`ctx.i18n`);
-   * without one, placeholders are only filled in. An unsafe url
-   * (`javascript:`, `//host`, ...) is dropped here, so neither a toast nor
-   * a stored inbox action can ever carry one to the client.
+   * The wire shape, with texts resolved by the translator (placeholders only
+   * filled in without one). An unsafe url is dropped, so neither a toast nor
+   * a stored action can carry one to the client.
    */
   serialize(translator: Translator = null): ActionData {
     const { label, altText, result } = this.#data
@@ -167,9 +164,8 @@ export class ToastAction {
   }
 
   /**
-   * What an inbox item stores: the texts untranslated, with their values,
-   * so each reader gets them in their own locale. The url is vetted here
-   * and again when the item is read.
+   * What an inbox item stores: untranslated texts with their values. The url
+   * is vetted here and again on read.
    */
   toStored(): StoredActionData {
     return {

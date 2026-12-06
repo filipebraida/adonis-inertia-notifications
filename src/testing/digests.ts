@@ -1,8 +1,5 @@
 // Adapted from inertiaui/notifications, MIT, © Protone Media B.V.: the digest
-// and notification hours assertions (`assertDigestFrequency`,
-// `assertHeldForDigest`, `assertNothingHeldForDigest`, `assertDigestSent`,
-// `assertNoDigestSent`, `assertWithinNotificationHours`,
-// `assertOutsideNotificationHours` in `src/Testing/InteractsWithNotificationCenter.php`).
+// and notification hours assertions.
 import { digestOf } from '../digests/digest_mark.js'
 import { interpolate } from '../interpolate.js'
 import type { DigestManager } from '../digests/digest_manager.js'
@@ -20,9 +17,8 @@ import type { TestChannel } from './channel.js'
 import type { ToastAssert } from './toasts.js'
 
 /**
- * The part of the manager the digest helpers read: any `InboxManager` fits,
- * such as the app's `adonis-inertia-notifications/services/main`. It is
- * passed in, not resolved here, so this entry imports no AdonisJS module.
+ * The part of the manager the digest helpers read: any `InboxManager` fits.
+ * Passed in, so this entry imports no AdonisJS module.
  */
 export type DigestAssertManager = {
   config: Pick<ResolvedInboxConfig, 'digests'>
@@ -40,18 +36,16 @@ export type NotificationHoursAssertManager = Pick<InboxManager, 'quietState' | '
 }
 
 /**
- * A title, or a test of a held item. A title matches the title as the
- * notification gave it (a translation key or a literal) or that title
- * formatted with its values, untranslated. A test matches only when it
- * returns `true` itself: a truthy value or a Promise is no match.
+ * A title, or a test of a held item. A title matches as the notification
+ * gave it, or formatted with its values, untranslated. A test matches only
+ * when it returns `true`.
  */
 export type HeldMatcher = string | ((item: InboxHeldItem) => boolean)
 
 /**
  * A title, or a test of one entry of a digest (and the whole digest). A
- * title matches the entry's title as sent (translated), as the
- * notification gave it, or formatted with its values, untranslated. A test
- * matches only when it returns `true` itself, as {@link HeldMatcher}'s.
+ * title matches as sent (translated), as given, or formatted untranslated.
+ * A test matches only when it returns `true`.
  */
 export type DigestMatcher = string | ((entry: InboxDigestEntry, digest: InboxDigest) => boolean)
 
@@ -60,7 +54,7 @@ const HOURS_OFF = 'notification hours are off (no "notificationHours" in config/
 
 function fail(assert: ToastAssert, message: string): never {
   assert.fail(message)
-  // `assert.fail` of @japa/assert throws; a plain object might not.
+  // A plain assert object may not throw.
   throw new Error(message)
 }
 
@@ -80,7 +74,7 @@ function titlesOf(item: InboxHeldItem): { given: string; formatted: string } | n
   const data = item.data as { title?: unknown; titleValues?: unknown; actor?: unknown } | null
   if (!data || typeof data.title !== 'string') return null
   const values = { ...((data.titleValues as Record<string, unknown> | undefined) ?? {}) }
-  // A collapsed send names its actor: the held item has that one.
+  // A collapsed send names its actor.
   const actor = data.actor as { name?: unknown } | null | undefined
   if (!Object.hasOwn(values, 'actors') && typeof actor?.name === 'string')
     values.actors = actor.name
@@ -99,7 +93,7 @@ function heldText(item: InboxHeldItem): string {
   return `${JSON.stringify(title)} (${item.channel}, sent at ${item.sendAt.toISOString()})`
 }
 
-/** What is held for a digest (a pause or the hours too): not what waits for `unlessReadWithin()`. */
+/** What is held for a digest, not what waits for `unlessReadWithin()`. */
 async function heldForDigest(
   assert: ToastAssert,
   inbox: DigestAssertManager,
@@ -115,14 +109,11 @@ async function heldForDigest(
 const sendsOf = (items: InboxHeldItem[]) => new Set(items.map((item) => item.sendId)).size
 
 /**
- * Fails unless a mail (or another digest channel's message) of the target,
- * in its tenant, is held: for a digest, the end of a pause or the start of
- * the notification hours. It matches a title (as the notification gave it,
- * or formatted with its values, untranslated) or a predicate given the
- * held item (`InboxHeldItem`: `category`, `digestAt`, `sendAt`, `data`…).
- * `channel` narrows to one Facteur channel; `times` asks for that many
- * sends. A mail waiting for `unlessReadWithin()` is not held for a digest.
- * Fails while digests are off. The message lists what is held instead.
+ * Fails unless a message of the target, in its tenant, is held for a digest
+ * (until the end of a pause or the start of the notification hours). It
+ * matches a title or a predicate given the held item. `channel` narrows to
+ * one Facteur channel; `times` asks for that many sends. Fails while digests
+ * are off. The failure lists what is held.
  *
  *   await assertHeldForDigest(assert, inbox, target, 'Invoice {number} paid')
  */
@@ -154,10 +145,7 @@ export async function assertHeldForDigest(
   )
 }
 
-/**
- * Fails if anything of the target, in its tenant, is held for a digest (a
- * pause or the hours). Fails while digests are off.
- */
+/** Fails if anything of the target, in its tenant, is held for a digest. Fails while digests are off. */
 export async function assertNothingHeldForDigest(
   assert: ToastAssert,
   inbox: DigestAssertManager,
@@ -203,11 +191,9 @@ const digestOwnerText = ({ digest, tenantId }: { digest: InboxDigest; tenantId: 
 
 /**
  * Fails unless the test channel received a digest for the target, in its
- * tenant: any digest, or one with an entry that matches a title (as sent,
- * as the notification gave it, or formatted with its values, untranslated)
- * or a predicate given the entry and the digest. A digest is what
- * `InboxDigestNotification` (or the app's subclass) built; a mail sent at
- * once is not one. Send the due digests first (`sendDueDigests`).
+ * tenant: any digest, or one with an entry that matches a title or a
+ * predicate given the entry and the digest. Send the due digests first
+ * (`sendDueDigests`).
  *
  *   assertDigestSent(assert, sentMail, target, 'Invoice INV-7 paid')
  */
@@ -275,9 +261,8 @@ export function assertNoDigestSent(
 }
 
 /**
- * Sends the digests (and what waits for `unlessReadWithin()`) due at `at`,
- * as the scheduled `inbox:digests:send` would, and answers what it did.
- * Throws while digests are off, so a test cannot pass for want of them.
+ * Sends the digests due at `at`, as `inbox:digests:send` would, and answers
+ * what it did. Throws while digests are off.
  */
 export async function sendDueDigests(
   inbox: DigestAssertManager,
@@ -289,9 +274,8 @@ export async function sendDueDigests(
 
 /**
  * Fails unless the target gets the category, in its tenant, with that
- * frequency: what it saved, else `instant`. Fails for a category that is
- * not in the preferences table, or offers no digest (no `digest: true`,
- * locked, or no digest channel), and while digests are off.
+ * frequency (the saved one, else `instant`). Fails for a category that
+ * offers no digest, and while digests are off.
  */
 export async function assertDigestFrequency(
   assert: ToastAssert,
@@ -356,9 +340,9 @@ async function withinHours(
 }
 
 /**
- * Fails unless `at` (now by default) is within the target person's
- * notification hours, in their zone. Hours the person never turned on are
- * no limit: it passes. Fails while notification hours are off.
+ * Fails unless `at` (now by default) is within the target's notification
+ * hours, in their zone. Hours never turned on are no limit. Fails while
+ * notification hours are off.
  */
 export async function assertWithinNotificationHours(
   assert: ToastAssert,
@@ -373,10 +357,9 @@ export async function assertWithinNotificationHours(
 }
 
 /**
- * Fails unless `at` (now by default) is outside the target person's
- * notification hours, in their zone: a notification then arrives quietly
- * and a mail waits. Fails while the person has not turned their hours on,
- * and while notification hours are off.
+ * Fails unless `at` (now by default) is outside the target's notification
+ * hours, in their zone. Fails while the person has not turned their hours
+ * on, and while notification hours are off.
  */
 export async function assertOutsideNotificationHours(
   assert: ToastAssert,

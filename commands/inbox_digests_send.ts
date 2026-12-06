@@ -1,12 +1,11 @@
-// Adapted from inertiaui/notifications (src/Console/SendDigestsCommand.php), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications, MIT, © Protone Media B.V.
 import { BaseCommand, flags } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 
 /**
  * Sends the digests that are due: `inbox.digests.sendDue()`. Run it every
- * minute (cron, a process manager, or call `sendDue()` from a scheduled
- * job); two runs at once never send one digest twice. The reference's
- * `inertia-notifications:send-digests`.
+ * minute (cron, a process manager or a scheduled job); two runs at once
+ * never send one digest twice.
  */
 export default class InboxDigestsSend extends BaseCommand {
   static commandName = 'inbox:digests:send'
@@ -34,8 +33,7 @@ export default class InboxDigestsSend extends BaseCommand {
     this.logger.success(
       `Sent ${plural(run.sent, 'digest')} to ${plural(run.owners, 'owner')} (${run.left} left out, ${run.failed} failed, ${run.moved} moved)`
     )
-    // Exit 0 also with failed sends (the next run tries them again): a
-    // monitor reads the counts from this line instead.
+    // Exit 0 even with failed sends (the next run retries): read the counts.
     this.logger.log(JSON.stringify(run))
   }
 }

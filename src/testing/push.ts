@@ -1,8 +1,5 @@
 // Adapted from inertiaui/notifications, MIT, © Protone Media B.V.: the push
-// fake and its assertions (`src/Testing/PushFake.php`, `Push::fake()` in
-// `src/Push.php`, and `fakePush`, `createPushSubscription`, `assertPushed`,
-// `assertNotPushed`, `assertNothingPushed` in
-// `src/Testing/InteractsWithNotificationCenter.php`).
+// fake and its assertions.
 import { createECDH, randomBytes, randomUUID } from 'node:crypto'
 
 import {
@@ -19,9 +16,8 @@ import type { ToastAssert } from './toasts.js'
 export type { PushSource, RecordedPush }
 
 /**
- * The part of the manager the push helpers use: any `InboxManager` fits,
- * such as the app's `adonis-inertia-notifications/services/main`. It is
- * passed in, not resolved here, so this entry imports no AdonisJS module.
+ * The part of the manager the push helpers use: any `InboxManager` fits.
+ * Passed in, so this entry imports no AdonisJS module.
  */
 export type PushTestManager = {
   config: Pick<ResolvedInboxConfig, 'push'>
@@ -31,49 +27,37 @@ export type PushTestManager = {
 /** What `fakePush()` returns. */
 export interface PushFake {
   /**
-   * Every push recorded so far, oldest first: one per device it went to.
-   * A push is recorded once dispatched, so await `inbox.push.settled()`
-   * before reading it (the assertion helpers do).
+   * Every push recorded so far, oldest first, one per device. Await
+   * `inbox.push.settled()` before reading it (the assertion helpers do).
    */
   recorded(): RecordedPush[]
   /**
-   * Waits for the pushes in flight, then sends for real again (and turns
-   * push off again when the fake turned it on). What was recorded stays.
-   * Another `fakePush()` is valid once it resolved; calling it again does
-   * nothing.
+   * Waits for the pushes in flight, then sends for real again. What was
+   * recorded stays. Calling it again does nothing.
    */
   restore(): Promise<void>
 }
 
-/** What the fake's assertions read beside the recorded pushes. */
+/** The manager each fake was installed on, for the assertions. */
 const managers = new WeakMap<PushFake, PushTestManager>()
 
 /**
  * Replaces the sending of pushes with a recorder, and returns it. Each push
- * that would go to a device is recorded with the device's owner, its id and
- * the payload as it would be sent: the real sender's rules still apply to
- * each device (an expired one is removed; one on a host off `push.hosts`,
- * of another VAPID key or without a base for its link is skipped), only
- * the request is not made. While it is installed a push runs at once, not
- * through `push.dispatch`.
+ * is recorded with the device's owner, its id and the payload; the real
+ * sender's rules still apply to each device, only the request is not made.
  *
- * A push is recorded when it is dispatched, that is after its send's
- * transaction committed: under a test suite's global transaction, a send
- * made in a transaction of its own is not pushed (nor recorded) until the
- * global transaction commits, which it does not in that test (rolled back
- * after it). One that commits (`db.commitGlobalTransaction()`) pushes it
- * then.
+ * A push is recorded after its send's transaction commits, so under a test
+ * suite's global transaction a send made in a transaction of its own is not
+ * recorded until `db.commitGlobalTransaction()`.
  *
- * Each record also says what the push was built from (`source`: the row's
- * id, type and category, and the title as the message gave it, with its
- * values), so a test can match the message's title whatever
- * `push.preview` or the translation made of the title sent.
+ * Each record has a `source` (the row's id, type, category and the title as
+ * given), so a test can match the title whatever `push.preview` or the
+ * translation did to it.
  *
  * With a `push` block whose keys and subject are unset (a test environment
- * without `VAPID_*`), it turns the sending on with a key pair generated
- * once per process and the block's other options. Throws while the config
- * has no `push` block, and while another fake is installed on the same
- * inbox (await its `restore()` first).
+ * without `VAPID_*`), it turns sending on with a generated key pair. Throws
+ * while the config has no `push` block, and while another fake is installed
+ * on the same inbox (await its `restore()` first).
  *
  *   const fake = fakePush(inbox)
  *   // ... send, then
@@ -88,7 +72,7 @@ export function fakePush(inbox: PushTestManager): PushFake {
   const fake: PushFake = {
     recorded: () => pushes.map((push) => structuredClone(push)),
     restore() {
-      // Once: a later call must not remove a fake installed since.
+      // Once, so a later call cannot remove a fake installed since.
       restored ??= inbox.push.settled().then(() => hook(null))
       return restored
     },
@@ -114,20 +98,13 @@ export type PushTestDevice = {
   endpoint: string
   /** The browser's public key and auth secret, as the browser sent them (URL-safe base64). */
   keys: { p256dh: string; auth: string }
-  /**
-   * The browser's private key (a P-256 scalar, URL-safe base64): with
-   * `keys.auth`, what decrypts a push really sent to `endpoint` (RFC 8291),
-   * for a test that sends to a push service of its own.
-   */
+  /** The browser's private key (P-256 scalar, URL-safe base64): with `keys.auth`, it decrypts a push sent to `endpoint` (RFC 8291). */
   privateKey: string
 }
 
 /** What `createPushSubscription()` may set. */
 export type PushTestDeviceOptions = {
-  /**
-   * Defaults to `https://fcm.googleapis.com/fcm/send/<random>` when
-   * `push.hosts` allows it, else a random path on the first host it allows.
-   */
+  /** Defaults to a random FCM endpoint when `push.hosts` allows it, else a random path on its first host. */
   endpoint?: string
   /** The user agent the device list reads the browser and system from. Defaults to none. */
   userAgent?: string | null
@@ -190,17 +167,15 @@ function defaultEndpoint(hosts: string[]): string {
 }
 
 /**
- * A title, or a test of the push's notification (and the whole record,
- * with `source`). A title matches the title sent, the message's title as
- * it gave it (a translation key or a literal) or that title formatted with
- * its values, untranslated.
+ * A title, or a test of the push's notification (and the whole record). A
+ * title matches the title sent, or the message's title as given.
  */
 export type PushMatcher =
   string | ((notification: PushPayload['notification'], push: RecordedPush) => boolean)
 
 function fail(assert: ToastAssert, message: string): never {
   assert.fail(message)
-  // `assert.fail` of @japa/assert throws; a plain object might not.
+  // A plain assert object may not throw.
   throw new Error(message)
 }
 
@@ -210,7 +185,7 @@ function managerOf(fake: PushFake): PushTestManager {
   return inbox
 }
 
-/** The pushes recorded once every push dispatched so far is done. */
+/** The pushes recorded once every dispatched push is done. */
 async function settledPushes(fake: PushFake): Promise<RecordedPush[]> {
   await managerOf(fake).push.settled()
   return fake.recorded()
@@ -232,10 +207,7 @@ const matches = (matcher: PushMatcher) => (push: RecordedPush) =>
       push.source?.untranslatedTitle === matcher
     : matcher(push.payload.notification, push) === true
 
-/**
- * A push's title in a message: the title sent, after the message's title
- * when they differ (`"invoices.paid" sent as "Fatura INV-7 paga"`).
- */
+/** A push's title for a message: `"invoices.paid" sent as "Fatura INV-7 paga"` when they differ. */
 function titleOf(push: RecordedPush): string {
   const sent = JSON.stringify(push.payload.notification.title)
   const given = push.source?.title
@@ -255,10 +227,7 @@ function titlesAndOwners(pushes: RecordedPush[]): string {
   return [...seen].join(', ')
 }
 
-/**
- * Whether the manager's database holds a global transaction (Lucid's
- * `withGlobalTransaction()`), read loosely: only to explain a failure.
- */
+/** Whether Lucid holds a global transaction, read loosely: only to explain a failure. */
 function inGlobalTransaction(inbox: PushTestManager): boolean {
   try {
     const db = (inbox as unknown as { db?: { connectionGlobalTransactions?: unknown } }).db
@@ -270,12 +239,9 @@ function inGlobalTransaction(inbox: PushTestManager): boolean {
 }
 
 /**
- * Fails unless a push to the target's person matches: a title (the title
- * sent, the message's title as it gave it, or that title formatted with
- * its values, untranslated), or the predicate given the payload's
- * `notification` (`title`, `body`, `navigate`, `tag`, `data`...) and the
- * whole record (with `source`). Waits for the pushes in flight first. The
- * message says what was pushed instead.
+ * Fails unless a push to the target's person matches a title or a predicate
+ * given the payload's `notification` and the whole record. Waits for the
+ * pushes in flight first. The failure says what was pushed.
  *
  *   await assertPushed(assert, fake, target, 'Invoice paid')
  */
@@ -309,9 +275,8 @@ export async function assertPushed(
 
 /**
  * Fails if a push to the target's person matches (see `assertPushed`).
- * Waits for the pushes in flight first. Under a global transaction, a
- * send made in a transaction of its own is not pushed during the test, so
- * this passes for it whatever the rules say.
+ * Under a global transaction a send made in its own transaction is not
+ * pushed during the test, so this passes for it.
  */
 export async function assertNotPushed(
   assert: ToastAssert,

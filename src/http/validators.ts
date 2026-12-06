@@ -26,20 +26,17 @@ export const BATCH_ACTIONS = [
 export type BatchAction = (typeof BATCH_ACTIONS)[number]
 
 /**
- * Upper bound of a batch. Large enough for "select all" on a loaded page,
- * small enough to keep a single request cheap.
+ * Upper bound of a batch.
  */
 export const MAX_BATCH = 100
 
 /**
- * The furthest a snooze may reach. Nobody snoozes a notification for
- * years; the UI offers a week.
+ * The furthest a snooze may reach, in days.
  */
 export const MAX_SNOOZE_DAYS = 366
 
 /**
- * The furthest a pause may reach (decision 15 of Stage 4), like a snooze:
- * the menu's longest preset is "tomorrow".
+ * The furthest a pause may reach, in days.
  */
 export const MAX_PAUSE_DAYS = 366
 
@@ -47,11 +44,8 @@ export const MAX_PAUSE_DAYS = 366
 export const SNOOZE_CLOCK_SKEW_MS = 60_000
 
 /**
- * An ISO 8601 date and time with its zone: an uppercase `Z` or a `±HH:MM`
- * offset, the forms `Date.prototype.toISOString` and every ISO formatter
- * write. A time without a zone would be read in the server's zone, not
- * the user's; the looser forms (`z`, `+0300`) are not ones `Date.parse`
- * reads alike everywhere.
+ * An ISO 8601 date and time with its zone (`Z` or `±HH:MM`). Without a zone
+ * the time would be read in the server's zone, not the user's.
  */
 const ISO_WITH_ZONE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/
 
@@ -64,9 +58,7 @@ const snoozeWindow = vine.createRule((value, _options, field) => {
   }
   // Read at validation time, not when the validator was compiled.
   const now = Date.now()
-  // Checked as it will be stored, cut to the second (`wholeSeconds`): the
-  // manager checks that value again, and a time inside the bound whose
-  // whole second is not would pass here and fail there.
+  // Checked as it will be stored (cut to the second), like the manager does.
   if (Math.floor(time / 1000) * 1000 < now - SNOOZE_CLOCK_SKEW_MS) {
     field.report('The {{ field }} field must be in the future', 'after', field)
   } else if (time > now + MAX_SNOOZE_DAYS * 24 * 60 * 60 * 1000) {
@@ -78,7 +70,7 @@ const snoozeWindow = vine.createRule((value, _options, field) => {
   }
 })
 
-/** When a snoozed item comes back: a `Date`, from now (give or take a minute) to a year ahead. */
+/** When a snoozed item comes back, as a `Date`. */
 const snoozeUntil = () =>
   vine
     .string()
@@ -88,8 +80,7 @@ const snoozeUntil = () =>
 
 /**
  * A configured category key once any is configured; any stored value
- * otherwise. Trimmed and bounded as `askedScope` reads a url's category, so
- * the page's rows and the list's request name the same one.
+ * otherwise. Trimmed and bounded as `askedScope` reads a url's category.
  */
 function categoryRule(config: Pick<ResolvedInboxConfig, 'categories'>) {
   const categories = Object.keys(config.categories)
@@ -99,11 +90,8 @@ function categoryRule(config: Pick<ResolvedInboxConfig, 'categories'>) {
 }
 
 /**
- * The list validator depends on the app's config (`maxPerPage`, the
- * categories and the tabs), so it is built per manager instead of at
- * import time. A tab must be a configured key: with none configured, every
- * `tab` is rejected. A category must be a configured key once any is
- * configured; without them it filters by whatever was stored.
+ * Built per manager, since it depends on the config. A tab must be a
+ * configured key; so must a category once any is configured.
  */
 export function listValidator(
   config: Pick<ResolvedInboxConfig, 'maxPerPage' | 'categories' | 'tabs'>
@@ -122,8 +110,7 @@ export function listValidator(
 
 /**
  * `category` and `tab` follow the list route's rules, so "mark all" acts on
- * exactly the list on screen: the whole inbox, one category, one tab, or a
- * category within a tab.
+ * exactly the list on screen.
  */
 export function bulkValidator(config: Pick<ResolvedInboxConfig, 'categories' | 'tabs'>) {
   const tabs = config.tabs.map((tab) => tab.key)
@@ -132,8 +119,7 @@ export function bulkValidator(config: Pick<ResolvedInboxConfig, 'categories' | '
       before: vine.string().uuid().optional(),
       category: categoryRule(config),
       tab: vine.string().in(tabs).optional(),
-      // Only `/archive` reads it: archive what was read, leave the rest.
-      // Strict: a JSON boolean, so a typo is a 422 and not "everything".
+      // Only `/archive` reads it. A strict boolean: a typo is a 422, not "everything".
       onlyRead: vine.boolean({ strict: true }).optional(),
     })
   )
@@ -147,9 +133,8 @@ export const seenItemsValidator = vine.compile(
 )
 
 /**
- * The action the user ran, by index. The text shown is that action's
- * `result`, resolved when read: a client cannot send its own (the server
- * API still can, through `manager.complete(..., { message })`).
+ * The action the user ran, by index. Its `result` text is resolved when
+ * read: a client cannot send its own.
  */
 export const completeValidator = vine.compile(
   vine.object({
@@ -183,9 +168,8 @@ export const snoozeValidator = vine.compile(
 )
 
 /**
- * When a pause ends: an ISO 8601 time with its zone, strictly in the
- * future and at most {@link MAX_PAUSE_DAYS} days ahead. No clock skew is
- * allowed, unlike a snooze: a pause that already ended pauses nothing.
+ * When a pause ends: an ISO 8601 time with its zone, strictly in the future
+ * and at most {@link MAX_PAUSE_DAYS} days ahead. No clock skew is allowed.
  */
 const pauseWindow = vine.createRule((value, _options, field) => {
   if (typeof value !== 'string') return
@@ -222,9 +206,8 @@ export const pauseValidator = vine.compile(
 export type BatchPayload = { action: BatchAction; ids: string[]; until?: Date }
 
 /**
- * `until` is only read, and then required, when the action is `snooze`;
- * any other action drops it unread, so a stale value left in a body is
- * never a 422.
+ * `until` is read, and required, only for `snooze`; other actions drop it
+ * unread, so a stale value is never a 422.
  */
 export const batchValidator = vine.compile(
   vine
@@ -265,23 +248,18 @@ const featureOff = vine.createRule((_value, options: { feature: string }, field)
 const refused = (feature: string) => vine.any().use(featureOff({ feature })).optional()
 
 /**
- * `POST /preferences`, built per manager (Stage 6): the choices and the
- * channels' switches (each a boolean, as in Stage 5); with digests on, the
- * frequencies (each one the config offers, `instant` included); with
- * notification hours on, `notificationHours` (`enabled`, and up to 4
- * `HH:MM-HH:MM` ranges per day given); with either on, the `timezone` (an
- * IANA name, never an offset). A key of a feature that is off is a 422.
- * At least one key. Unknown categories and days are kept or dropped as
- * before and ignored by the manager; the week without a range is the
- * manager's check, on the hours as stored.
+ * `POST /preferences`, built per manager: the choices, the channels'
+ * switches, and, when those features are on, `frequencies`,
+ * `notificationHours` and `timezone`. A key of a feature that is off is a
+ * 422. At least one key. Unknown categories and days pass and are ignored
+ * by the manager.
  */
 export function preferencesUpdateValidator(
   config: Pick<ResolvedInboxConfig, 'digests' | 'notificationHours'>
 ) {
   const { digests, notificationHours } = config
   const zone = digests !== null || notificationHours !== null
-  // Every key counts as something to save, a refused one too, so a body
-  // with only a key of a feature that is off is refused for that key alone.
+  // A refused key counts too, so a body with only that key is refused for it.
   const keys = ['preferences', 'channels', 'frequencies', 'notificationHours', 'timezone']
   const others = (key: string) => keys.filter((other) => other !== key)
   const day = () =>

@@ -3,16 +3,14 @@ import type { NotifiableRef, ResolvedInboxConfig } from '../types.js'
 import type { ToastAssert } from './toasts.js'
 
 /**
- * The part of the manager the inbox helpers read: any `InboxManager` fits,
- * such as the app's `adonis-inertia-notifications/services/main`. It is
- * passed in, not resolved here, so this entry imports no AdonisJS module
- * (it loads in any Node test process).
+ * The part of the manager the inbox helpers read: any `InboxManager` fits.
+ * Passed in, so this entry imports no AdonisJS module.
  */
 export type InboxAssertManager = Pick<InboxManager, 'findByAnyId' | 'isMuted'> & {
   config: { actions: { mute: boolean } }
 }
 
-/** `users:1`, or `users:1 in tenant "org-9"`: whose inbox a message talks about. */
+/** `users:1`, or `users:1 in tenant "org-9"`. */
 function owner(target: NotifiableRef): string {
   const who = `${target.type}:${target.id}`
   return target.tenantId === null || target.tenantId === undefined
@@ -22,7 +20,7 @@ function owner(target: NotifiableRef): string {
 
 function fail(assert: ToastAssert, message: string): never {
   assert.fail(message)
-  // `assert.fail` of @japa/assert throws; a plain object might not.
+  // A plain assert object may not throw.
   throw new Error(message)
 }
 
@@ -34,19 +32,15 @@ type SnoozeState =
   | { state: 'snoozed'; id: string; until: Date }
 
 /**
- * What the server would say of the row: snoozed only while it is not
- * archived and its time is still ahead. A snooze whose time passed is not
- * snoozed any more, even before a read brings it back (it is then listed in
- * the inbox again). The read never wakes anything: a wake would move the row
- * under a new id, under the test's feet.
+ * The snooze state of the row: snoozed only while it is not archived and its
+ * time is ahead. Never wakes the row, as a wake would give it a new id.
  */
 async function snoozeState(
   manager: InboxAssertManager,
   target: NotifiableRef,
   id: string
 ): Promise<SnoozeState> {
-  // By any id: a row that moved to the top (a wake, a key() re-send, a
-  // collapse) keeps its previous ids, as `GET /:id/open` follows them.
+  // By any id: a row that moved to the top keeps its previous ids.
   const row = await manager.findByAnyId(target, id)
   if (!row) return { state: 'missing' }
   if (row.archivedAt) return { state: 'archived', id: row.id }
@@ -76,9 +70,8 @@ function found(id: string, state: SnoozeState): string {
 }
 
 /**
- * Fails unless the target's notification is snoozed: it exists for that
- * owner and tenant, is not archived, and its snooze ends in the future.
- * `id` may also be an id the row had before it moved to the top.
+ * Fails unless the target's notification is snoozed: it exists, is not
+ * archived, and its snooze ends in the future. `id` may be a previous id.
  *
  *   await assertSnoozed(assert, inbox, { type: 'users', id: '1', tenantId: null }, id)
  */
@@ -98,8 +91,7 @@ export async function assertSnoozed(
 
 /**
  * Fails if the target's notification is snoozed (see `assertSnoozed`), or
- * if it does not exist for that owner and tenant: a missing item is
- * reported, not taken as "not snoozed".
+ * does not exist.
  */
 export async function assertNotSnoozed(
   assert: ToastAssert,
@@ -115,15 +107,12 @@ export async function assertNotSnoozed(
   )
 }
 
-/** The note a mute failure adds while muting is off, when the store holds mutes anyway. */
+/** The note a mute failure adds while muting is off. */
 function muteNote(manager: InboxAssertManager): string {
   return manager.config.actions.mute ? '' : ' (actions.mute is off: stored mutes skip nothing)'
 }
 
-/**
- * Fails unless the target muted the group (a thread) in its tenant, as
- * stored: like `inbox.isMuted()`, whatever `actions.mute` says.
- */
+/** Fails unless the target muted the group in its tenant, as `inbox.isMuted()` reads it. */
 export async function assertMuted(
   assert: ToastAssert,
   inbox: InboxAssertManager,
@@ -151,11 +140,7 @@ export async function assertNotMuted(
   )
 }
 
-/**
- * The part of the manager the preference and pause helpers read: any
- * `InboxManager` fits, such as the app's `services/main`, as for
- * `InboxAssertManager`.
- */
+/** The part of the manager the preference and pause helpers read. */
 export type InboxPreferencesAssertManager = Pick<InboxManager, 'preferencesFor' | 'pausedUntil'> & {
   config: Pick<ResolvedInboxConfig, 'preferences' | 'pause'>
 }
@@ -166,13 +151,10 @@ const PREFERENCES_OFF =
   'preferences are off (no channel in "preferences.channels" of config/inbox.ts, or no category offers one)'
 
 /**
- * Fails unless the target's choice for the category on the channel, in
- * its tenant, is `enabled`: what it saved, else the default (on, or off
- * for an `optIn` category). A locked category is always on. It reads the
- * category's own choice: a channel switched off as a whole
- * (`assertChannelPreferenceSet`) keeps the choices under it. Fails for a
- * category that is not in the preferences table or a channel it does not
- * offer, so a typo cannot pass, and while preferences are off.
+ * Fails unless the target's choice for the category on the channel, in its
+ * tenant, is `enabled` (the saved one, else the default). It reads the
+ * category's own choice, not the channel's global switch. Fails for an
+ * unknown category or channel, and while preferences are off.
  *
  *   await assertPreferenceSet(assert, inbox, target, 'billing', 'mail', false)
  */
@@ -210,10 +192,9 @@ export async function assertPreferenceSet(
 }
 
 /**
- * Fails unless the switch of the whole channel, in the target's tenant,
- * is `enabled` (on until the user turns it off). Fails for a channel that
- * is not configured or has no switch (`globalSwitch: false`), and while
- * preferences are off.
+ * Fails unless the switch of the whole channel, in the target's tenant, is
+ * `enabled`. Fails for an unknown channel or one without a switch, and
+ * while preferences are off.
  */
 export async function assertChannelPreferenceSet(
   assert: ToastAssert,
@@ -243,9 +224,9 @@ export async function assertChannelPreferenceSet(
 const PAUSE_OFF = 'pausing is off (no "pause" in config/inbox.ts)'
 
 /**
- * Fails unless the target (the person: a pause holds in every tenant) is
- * paused now; with `until`, unless the pause ends at that time, to the
- * second. Fails while pausing is off, as a stored pause then does nothing.
+ * Fails unless the target is paused now (a pause holds in every tenant);
+ * with `until`, unless it ends at that time, to the second. Fails while
+ * pausing is off.
  */
 export async function assertPaused(
   assert: ToastAssert,
@@ -263,10 +244,7 @@ export async function assertPaused(
   fail(assert, `${expected}, but it is paused until ${end.toISOString()}`)
 }
 
-/**
- * Fails if the target is paused now (see `assertPaused`). A pause whose
- * end has passed is no pause. Fails while pausing is off.
- */
+/** Fails if the target is paused now (see `assertPaused`). Fails while pausing is off. */
 export async function assertNotPaused(
   assert: ToastAssert,
   inbox: InboxPreferencesAssertManager,

@@ -7,10 +7,9 @@ import { generateVapidKeys } from '../src/push/keys.js'
 /**
  * Generates one VAPID key pair for web push and prints it with the lines
  * that use it: the three environment variables, their declaration in
- * `start/env.ts` and the `push` block of `config/inbox.ts`. Unlike the
- * reference, it writes no file (decision 17 of Stage 5): the app's `.env`
- * is the app's, so the command is safe to run anywhere, and there is
- * nothing to overwrite (no `--force`). It needs no app boot, no database.
+ * `start/env.ts` and the `push` block of `config/inbox.ts`. It writes no
+ * file (the app's `.env` is the app's), so it is safe to run anywhere and
+ * there is nothing to overwrite. It needs no app boot, no database.
  * This output is the only place the package ever prints a private key.
  */
 export default class PushVapid extends BaseCommand {

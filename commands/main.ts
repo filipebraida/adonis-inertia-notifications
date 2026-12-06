@@ -1,9 +1,8 @@
 import type { CommandMetaData } from '@adonisjs/core/types/ace'
 
 /**
- * Static index of the commands this package ships. AdonisJS resolves the
- * commands of a package by importing its "commands" entry and calling
- * getMetaData() / getCommand(), so the commands are only loaded on demand.
+ * Static index of the commands this package ships, loaded on demand through
+ * getMetaData() / getCommand().
  */
 const commands: Array<{
   commandName: string

@@ -30,9 +30,8 @@ import type { TransmitLike } from '../src/realtime/transmit_broadcaster.js'
 const managers = new WeakMap<Router, InboxManager>()
 
 /**
- * The service worker's file. Read from this entry, which stays at
- * `providers/` in the build as in the sources, so the path is right in
- * both: `copy:templates` puts the file at `build/src/push/worker.js`.
+ * The service worker's file; `copy:templates` puts it at
+ * `build/src/push/worker.js`, the same relative path as in the sources.
  */
 export const PUSH_WORKER_FILE = fileURLToPath(new URL('../src/push/worker.js', import.meta.url))
 
@@ -43,8 +42,8 @@ export default class NotificationsProvider {
   constructor(protected app: ApplicationService) {}
 
   /**
-   * Resolved once the config is known so the model follows the table the
-   * app configured, without the model importing the container.
+   * Resolved once the config is known, so the model follows the table the
+   * app configured without importing the container.
    */
   async boot() {
     const manager = await this.app.container.make('inbox.manager')
@@ -61,21 +60,17 @@ export default class NotificationsProvider {
     await this.#wirePush(manager)
     await this.#wireDigests(manager)
     setActiveManager(manager)
-    // A previous app in the same process (tests) may have registered its
-    // routes; until this one does, the url falls back to the config.
+    // A previous app in the same process (tests) may have registered routes.
     setInboxUrlResolver(null)
 
-    // Each router remembers its own manager: the macro lives on the Router
-    // class, which is shared by every app in the process (tests boot many).
+    // The macro lives on the Router class, shared by every app in the process.
     const router = await this.app.container.make('router')
     managers.set(router, manager)
-    // For `toRoute()` on messages and toast actions. The builder's types
-    // only accept the route names of the app being compiled, which a
-    // package cannot know, hence the cast.
+    // For `toRoute()` on messages and toast actions; the cast is because a
+    // package cannot know the app's route names.
     setRouteUrlBuilder((name, params, options) => {
-      // Only the HTTP server commits the routes, and the url builder knows
-      // none before that: a command or a worker that sends a notification
-      // would fail to resolve any name. Ace's own route commands do the same.
+      // Only the HTTP server commits the routes: a command or worker would
+      // otherwise fail to resolve any name.
       if (!router.commited) router.commit()
       const urlFor = router.urlBuilder.urlFor as unknown as (...args: unknown[]) => string
       return urlFor(name, params, options)
@@ -88,8 +83,7 @@ export default class NotificationsProvider {
       return registerInboxRoutes(this, owner, opts)
     })
 
-    // One queue per request: the getter is a singleton on each context,
-    // created the first time a toast is queued or read.
+    // One queue per request, created on first use.
     HttpContext.getter('toast', () => new ToastQueue(), true)
 
     await this.#wireRealtime(manager)
@@ -97,10 +91,8 @@ export default class NotificationsProvider {
 
   /**
    * Tab meta needs JSON functions the package only writes for Postgres,
-   * MySQL and SQLite. Checked here so a wrong database fails the boot rather
-   * than every user's first request. Only the connection config is read
-   * (the inbox uses the default connection): no connection is opened, so
-   * commands that never touch the database are unaffected.
+   * MySQL and SQLite: a wrong database fails the boot, not every first
+   * request. Only the config is read; no connection is opened.
    */
   async #checkTabMeta(manager: InboxManager) {
     if (!manager.config.tabs.some((tab) => Object.keys(tab.meta ?? {}).length > 0)) return
@@ -109,13 +101,9 @@ export default class NotificationsProvider {
   }
 
   /**
-   * A preference channel whose `via` names a channel Facteur's config
-   * (`config/notifications.ts`) does not have: its switches save and never
-   * skip a send. One warning per column, never a failure: Facteur's config
-   * is another file, and an app may build it another way. Nothing is
-   * checked when that config cannot be read. `inbox` is always known (the
-   * inbox applies its own column), and so is `push` while web push is
-   * configured.
+   * Warns, once per column, about a preference channel whose `via` names a
+   * channel Facteur's config does not have: its switches would never skip a
+   * send. Never fails the boot; skipped when that config cannot be read.
    */
   async #warnUnknownChannels(manager: InboxManager) {
     const preferences = manager.config.preferences
@@ -126,7 +114,7 @@ export default class NotificationsProvider {
         ? (facteur as { channels?: unknown }).channels
         : undefined
     if (typeof channels !== 'object' || channels === null) return
-    // `push` names web push (decision 14 of Stage 5), known while configured.
+    // `push` names web push, known while configured.
     const known = new Set([
       ...Object.keys(channels),
       'inbox',
@@ -148,11 +136,9 @@ export default class NotificationsProvider {
   }
 
   /**
-   * `@adonisjs/limiter` is an optional peer, needed only by `throttle`: it is
-   * resolved from the container (`limiter.manager`, bound by its provider)
-   * when a throttle is configured, and never touched otherwise. A throttle
-   * without it, or naming a store it does not have, fails the boot rather
-   * than leave every send uncounted.
+   * `@adonisjs/limiter` is an optional peer, needed only by `throttle`. A
+   * throttle without it, or naming a store it does not have, fails the boot
+   * rather than leave every send uncounted.
    */
   async #wireThrottle(manager: InboxManager) {
     const { throttle, throttleStore } = manager.config
@@ -173,10 +159,8 @@ export default class NotificationsProvider {
   }
 
   /**
-   * Luxon is an optional peer (decision 10 of Stage 6), needed only by the
-   * time math of digests and notification hours: imported at boot while
-   * either is on, so a missing install fails here rather than on the first
-   * send, and never imported otherwise.
+   * Luxon is an optional peer, needed only by digests and notification hours:
+   * imported at boot while either is on, so a missing install fails here.
    */
   async #wireLuxon(manager: InboxManager) {
     if (manager.config.digests === null && manager.config.notificationHours === null) return
@@ -184,12 +168,9 @@ export default class NotificationsProvider {
   }
 
   /**
-   * Digests, only when configured: the class that sends them is loaded
-   * now (`digests.notification`, else the package's), so a bad import or a
-   * class without the builder or the `deliverBy` entry of a digest channel
-   * stops the boot rather than every digest. Facteur is the container's `notifications.manager`
-   * (`@facteurjs/adonisjs`), resolved on the first `sendDue()`. Digests are
-   * translated with `@adonisjs/i18n` when the app has it, as pushes are.
+   * Digests, only when configured: the sending class is loaded at boot, so a
+   * bad import or a class without the builder or the `deliverBy` entry of a
+   * digest channel stops the boot rather than every digest.
    */
   async #wireDigests(manager: InboxManager) {
     if (manager.config.digests === null) return
@@ -238,25 +219,19 @@ export default class NotificationsProvider {
   }
 
   /**
-   * Web push, only when configured (nothing is read otherwise): VAPID keys
-   * that are not one P-256 pair stop the boot with the fix (decision 18
-   * of Stage 5), rather than fail every push; the message never quotes a
-   * key. The worker file is read once, for its route and its version.
+   * Web push, only when configured. VAPID keys that are not one P-256 pair
+   * stop the boot with the fix; the message never quotes a key.
    */
   async #wirePush(manager: InboxManager) {
     const push = manager.config.push
     if (!push) {
-      // A block without its keys and subject (a machine whose environment
-      // has none): push is off, said once so a deploy that forgot them shows.
+      // A block without keys and subject means push is off, said once.
       if (pushWithoutKeys(manager.config)) {
         const logger = await this.app.container.make('logger')
         logger.warn(
           'adonis-inertia-notifications: web push is off: "push" in config/inbox.ts has no keys and no subject (set VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY and VAPID_SUBJECT to turn it on)'
         )
-        // Never used while push is off; `fakePush()` of ./testing turns
-        // push on in such a test process, where its pushes are translated,
-        // the worker is served and the listeners run as with keys (each of
-        // them does nothing while push is off).
+        // `fakePush()` may turn push on in a test process: wire the parts anyway.
         await this.#wirePushParts(manager)
       }
       return
@@ -269,14 +244,12 @@ export default class NotificationsProvider {
   /** The worker's source, the session listeners and the translator. */
   async #wirePushParts(manager: InboxManager) {
     manager.push.useWorker(await readFile(PUSH_WORKER_FILE, 'utf8'))
-    // A shared browser stops receiving the previous person's pushes on a
-    // sign-out or another user's sign-in (decision 13 of Stage 5): by event
-    // name, without importing @adonisjs/auth.
+    // A shared browser stops receiving the previous person's pushes on sign-out
+    // or a new sign-in, by event name (no @adonisjs/auth import).
     this.#sessionListeners = registerSessionListeners(await this.app.container.make('emitter'), {
       push: manager.push,
       notifiableType: manager.config.notifiableType,
-      // Asked when the app is ready (`ready()`) and at each sign-in: an app
-      // sets its resolver after this boot, in a preload or a provider.
+      // Asked lazily: an app sets its resolver after this boot.
       hasNotifiableResolver: () => manager.hasNotifiableResolver(),
       logger: await this.app.container.make('logger'),
     })
@@ -284,10 +257,8 @@ export default class NotificationsProvider {
   }
 
   /**
-   * A push is translated in its person's locale (`push.localeOf`), else
-   * the app's default one (a stored row carries none), when the app has
-   * @adonisjs/i18n; resolved on the first push, not at boot. A locale the
-   * app does not support falls back as the i18n manager says.
+   * A push is translated in its person's locale (`push.localeOf`), else the
+   * app's default, when the app has @adonisjs/i18n; resolved on the first push.
    */
   #wireTranslator(manager: InboxManager) {
     if (!this.app.container.hasBinding('i18n')) return
@@ -303,9 +274,8 @@ export default class NotificationsProvider {
   }
 
   /**
-   * Transmit is an optional peer: it is only used when the app registered
-   * its provider, and the broadcaster module is loaded only then, so an app
-   * without it never pulls in any realtime code.
+   * Transmit is an optional peer: its broadcaster module is loaded only when
+   * the app registered its provider.
    */
   async #wireRealtime(manager: InboxManager) {
     if (manager.config.realtime === false) return
@@ -319,9 +289,8 @@ export default class NotificationsProvider {
   }
 
   /**
-   * The app key, as a string, or `null` when the app has none: it keys the
-   * identity hash of the shared prop (`InboxManager.identityOf`). Read
-   * loosely: depending on the AdonisJS version it is a string or a Secret.
+   * The app key as a string, or `null`: it keys the identity hash of the
+   * shared prop. A string or a Secret depending on the AdonisJS version.
    */
   #appKey(): string | null {
     const key = this.app.config.get<unknown>('app.appKey', null)
@@ -333,26 +302,20 @@ export default class NotificationsProvider {
   }
 
   /**
-   * After every provider started and every preload was imported: an app
-   * that names its owners with `resolveNotifiableUsing(...)` has done it
-   * by now, so a missing `push.ownerOf` is warned about at boot, not at
-   * the first sign-in that carries a device cookie. A resolver set later
-   * still (in a module imported lazily) is caught at that sign-in. Only in
-   * the `web` environment, where sign-ins happen.
+   * After every provider started and every preload was imported, so an app's
+   * `resolveNotifiableUsing(...)` is set: a missing `push.ownerOf` is warned
+   * about at boot, not at the first sign-in. Web environment only.
    */
   async ready() {
-    // Sign-ins happen in the web process only: a command, a worker or a
-    // test suite booting the app is not told (`inbox:push:check` says it).
+    // Sign-ins happen in the web process only (`inbox:push:check` covers the rest).
     if (this.app.getEnvironment() !== 'web') return
     this.#sessionListeners?.checkResolver()
   }
 
   register() {
     this.app.container.singleton('inbox.manager', async () => {
-      // The config key is "inbox" because "notifications" belongs to Facteur.
-      // A config that already went through defineConfig carries its mark and
-      // is returned as is; anything else (including a missing file) is
-      // resolved with defaults.
+      // The key is "inbox" because "notifications" belongs to Facteur. A config
+      // that already went through defineConfig carries its mark.
       const raw = this.app.config.get<InboxConfig | ResolvedInboxConfig>('inbox', {})
       const config = defineConfig(raw as InboxConfig)
       const db = await this.app.container.make('lucid.db')

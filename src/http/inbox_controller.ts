@@ -1,11 +1,5 @@
 // Adapted from inertiaui/notifications, MIT, © Protone Media B.V.: the push
-// routes (`src/Http/Controllers/PushController.php`: `subscribe` with its
-// `refresh` rule, `unsubscribe`, the device list, removing a device, and the
-// worker served uncached) and the `open` route (`InboxController::open`:
-// found in any tenant of its owner, marked read, an Inertia visit to another
-// origin answered with Inertia's location), and the announcement half of
-// the actions (`RunsBatchActions.php`: an announcement acted on for the
-// person alone, `delete` removing it from their center).
+// routes, the `open` route and the announcement half of the actions.
 import type { HttpContext } from '@adonisjs/core/http'
 import { errors as vineErrors } from '@vinejs/vine'
 
@@ -52,9 +46,8 @@ import {
 } from './validators.js'
 
 /**
- * Thrown inside a handler to end the request with a plain status. Kept
- * internal: the routes answer JSON to `fetch` calls, so they do not go
- * through the app's exception handler (which may render Inertia pages).
+ * Thrown inside a handler to end the request with a plain status. The
+ * routes answer JSON to `fetch`, so it bypasses the app's exception handler.
  */
 class HttpStop extends Error {
   constructor(
@@ -67,30 +60,28 @@ class HttpStop extends Error {
 
 type Handler = (ctx: HttpContext, target: NotifiableRef) => Promise<unknown>
 
-/** The answer for an id the announcements' read could not decide on (m-5). */
+/** The answer for an id the announcements' read could not decide on. */
 const UNDECIDED = 'Announcements unavailable, try again'
 
 /** Every action a config switch can turn off, besides `complete`. */
 type SwitchedAction = MarkAction | 'snooze' | 'unsnooze' | 'mute' | 'unmute'
 
 /**
- * HTTP side of the inbox. Every handler works on the notifiable of the
- * request, so ownership is never taken from the url: an id that belongs to
- * someone else (or to another tenant) is simply not found.
+ * HTTP side of the inbox. Ownership comes from the request's notifiable,
+ * never from the url: an id of someone else (or another tenant) is a 404.
  */
 export class InboxController {
   #listValidator: ReturnType<typeof listValidator>
   #preferencesValidator: ReturnType<typeof preferencesUpdateValidator>
   #bulkValidator: ReturnType<typeof bulkValidator>
   /**
-   * The subscribe route's validator, built for the push block it checks
-   * against once push is on (`fakePush()` may turn push on after boot).
+   * Built for the current push block: `fakePush()` may turn push on after boot.
    */
   #pushSubscribeValidator: {
     push: object
     validator: ReturnType<typeof pushSubscribeValidator>
   } | null = null
-  /** The owners (one per request) whose action scope could not be read (m-5). */
+  /** The owners (one per request) whose action scope could not be read. */
   #failedScopes = new WeakSet<NotifiableRef>()
 
   constructor(protected manager: InboxManager) {
@@ -100,13 +91,12 @@ export class InboxController {
   }
 
   /**
-   * The reads (`index`, `counts`, `show`) take the counts first: that
-   * statement also tells whether a snooze ended, and `counts()` brings
-   * those items back before the rows are read.
+   * The reads take the counts first: `counts()` brings back ended snoozes
+   * before the rows are read.
    */
   index = this.#handle(async (ctx, target): Promise<ListResponse> => {
     const query = await this.#listValidator.validate(ctx.request.qs())
-    // The announcements' scope once for the counts and the rows (decision 19).
+    // The announcements' scope once for the counts and the rows.
     const scope = await this.manager.announcements.scopeFor(target)
     const counts = await this.manager.counts(target, { scope })
     const { entries, nextCursor } = await this.manager.listEntries(
@@ -132,30 +122,21 @@ export class InboxController {
   })
 
   show = this.#handle(async (ctx, target): Promise<ItemResponse> => {
-    // An item that just came back has a new id, maybe given by this very
-    // request's wake while the client still knows the old one: the lookup
-    // also goes by previous ids, and the item answered carries the new id.
-    // An announcement is found when the person sees it (decision 20: any
-    // other id is a 404, whether it exists or not).
+    // The lookup also goes by previous ids: an item that just came back has a
+    // new id the client may not know yet. An announcement is found only when
+    // the person sees it; any other id is a 404.
     //
-    // A notification first (its previous ids too), on the default
-    // connection; its counts after, on the same connection: their read
-    // wakes due snoozes, so a row asked for that was itself due is looked
-    // up again, under the new id its wake gave it. Only an id that is none
-    // of the person's notifications is looked up as an announcement, on
-    // the primary, with its counts read there once (Task 6 review m-8):
-    // the fetch a realtime message triggers comes right after the publish,
-    // which a lagging replica would answer with a 404 (the tab would drop
-    // it for good) or count one too low. Its scope is built there, with
-    // the preferences read there too (m-7).
+    // Notifications first, then their counts: that read wakes due snoozes, so
+    // a row that was itself due is looked up again. An announcement is read
+    // on the primary: a lagging replica would answer a 404 right after the
+    // publish (the tab would drop it for good) or count one too low.
     const announcements = this.manager.announcements
     let entry: InboxEntry | null = await this.manager.findEntry(target, ctx.params.id, null)
     let counts: InboxCounts | null = null
     if (entry) {
       const scope = await announcements.scopeFor(target)
       counts = await this.manager.counts(target, { scope })
-      // Only a snooze that was due can have been woken by that read: one
-      // still running costs no second lookup (Final review A, m-8).
+      // A second lookup only when a due snooze may have been woken.
       if (
         entry.kind === 'notification' &&
         entry.row.snoozedUntil !== null &&
@@ -174,15 +155,15 @@ export class InboxController {
         entry = { kind: 'announcement', row }
         counts = await this.manager.counts(target, { scope: primary, client: write })
       } else if (failed || (await announcements.undecided(ctx.params.id, primary))) {
-        // Not a "no": the scope or the announcement's audience could not
-        // be read. A 404 would make the client drop it (m-5).
+        // Not a "no": the scope or audience could not be read, and a 404
+        // would make the client drop the item.
         throw new HttpStop(503, UNDECIDED)
       }
     }
     if (!entry || counts === null) throw new HttpStop(404, 'Not found')
     const [item] = await this.manager.serializeEntries(target, [entry], translatorOf(ctx))
-    // An announcement arrives with no quiet of its own: the person's pause
-    // and hours, now, decide whether the client plays its alerts (decision 6).
+    // An announcement has no quiet of its own: the person's pause and hours
+    // decide whether the client plays its alerts.
     if (entry.kind === 'announcement' && (await this.manager.quietNow(target))) {
       return { item, counts, quiet: true }
     }
@@ -190,16 +171,11 @@ export class InboxController {
   })
 
   /**
-   * Single item state changes. The item is looked up first, so an item that
-   * is the user's but already in the requested state answers 200 with no
-   * ids, while a foreign one answers 404. So does one that moved to the top
-   * under a new id between the lookup and the write (`#stillThere`).
-   *
+   * Single item state changes. An item that is the user's but already in the
+   * requested state answers 200 with no ids; a foreign one, or one that moved
+   * or went between the lookup and the write (`#stillThere`), answers 404.
    * An announcement the person sees is acted on for them alone (`delete`
-   * removes it from their center); one they do not see, or that went
-   * between the lookup and the write (withdrawn, expired), is a 404 too.
-   * The announcements' scope is read once for the lookup, the write and
-   * the counts of the answer.
+   * removes it from their center).
    */
   mark(action: Exclude<MarkAction, 'seen'>) {
     return this.#handle(async (ctx, target) => {
@@ -213,9 +189,8 @@ export class InboxController {
   }
 
   /**
-   * Snoozes the item until `until` (ISO 8601 with a zone, at most a
-   * minute in the past and {@link MAX_SNOOZE_DAYS} days ahead). The change
-   * carries the time as stored, cut to the second.
+   * Snoozes the item until `until` (ISO 8601 with a zone, at most a minute
+   * in the past and {@link MAX_SNOOZE_DAYS} days ahead).
    */
   snooze = this.#handle(async (ctx, target) => {
     this.#ensureEnabled('snooze')
@@ -237,10 +212,8 @@ export class InboxController {
   })
 
   /**
-   * Mutes or unmutes the thread (the group) of the item, for the user in
-   * the current tenant. An item without a group has no thread: 404, as
-   * for a disabled action (the reference answers 422). The change names
-   * the group and no ids; the counts do not move.
+   * Mutes or unmutes the thread (the group) of the item, for the user in the
+   * current tenant. An item without a group has no thread: 404.
    */
   mute = this.#muting('mute')
   unmute = this.#muting('unmute')
@@ -261,9 +234,8 @@ export class InboxController {
 
   /**
    * The threads the user muted in the tenant, newest first (at most 500),
-   * whether or not any item of them is left: for a screen of muted threads.
-   * Its counts wake ended snoozes, on purpose: it is a GET, and every GET
-   * read does (the rule is "reads wake, writes do not", see `#changed`).
+   * even when no item of them is left. A GET, so its counts wake ended
+   * snoozes (reads wake, writes do not: see `#changed`).
    */
   mutes = this.#handle(async (_ctx, target): Promise<MutesResponse> => {
     this.#ensureEnabled('mute')
@@ -272,9 +244,8 @@ export class InboxController {
   })
 
   /**
-   * Ends the mute of a group named in the body (`{ group }`), with no item
-   * of it needed. Idempotent: a group that was not muted answers the same.
-   * Announced and answered like `POST /:id/unmute`.
+   * Ends the mute of a group named in the body, with no item needed.
+   * Idempotent.
    */
   unmuteGroup = this.#handle(async (ctx, target) => {
     this.#ensureEnabled('unmute')
@@ -285,7 +256,7 @@ export class InboxController {
 
   /**
    * The user's preferences table in the tenant, labels in the request's
-   * locale. 404 while preferences are off, like a disabled action.
+   * locale. 404 while preferences are off.
    */
   preferences = this.#handle(async (ctx, target): Promise<PreferencesResponse> => {
     this.#ensurePreferences()
@@ -293,13 +264,10 @@ export class InboxController {
   })
 
   /**
-   * Saves choices (`{ preferences?, channels?, frequencies?,
-   * notificationHours?, timezone? }`, at least one) and answers the table
-   * as it now is, so the client shows what was saved, not what it sent.
-   * What cannot change (locked, unknown, unoffered) is ignored; a frequency
-   * not offered, a zone that is not one, a bad range, more than 4 ranges a
-   * day, hours on with no range in the week, or a key of a feature that is
-   * off is a 422, and nothing is saved.
+   * Saves choices (at least one of `preferences`, `channels`, `frequencies`,
+   * `notificationHours`, `timezone`) and answers the table as it now is.
+   * What cannot change (locked, unknown, unoffered) is ignored; invalid
+   * input, or a key of a feature that is off, is a 422 and nothing is saved.
    */
   updatePreferences = this.#handle(async (ctx, target): Promise<PreferencesResponse> => {
     this.#ensurePreferences()
@@ -307,11 +275,9 @@ export class InboxController {
     try {
       return await this.manager.setPreferences(target, update, translatorOf(ctx))
     } catch (error) {
-      // Nothing was written: the client tries again. Answered here, as JSON,
-      // whatever the app's exception handler does (final review B, m-8).
+      // Nothing was written; answered as JSON whatever the app's handler does.
       if (error instanceof E_INBOX_PREFERENCES_BUSY) throw new HttpStop(503, error.message)
-      // The week is checked on the hours as stored, once the row is locked:
-      // the client's input, so a 422, never a 500.
+      // Checked on the hours as stored, under the row lock: client input, so 422.
       if (!(error instanceof E_INBOX_INVALID_PREFERENCES)) throw error
       const field = error.field ?? 'notificationHours'
       throw new vineErrors.E_VALIDATION_ERROR([
@@ -321,12 +287,9 @@ export class InboxController {
   })
 
   /**
-   * Pauses notifications for the user until `until` (ISO 8601 with a zone,
-   * in the future, at most 366 days ahead), in every tenant: new arrivals
-   * are stored and counted but arrive quietly. Answers the change and the
-   * counts as they now are, whose `pausedUntil` is the end saved. The
-   * user's other tabs in this tenant are told; tabs in another tenant see
-   * it on their next read. 404 while pausing is off, before validating.
+   * Pauses notifications for the user, in every tenant, until `until` (ISO
+   * 8601 with a zone, in the future, at most 366 days ahead): new arrivals
+   * are stored and counted but arrive quietly. 404 while pausing is off.
    */
   pause = this.#handle(async (ctx, target) => {
     this.#ensurePause()
@@ -334,9 +297,7 @@ export class InboxController {
     try {
       await this.manager.pause(target, until, this.#exceptUid(ctx))
     } catch (error) {
-      // The validator applies the manager's bounds a moment earlier: a time
-      // at the very edge can pass it and be refused here. The client's
-      // input, so a 422, never a 500.
+      // A time at the very edge can pass the validator and fail here: 422.
       if (!(error instanceof E_INBOX_INVALID_PAUSE)) throw error
       throw new vineErrors.E_VALIDATION_ERROR([
         { field: 'until', message: error.message, rule: 'after' },
@@ -346,9 +307,8 @@ export class InboxController {
   })
 
   /**
-   * Ends the user's pause. Answered the same with or without a running
-   * pause: the counts say the state (`pausedUntil: null`). 404 while
-   * pausing is off.
+   * Ends the user's pause; the same answer with or without one running.
+   * 404 while pausing is off.
    */
   resume = this.#handle(async (ctx, target) => {
     this.#ensurePause()
@@ -357,19 +317,11 @@ export class InboxController {
   })
 
   /**
-   * Saves this browser as a device of the user (`PushSubscribeRequest`)
-   * and remembers it in the device cookie. With `refresh: true` (the
-   * page's own re-save) only a device the user still has is saved, found
-   * by its endpoint whatever the cookie says (`push.refreshes`), and the
-   * cookie is written again: one removed meanwhile, or whose endpoint is
-   * another owner's, answers `subscribed: false` and the cookie is
-   * forgotten, so a page loaded before the removal does not bring it back
-   * and a refresh never moves another owner's row. 409
+   * Saves this browser as a device of the user and remembers it in the device
+   * cookie. With `refresh: true` only a device the user still has is saved;
+   * otherwise it answers `subscribed: false` and forgets the cookie. 409
    * (`PushKeyChangedResponse`) for a subscription made with another VAPID
-   * key than the current one, after the refresh rule (a
-   * device the user no longer has is released first). 422 for an endpoint
-   * outside `push.hosts` or keys it refuses; 404 while push is off, before
-   * validating.
+   * key, 422 for an endpoint outside `push.hosts`. 404 while push is off.
    */
   pushSubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse | void> => {
     this.#ensurePush()
@@ -382,10 +334,8 @@ export class InboxController {
       forgetDevice(ctx)
       return { subscribed: false }
     }
-    // Made with a key from before the app rotated them: nothing is stored
-    // and the device (and its cookie) stay, so the page replaces the
-    // subscription and saves it again; a `{ subscribed: false }` would
-    // release the device instead.
+    // Nothing is stored and the device stays, so the page replaces the
+    // subscription; `{ subscribed: false }` would release the device.
     const key = request.applicationServerKey
     if (key !== undefined && this.manager.push.keyChanged(key)) {
       const body: PushKeyChangedResponse = {
@@ -417,13 +367,10 @@ export class InboxController {
   })
 
   /**
-   * Removes the user's subscription of the endpoint, and forgets the
-   * device cookie unless it names another endpoint (the page removing the
-   * old endpoint of a key replacement keeps the new one's cookie). With
-   * `current: true` (the browser's own subscription, the user turning push
-   * off here), the device the cookie names goes too when it is the user's
-   * (the endpoint the browser had before its push service renewed it), and
-   * the cookie is forgotten; another user's device is never touched.
+   * Removes the user's subscription of the endpoint, and forgets the device
+   * cookie unless it names another endpoint. With `current: true` (the user
+   * turning push off here), the device the cookie names goes too when it is
+   * the user's; another user's device is never touched.
    */
   pushUnsubscribe = this.#handle(async (ctx, target): Promise<PushSubscribeResponse> => {
     this.#ensurePush()
@@ -442,9 +389,8 @@ export class InboxController {
   })
 
   /**
-   * Removes the subscription of the endpoint whoever owns it (decision 13
-   * of Stage 5): the page posts it when the browser holds a subscription
-   * the shared prop does not know as this user's. Nothing but that exact
+   * Removes the subscription of the endpoint whoever owns it: for a browser
+   * subscription the shared prop does not know as this user's. Only that
    * endpoint's row can go.
    */
   pushRelease = this.#handle(async (ctx): Promise<PushSubscribeResponse> => {
@@ -462,9 +408,8 @@ export class InboxController {
   })
 
   /**
-   * Removes one of the user's devices and answers the list as it now is.
-   * A device that is gone, or someone else's, changes nothing. Removing
-   * this browser's own device forgets its cookie.
+   * Removes one of the user's devices and answers the list. A device that is
+   * gone, or someone else's, changes nothing.
    */
   pushRemoveDevice = this.#handle(async (ctx, target): Promise<PushDevicesResponse> => {
     this.#ensurePush()
@@ -478,9 +423,8 @@ export class InboxController {
   })
 
   /**
-   * The service worker: one fixed file, read at boot, with no user needed
-   * (browsers fetch it for updates with nobody signed in) and never cached
-   * without asking. 404 while push is off.
+   * The service worker: one fixed file, served uncached with no user needed
+   * (browsers fetch it with nobody signed in). 404 while push is off.
    */
   pushWorker = async (ctx: HttpContext) => {
     const source = this.manager.config.push ? this.manager.push.workerSource() : null
@@ -490,7 +434,7 @@ export class InboxController {
     return ctx.response.send(source)
   }
 
-  /** The subscribe route's validator, for the push block now on (`#ensurePush` first). */
+  /** The subscribe validator for the current push block (`#ensurePush` first). */
   #subscribeValidator(): ReturnType<typeof pushSubscribeValidator> {
     const push = this.manager.config.push!
     if (this.#pushSubscribeValidator?.push !== push) {
@@ -523,9 +467,7 @@ export class InboxController {
     try {
       changed = await this.manager.snooze(target, ids, stored, this.#exceptUid(ctx), scope)
     } catch (error) {
-      // The validator applies the manager's bounds to the same value, but
-      // reads the clock a moment earlier: a time at the very edge can pass
-      // it and be refused here. The client's input, so a 422, never a 500.
+      // A time at the very edge can pass the validator and fail here: 422.
       if (!(error instanceof RangeError)) throw error
       throw new vineErrors.E_VALIDATION_ERROR([
         { field: 'until', message: error.message, rule: 'after' },
@@ -542,8 +484,7 @@ export class InboxController {
     if (!this.manager.config.actions.complete) throw new HttpStop(404, 'Not found')
     const row = await this.#find(ctx, target)
     const payload = await completeValidator.validate(ctx.request.all())
-    // As in the reference: only an action that declares a result completes
-    // the item (an index out of range, or an action without one, is 422).
+    // Only an action that declares a result completes the item.
     if (!row.data.actions?.[payload.action]?.result) {
       throw new vineErrors.E_VALIDATION_ERROR([
         {
@@ -559,17 +500,15 @@ export class InboxController {
       { action: payload.action },
       this.#exceptUid(ctx)
     )
-    // Not applied: the row moved to the top under a new id after the
-    // lookup (completing always writes a row it finds). A 404, which the
-    // client reads as "replaced" once the arrival says so, rather than a
-    // 200 with nothing that would lose the click silently.
+    // The row moved under a new id after the lookup: a 404, which the client
+    // reads as "replaced", rather than a silent 200 that would lose the click.
     if (!done) throw new HttpStop(404, 'Not found')
     return this.#changed(target, { action: 'complete', ids: [row.id] })
   })
 
   /**
-   * "Mark all" over the visible list. `before` lets the client limit it to
-   * what it had loaded, so items that arrived meanwhile stay untouched.
+   * "Mark all" over the visible list. `before` limits it to what the client
+   * had loaded.
    */
   markAll(action: 'read' | 'seen' | 'archive') {
     return this.#handle(async (ctx, target) => {
@@ -593,10 +532,8 @@ export class InboxController {
   }
 
   /**
-   * Ids of other notifiables are dropped by the manager's scoped query, so a
-   * mixed batch still succeeds for the user's own items. With selection
-   * turned off (`selectable: false`) the route behaves as if it did not
-   * exist, like a disabled action.
+   * Ids of other notifiables are dropped, so a mixed batch still succeeds for
+   * the user's own items. 404 while `selectable` is off.
    */
   batch = this.#handle(async (ctx, target) => {
     if (!this.manager.config.selectable) throw new HttpStop(404, 'Not found')
@@ -617,9 +554,7 @@ export class InboxController {
 
   /**
    * Marks the given items seen, such as the ones a panel showed. Unlike
-   * `/batch` it does not depend on `selectable`: the panel needs it whether
-   * or not users may select items (the reference's `seenItems`). Seen is
-   * always allowed, like `/seen`.
+   * `/batch` it does not depend on `selectable`. Seen is always allowed.
    */
   seenItems = this.#handle(async (ctx, target) => {
     this.#ensureEnabled('seen')
@@ -630,39 +565,23 @@ export class InboxController {
   })
 
   /**
-   * Lets an item be opened through a plain link (emails, a context menu
-   * "open in new tab"): it is marked read on the way. A link made before
-   * the row moved to the top under a new id (an email, an old tab) still
-   * opens it: the lookup also goes by the ids the row had before. An id
-   * nobody's row has ever had answers 404, as any unknown id does.
+   * Opens an item through a plain link (an email, "open in new tab") and marks
+   * it read on the way. The lookup also goes by the ids the row had before,
+   * and an unknown id answers 404. Ended snoozes come back first, so a link
+   * to a woken row marks that row read.
    *
-   * A read entry point: ended snoozes come back first, so a link to a row
-   * whose snooze ended resolves to the woken row (by its previous id) and
-   * marks that one read. Marked first, the page it redirects to would wake
-   * it back as unread.
+   * The item is found in whichever tenant of its owner it is, since a push or
+   * an e-mail of one tenant may be opened while another is current; another
+   * person's id still answers 404. The read happens in the item's own tenant,
+   * whose tabs hear it with its counts. The current tenant is searched first.
    *
-   * The item is found in whichever tenant of its owner it is (decision 10
-   * of Stage 5, as the reference's `InboxController::open` does across
-   * teams): a push or an e-mail of one tenant may be opened while
-   * another is current. The lookup is still by the owner's type and id,
-   * so another person's id answers 404 from any tenant. The item's own
-   * tenant is then woken and the read happens there: its tabs hear it with
-   * that tenant's counts, and the current tenant's hear nothing; the
-   * redirect carries no counts. An item of the current tenant is found
-   * first, at exactly the cost it had before; the owner's other tenants
-   * are searched only for an id the current one does not know.
-   *
-   * The answer is a redirect to the item's url (`/` when it is unsafe),
-   * except for an Inertia visit to another origin, which an XHR cannot
-   * follow: that one gets Inertia's external location (409 with
-   * `X-Inertia-Location`, through `ctx.inertia.location()` when the app's
-   * Inertia middleware ran), so the client navigates the whole window.
+   * Answers a redirect to the item's url (`/` when unsafe). An Inertia visit
+   * to another origin gets Inertia's external location (409), as an XHR
+   * cannot follow a redirect.
    */
   open = this.#handle(async (ctx, target) => {
     await this.manager.wake(target)
-    // The current tenant first, exactly as before (its own previous-id
-    // budget); only an id it does not know is looked for in the owner's
-    // other tenants.
+    // The current tenant first, then the owner's other tenants.
     let row =
       (await this.manager.findByAnyId(target, ctx.params.id)) ??
       (await this.manager.findByAnyId(target, ctx.params.id, { anyTenant: true }))
@@ -682,7 +601,7 @@ export class InboxController {
 
   /**
    * `open` for an announcement the person sees in the current tenant
-   * (read for them, in every tenant: decision 3), else a 404.
+   * (read for them, in every tenant), else a 404.
    */
   async #openAnnouncement(ctx: HttpContext, target: NotifiableRef) {
     const scope = await this.#scope(target)
@@ -704,9 +623,8 @@ export class InboxController {
   /** The redirect of `open` to the item's url, `/` when it is unsafe. */
   #redirect(ctx: HttpContext, target: string | null) {
     const url = safeUrl(target)
-    // An Inertia visit (the page opening a push's item it has not loaded)
-    // is an XHR, which cannot follow a redirect to another origin: Inertia's
-    // external location makes the client navigate the whole window.
+    // An XHR cannot follow a redirect to another origin: Inertia's external
+    // location makes the client navigate the whole window.
     if (ctx.request.header('X-Inertia') && !sameOrigin(ctx, url)) {
       const inertia = (ctx as { inertia?: { location?: (url: string) => void } }).inertia
       if (typeof inertia?.location === 'function') {
@@ -743,17 +661,15 @@ export class InboxController {
   }
 
   async #target(ctx: HttpContext): Promise<NotifiableRef | null> {
-    // Apps usually only initialize auth globally; when the route itself was
-    // not authenticated, a silent check loads the user without failing.
+    // The route may not be authenticated: a silent check loads the user.
     const auth = (ctx as { auth?: { user?: unknown; check?: () => Promise<unknown> } }).auth
     if (auth && auth.user === undefined && typeof auth.check === 'function') {
       try {
         await auth.check()
       } catch (error) {
-        // A guard that throws while checking (a store that is down, a
-        // malformed token) means "not authenticated": with no user loaded
-        // the default rule finds nobody and the route answers 401 rather
-        // than a 500. A custom notifiable resolver still gets its say.
+        // A guard that throws (a store that is down) means "not authenticated":
+        // the route answers 401 rather than 500. A custom resolver still gets
+        // its say.
         ctx.logger.debug({ err: error }, 'adonis-inertia-notifications: auth check failed')
       }
     }
@@ -779,11 +695,9 @@ export class InboxController {
   }
 
   /**
-   * A 404 for an id the person has no notification nor visible
-   * announcement by, unless the read could not tell (Final re-review
-   * m-5): with the action's scope not read, or the id an announcement
-   * whose audience threw or timed out, a 503, which the client shows as a
-   * failed action and keeps the row for, instead of dropping it as gone.
+   * A 404 for an id the person has no notification nor visible announcement
+   * by, or a 503 when the read could not tell (scope unread, or an audience
+   * that threw or timed out), so the client keeps the row.
    */
   async #notFound(
     target: NotifiableRef,
@@ -805,9 +719,8 @@ export class InboxController {
   }
 
   /**
-   * The announcements' scope of an action, once per request, on the
-   * primary; `null` while off (without a query) and when the read fails
-   * (logged: the action goes on for the notifications).
+   * The announcements' scope of an action, once per request, on the primary;
+   * `null` while off or when the read fails (logged).
    */
   async #scope(target: NotifiableRef): Promise<AnnouncementScope | null> {
     const { scope, failed } = await this.manager.announcements.actionScope(target)
@@ -816,19 +729,16 @@ export class InboxController {
   }
 
   /**
-   * After a single-item change that changed nothing: a 404 when the item
-   * no longer has the id the route found it by (it moved to the top under
-   * a new one meanwhile, or was deleted; an announcement withdrawn,
-   * expired or removed), as if the lookup had missed it. An item still
-   * there was already in the requested state: a no-op, 200.
+   * After a change that changed nothing: a 404 when the item no longer has
+   * the id the route found it by (moved, deleted, withdrawn or expired), else
+   * a no-op 200.
    */
   async #stillThere(target: NotifiableRef, id: string, scope: AnnouncementScope | null) {
     if (!(await this.#exists(target, id, scope))) await this.#notFound(target, id, scope)
   }
 
   /**
-   * Actions turned off in the config behave as if the route did not exist.
-   * Read and seen are always available: they are the inbox itself.
+   * Actions turned off in the config answer 404. Read and seen are always on.
    */
   #ensureEnabled(action: SwitchedAction) {
     const { actions } = this.manager.config
@@ -852,10 +762,8 @@ export class InboxController {
   }
 
   /**
-   * The response of a write. Its counts do not wake ended snoozes: only the
-   * GET reads do, so a write never brings back, in its own response, a row
-   * it just changed (and with realtime off the client would count a row it
-   * never received).
+   * The response of a write. Its counts do not wake ended snoozes (only GET
+   * reads do), so a write never brings back a row it just changed.
    */
   async #changed(
     target: NotifiableRef,

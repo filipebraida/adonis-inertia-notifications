@@ -20,15 +20,15 @@ import type {
 } from './types.js'
 
 /**
- * Category and tab keys: a letter first, so a key never looks like an
- * array index (JS orders such object keys numerically, which would break
- * the configured order), then letters, digits, dashes and underscores.
+ * Category and tab keys: a letter first, so a key never looks like an array
+ * index (JS orders those keys numerically), then letters, digits, dashes
+ * and underscores.
  */
 const KEY = /^[A-Za-z][\w-]*$/
 
 /**
- * Meta keys end up inside a JSON path (`$.meta.<key>`), so they are held to
- * plain word characters: no dot, quote or bracket can reach the path.
+ * Meta keys end up inside a JSON path (`$.meta.<key>`): plain word characters
+ * only, so no dot, quote or bracket reaches it.
  */
 const META_KEY = /^\w+$/
 
@@ -37,16 +37,11 @@ const RESERVED_TABS = new Set(['all', 'unread', 'archived', 'snoozed'])
 
 const isLabel = (value: unknown) => typeof value === 'string' && value.trim() !== ''
 
-/**
- * Category and channel keys are stored in the preferences table, whose
- * columns hold 100 characters; `*` stands there for "every category" and
- * "every channel".
- */
+/** Category and channel keys are stored in 100-character columns. */
 const MAX_PREFERENCE_KEY = 100
 /**
- * The key `*` stands for every category (a channel's switch) or every
- * channel; `('*','*')` is the owner's settings row. The one definition:
- * the config refuses it as a key and the preferences store it.
+ * The key `*` stands for every category or channel in the preferences table;
+ * `('*','*')` is the owner's settings row. Refused as a configured key.
  */
 export const ANY = '*'
 
@@ -54,7 +49,7 @@ export const ANY = '*'
 const MAX_PAUSE_MINUTES = 366 * 24 * 60
 const DEFAULT_PAUSE_PRESETS: InboxPausePreset[] = [30, 60, 120, 'tomorrow']
 
-/** The name `via` gives web push (decision 14 of Stage 5): not a Facteur channel. */
+/** The name `via` gives web push: not a Facteur channel. */
 export const PUSH_CHANNEL = 'push'
 
 /** The push services of Chrome, Firefox, Safari and Edge. */
@@ -68,9 +63,8 @@ const DEFAULT_PUSH_HOSTS = [
 const PUSH_URGENCIES = ['very-low', 'low', 'normal', 'high'] as const
 
 /**
- * An entry of `push.hosts`: a host of letters, digits, dashes and dots
- * (no scheme, port, path or user), or `*.` and a domain of at least two
- * labels, which stands for any subdomain of it.
+ * An entry of `push.hosts`: a host name, or `*.` and a domain of at least two
+ * labels for any subdomain of it.
  */
 const PUSH_HOST = /^(?:\*\.[a-z0-9-]+(?:\.[a-z0-9-]+)+|[a-z0-9-]+(?:\.[a-z0-9-]+)*)$/
 
@@ -93,10 +87,8 @@ function preferenceKeyProblem(kind: string, key: string): string | null {
 }
 
 /**
- * The chips of the category filter, each with its label, and what is wrong
- * with the option: `true` is every configured category; a list is a chosen
- * subset in its own order, whose entries without a label take the
- * configured category's.
+ * The chips of the category filter, and what is wrong with the option: `true`
+ * is every configured category; a list is a chosen subset in its own order.
  */
 function categoryChips(
   filter: InboxConfig['categoryFilter'],
@@ -139,8 +131,8 @@ function categoryChips(
 }
 
 /**
- * Every problem of the categories and tabs at once, so one boot shows all
- * of them. The keys checked here are the only ones that ever reach SQL.
+ * Every problem of the categories and tabs at once. The keys checked here
+ * are the only ones that ever reach SQL.
  */
 function centerProblems(config: ResolvedInboxConfig): string[] {
   const problems: string[] = []
@@ -216,10 +208,8 @@ function centerProblems(config: ResolvedInboxConfig): string[] {
 }
 
 /**
- * The throttle of each category: a category the inbox can store (a
- * configured one, once any is configured) and a window that can count.
- * Whether `@adonisjs/limiter` is installed is checked at boot, where the
- * container is known.
+ * The throttle of each category. Whether `@adonisjs/limiter` is installed is
+ * checked at boot.
  */
 function throttleProblems(config: ResolvedInboxConfig): string[] {
   const problems: string[] = []
@@ -249,12 +239,9 @@ function throttleProblems(config: ResolvedInboxConfig): string[] {
 }
 
 /**
- * Marks a config `defineConfig` returned. The provider and the model mixin
- * pass the config of `config/inbox.ts` through `defineConfig` again, and a
- * resolved config is not valid input (its preferences are lists, its
- * "off" is `null`), so it is told by this mark, never by its shape.
- * Non-enumerable, so it is not one of the config's keys; registered, so a
- * second copy of the package still recognises it.
+ * Marks a config `defineConfig` returned, since a resolved config is not
+ * valid input (its preferences are lists, its "off" is `null`). Non-enumerable
+ * and registered, so a second copy of the package still recognises it.
  */
 const RESOLVED = Symbol.for('adonis-inertia-notifications.resolvedConfig')
 
@@ -264,11 +251,10 @@ function isResolved(value: unknown): value is ResolvedInboxConfig {
 
 /**
  * The preferences table: its channels, groups and the categories that offer
- * a channel, with every default filled in, and what is wrong with the
- * config. `null` when there is nothing to choose: no channel, or no
- * category offering one. The preference fields of a category are checked
- * even then, so a category naming a channel nobody configured fails at
- * boot instead of being ignored.
+ * a channel, with defaults filled in, and what is wrong with the config.
+ * `null` when there is nothing to choose. Category preference fields are
+ * checked even then, so a category naming an unconfigured channel fails at
+ * boot.
  */
 function resolvePreferences(config: InboxConfig): {
   preferences: ResolvedInboxPreferences | null
@@ -450,8 +436,7 @@ function resolvePause(pause: InboxConfig['pause'] | null): {
 
 /**
  * The push block with its defaults, and what is wrong with it. Only the
- * shape is checked here; whether the keys are one P-256 pair is checked by
- * the provider at boot (decision 18), and no message ever quotes a key.
+ * shape is checked here; the provider checks the keys at boot.
  */
 function resolvePush(push: InboxConfig['push'] | null): {
   push: ResolvedInboxPush | null
@@ -559,9 +544,8 @@ function resolvePush(push: InboxConfig['push'] | null): {
 
 /**
  * A VAPID key as URL-safe base64 without padding, the form browsers give
- * back and the devices store: a key written padded or in the standard
- * alphabet would otherwise never equal a device's. Anything that does not
- * decode to a key's length is kept as written, for the boot check to name.
+ * back; anything that does not decode to a key's length is kept as written
+ * for the boot check to name.
  */
 function canonicalKey(value: unknown, bytes: number): string {
   const text = String(value ?? '')
@@ -583,10 +567,8 @@ function isSecureUrl(value: unknown): boolean {
 const PUSH_WITHOUT_KEYS = Symbol('adonis-inertia-notifications.pushWithoutKeys')
 
 /**
- * Whether the config gave a `push` block whose keys and subject were all
- * unset, which turns push off: the provider logs it once at boot.
- *
- * @internal
+ * Whether the config gave a `push` block with no keys and no subject: the
+ * provider logs it once at boot.
  */
 export function pushWithoutKeys(config: ResolvedInboxConfig): boolean {
   return isPlainObject((config as unknown as Record<symbol, unknown>)[PUSH_WITHOUT_KEYS])
@@ -594,11 +576,7 @@ export function pushWithoutKeys(config: ResolvedInboxConfig): boolean {
 
 /**
  * The `push` block of a config without keys, resolved with these keys and
- * subject (its other options as given); `null` when the config gave no
- * such block. For `fakePush()` of `./testing`, which turns the sending on
- * in a test process whose environment has no keys.
- *
- * @internal
+ * subject. For `fakePush()` of `./testing`.
  */
 export function pushWithKeys(
   config: ResolvedInboxConfig,
@@ -623,9 +601,8 @@ function withoutLocaleOf(push: InboxConfig['push'] | null): InboxConfig['push'] 
 }
 
 /**
- * The person's language hook: the top-level `localeOf`, else its alias
- * `push.localeOf` (with or without the push keys). Both at once is refused,
- * so an app never wonders which one wins.
+ * The person's language hook: the top-level `localeOf`, else `push.localeOf`.
+ * Both at once is refused.
  */
 function resolveLocaleOf(config: InboxConfig): {
   localeOf: ResolvedInboxConfig['localeOf']
@@ -668,7 +645,7 @@ export const DIGEST_FREQUENCIES: readonly InboxDigestFrequency[] = [
 /** A time of day, `HH:MM` in 24 h. */
 const TIME = /^(?:[01]\d|2[0-3]):[0-5]\d$/
 
-/** A range of notification hours, `HH:MM-HH:MM` in 24 h (decision 18). */
+/** A range of notification hours, `HH:MM-HH:MM` in 24 h. */
 export const HOURS_RANGE = /^(?:[01]\d|2[0-3]):[0-5]\d-(?:[01]\d|2[0-3]):[0-5]\d$/
 
 /** At most this many ranges of notification hours in a day. */
@@ -699,11 +676,9 @@ function knownSpelling(value: string): string | undefined {
 const LOWERCASE_WORDS = new Set(['au', 'es', 'of'])
 
 /**
- * The IANA case of a name `Intl` accepts but neither lists nor spells
- * back (an alias it maps to another name): `Etc` and each word
- * capitalised, a segment of up to 3 letters (`US`, `GMT`) in capitals, the
- * `GMT±N` of `Etc` in capitals. Only for an input in one case; one in
- * mixed case is kept as written.
+ * The IANA case of a name `Intl` accepts but neither lists nor spells back:
+ * `Etc` and each word capitalised, segments of up to 3 letters in capitals.
+ * Only for an input in one case.
  */
 function aliasCase(value: string): string {
   if (value !== value.toLowerCase() && value !== value.toUpperCase()) return value
@@ -724,15 +699,9 @@ function aliasCase(value: string): string {
 
 /**
  * A time zone in its IANA spelling (`utc` → `UTC`, `america/sao_paulo` →
- * `America/Sao_Paulo`, `asia/kolkata` → `Asia/Kolkata`; a name `Intl` maps
- * to another one, such as `Asia/Kolkata`, is kept as that name), or `null`
- * unless it is one a person can live in: an IANA name the runtime knows,
- * `UTC` included, never a fixed offset such as `+03:00` (decision 5). The
- * `Etc/GMT±N` names are valid IANA names and stay accepted, though they
- * have no daylight saving (and their sign is inverted: `Etc/GMT+3` is
- * UTC−3). Two spellings of one zone through an alias (`Asia/Kolkata`,
- * `Asia/Calcutta`) stay two strings: compare zones by what `Intl`
- * resolves them to.
+ * `America/Sao_Paulo`), or `null` unless it is one a person can live in: an
+ * IANA name the runtime knows, never a fixed offset such as `+03:00`.
+ * Aliases of one zone (`Asia/Kolkata`, `Asia/Calcutta`) stay two strings.
  */
 export function canonicalTimeZone(value: unknown): string | null {
   if (typeof value !== 'string' || value === '' || /^[+\-−\d]/.test(value)) return null
@@ -772,10 +741,8 @@ export function hoursDayProblem(key: string, ranges: unknown): string | null {
 }
 
 /**
- * The notification hours with every day filled in (`07:00-22:00` for a
- * day left out), or `null` while they are off (decision 18). They need the
- * preferences table, as digests do: a person turns their hours on there
- * (its routes and editor), so without it nobody ever could.
+ * The notification hours with every day filled in, or `null` while they are
+ * off. They need the preferences table, where a person turns them on.
  */
 function resolveNotificationHours(
   hours: InboxConfig['notificationHours'] | null,
@@ -807,10 +774,8 @@ function resolveNotificationHours(
 }
 
 /**
- * What is wrong with a week of notification hours (`days` by weekday), in
- * order, and the week with every day filled in: a day left out gets
- * `missing`. A day with a problem is empty. `days` is `null` only when the
- * week is not an object. Shared by the config and the preferences update.
+ * What is wrong with a week of notification hours, and the week with every
+ * day filled in. Shared by the config and the preferences update.
  */
 export function hoursWeekProblems(
   given: unknown,
@@ -841,11 +806,9 @@ export function hoursWeekProblems(
 }
 
 /**
- * The digests block with its defaults (decision 17), and what is wrong
- * with it. Marks the preference categories that offer a frequency. Needs
- * the preferences table (decision 3): the frequency is chosen there, and a
- * digest channel is one of its columns, never one covering the inbox or
- * web push.
+ * The digests block with its defaults, and what is wrong with it. Needs the
+ * preferences table, where the frequency is chosen; a digest channel is one
+ * of its columns, never one covering the inbox or web push.
  */
 function resolveDigests(
   config: InboxConfig,
@@ -1011,7 +974,7 @@ export const MAX_AUDIENCE_TIMEOUT = 60_000
 
 /**
  * The announcements block with its defaults, and what is wrong with it:
- * `null` while off (decision 11 of Stage 7).
+ * `null` while off.
  */
 function resolveAnnouncements(given: InboxConfig['announcements'] | null): {
   announcements: ResolvedInboxAnnouncements | null

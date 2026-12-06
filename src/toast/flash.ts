@@ -7,25 +7,22 @@ import { activeConfig } from '../registry.js'
 import type { ToastData } from './toast.js'
 
 /**
- * Same synchronous lookup as `shareInbox`: Inertia's `flash(ctx)` and the
- * middleware cannot await the container, so the key comes from the config
- * the provider registered, falling back to the default. Read through the
- * registry so the toast middleware never loads the inbox routes.
+ * Same synchronous lookup as `shareInbox`: the key comes from the registered
+ * config, falling back to the default.
  */
 export function toastFlashKey(): string {
   return activeConfig().flashKey
 }
 
 /**
- * Requests whose flashed toasts were already handed to a page. A redirect
- * issued after that render must not carry them a second time.
+ * Requests whose flashed toasts were already handed to a page, so a redirect
+ * issued after that render does not carry them again.
  */
 const consumed = new WeakSet<HttpContext>()
 
 /**
  * Toasts flashed by the previous request that no page has shown yet. Read
- * loosely: a page rendered outside the session middleware (an early error
- * page) has no session.
+ * loosely: an early error page has no session.
  */
 export function previousToasts(ctx: HttpContext): ToastData[] {
   if (consumed.has(ctx)) return []
@@ -40,14 +37,13 @@ export function previousToasts(ctx: HttpContext): ToastData[] {
  *
  *   flash(ctx) { return { ...flashToasts(ctx) } }
  *
- * Merges, in this order, the toasts flashed by the previous request (a
- * redirect, already translated when they were flashed) and the ones queued
- * in this one, translated now with `ctx.i18n`. Draining the queue here is
- * what keeps the middleware from flashing them again after the render, so
- * a toast shows exactly once.
+ * Merges the toasts flashed by the previous request (already translated)
+ * and the ones queued in this one (translated with `ctx.i18n`). Draining the
+ * queue here keeps the middleware from flashing them again, so a toast
+ * shows once.
  *
- * Typed like `shareInbox`: an app that sets `flashKey` names it,
- * `flashToasts<'alerts'>(ctx)`.
+ * Typed like `shareInbox`: `flashToasts<'alerts'>(ctx)` for a custom
+ * `flashKey`.
  */
 export function flashToasts<Key extends string = 'notifications'>(
   ctx: HttpContext

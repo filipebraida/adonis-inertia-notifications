@@ -1,4 +1,4 @@
-// Adapted from inertiaui/notifications (src/Console/TestPushCommand.php), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications, MIT, © Protone Media B.V.
 import { args, BaseCommand } from '@adonisjs/core/ace'
 import type { CommandOptions } from '@adonisjs/core/types/ace'
 
@@ -8,15 +8,10 @@ import type { NotifiableRef } from '../src/types.js'
 
 /**
  * Sends a test push to every device of one owner (the configured
- * `notifiableType` and the given id) right away, through the real sender
- * (`inbox.push.sendTest`), and prints what each push service answered.
- * Nothing is stored in the inbox: the push carries a test title and body
- * (translatable: `inbox.push_test_title`, `inbox.push_test_body`) and
- * opens the app's root. Each line names the browser, the push service's
- * host (never the endpoint, which is a secret capability), the status,
- * what became of it (accepted, refused, removed, skipped or failed) and
- * the reason. Fails when push is off, the owner has no device, or no
- * device accepted the push.
+ * `notifiableType` and the given id) through the real sender, and prints
+ * what each push service answered: browser, host, status and outcome.
+ * Nothing is stored in the inbox. Fails when push is off, the owner has no
+ * device, or no device accepted the push.
  */
 export default class PushTest extends BaseCommand {
   static commandName = 'inbox:push:test'
@@ -28,8 +23,7 @@ export default class PushTest extends BaseCommand {
   declare id: string
 
   async run() {
-    // Imported here, not with the module: `node ace` imports every command
-    // module to list it, and these load the models and Lucid.
+    // Imported here: `node ace` imports every command module to list it.
     const { pushWithoutKeys } = await import('../src/define_config.js')
     const { PushSubscription } = await import('../src/push/models/push_subscription.js')
     const manager = await this.app.container.make('inbox.manager')
@@ -45,8 +39,7 @@ export default class PushTest extends BaseCommand {
     }
 
     const target: NotifiableRef = { type: config.notifiableType, id: this.id, tenantId: null }
-    // Read before sending: a device the push service no longer knows is
-    // removed by the send, and still reported.
+    // Read first: the send removes devices the push service no longer knows.
     const devices = await PushSubscription.query()
       .where('notifiable_type', target.type)
       .where('notifiable_id', target.id)
@@ -106,10 +99,9 @@ function hostOf(endpoint: string): string {
 
 /**
  * What became of a push that was not accepted: `removed` (expired, or
- * 404/410: the push service no longer knows it), `skipped` (the sender
- * kept it and sent nothing: another VAPID key, a host off `push.hosts`, no
- * base for the link), `refused` (the push service answered with a
- * status), or `failed` (no answer: a network error, a timeout).
+ * 404/410), `skipped` (the sender sent nothing: another VAPID key, a host
+ * off `push.hosts`, no base for the link), `refused` (the push service
+ * answered with a status) or `failed` (no answer).
  */
 function outcomeOf(result: PushResult): string {
   if (result.removed) return 'removed'

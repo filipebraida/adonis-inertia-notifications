@@ -11,46 +11,39 @@ export interface InboxRoutesOptions {
   /** Usually the app's auth middleware, e.g. `[middleware.auth()]`. */
   middleware?: Array<MiddlewareFn | ParsedNamedMiddleware>
   /**
-   * Name of the route group: `inbox` by default (`inbox.index`,
-   * `inbox.read`, ...). Change it when the app already uses those names,
-   * since the router refuses a duplicate when it commits the routes.
+   * Name of the route group (`inbox` by default). Change it when the app
+   * already uses those names.
    */
   as?: string
 }
 
 /**
- * The router each manager's routes were registered on. The shared prop
- * needs the real url of the list route, which depends on the `prefix`
- * option and on any group the app wrapped the routes in, so it asks the
- * router instead of trusting `routePrefix` from the config.
+ * The router each manager's routes were registered on, so the shared prop can
+ * ask it for the real url (the `prefix` option and any enclosing group).
  */
 const routers = new WeakMap<InboxManager, { router: Router; index: Route; worker: Route }>()
 const urls = new WeakMap<InboxManager, string>()
 
 /**
- * Where the client fetches the inbox from. Falls back to the configured
- * prefix when the routes were not registered (an app with its own routes)
- * or the router is not committed yet.
+ * Where the client fetches the inbox from; the configured prefix until the
+ * routes are registered and the router is committed.
  */
 export function inboxUrl(manager: InboxManager): string {
   const cached = urls.get(manager)
   if (cached !== undefined) return cached
 
   const registered = routers.get(manager)
-  // Routes only change until the router is committed: before that an
-  // enclosing group may still add a prefix, so the config is the answer.
+  // Until the router is committed an enclosing group may still add a prefix.
   if (!registered || !registered.router.commited) return manager.config.routePrefix
-  // Read from the route itself, not looked up by name: names are unique per
-  // domain only, so an app route on another domain may share it.
+  // From the route itself, not by name: names are unique per domain only.
   const url = registered.index.toJSON().pattern
   urls.set(manager, url)
   return url
 }
 
 /**
- * Registers the inbox routes as one group named `inbox.*` (or the
- * `as` option), so the app can still wrap it (another prefix, extra
- * middleware, a domain).
+ * Registers the inbox routes as one group named `inbox.*` (or the `as`
+ * option), which the app can still wrap.
  */
 export function registerInboxRoutes(
   router: Router,
@@ -58,12 +51,10 @@ export function registerInboxRoutes(
   opts: InboxRoutesOptions = {}
 ) {
   urls.delete(manager)
-  // The shared prop reads the url through the registry, so the code that
-  // only needs the config (the toast middleware) never imports this module.
+  // Through the registry, so code that only needs the config never imports this.
   setInboxUrlResolver(() => inboxUrl(manager))
   const controller = new InboxController(manager)
-  // An id that is not a UUID never matches, so it falls through to 404
-  // without touching the database.
+  // A non-UUID id falls through to 404 without touching the database.
   const uuid = router.matchers.uuid()
 
   let index!: Route
@@ -105,9 +96,8 @@ export function registerInboxRoutes(
 
   const prefix = opts.prefix ?? manager.config.routePrefix
   const name = opts.as ?? 'inbox'
-  // Outside the group, so none of its middleware runs: browsers fetch the
-  // worker for updates with nobody signed in (decision 11 of Stage 5). One
-  // fixed path, no parameter: it serves exactly one file.
+  // Outside the group so no middleware runs: browsers fetch the worker with
+  // nobody signed in.
   const worker = router
     .get(`${prefix.replace(/\/+$/, '')}/push/worker.js`, controller.pushWorker)
     .as(`${name}.push.worker`)
@@ -115,10 +105,8 @@ export function registerInboxRoutes(
   routers.set(manager, { router, index, worker })
   manager.push.useWorkerUrl(() => pushWorkerUrl(manager))
   group.prefix(prefix).as(name)
-  // The path of a push's link: the router builds the `open` route's url by
-  // name, as `toRoute()` does, so any group prefix (or domain) the app
-  // wraps the routes in is followed, in commands and workers too. Only
-  // the routes' own router can: committed on first use, as Ace does.
+  // Built by route name, so any group prefix or domain is followed, in
+  // commands and workers too; committed on first use, as Ace does.
   manager.push.useOpenPath((id) => {
     if (!router.commited) router.commit()
     const urlFor = router.urlBuilder.urlFor as unknown as (...args: unknown[]) => string
@@ -129,9 +117,8 @@ export function registerInboxRoutes(
 }
 
 /**
- * The path of the worker route, as registered (with any prefix of a group
- * the app wrapped the routes in): the configured one until the router is
- * committed.
+ * The path of the worker route as registered; the configured one until the
+ * router is committed.
  */
 export function pushWorkerUrl(manager: InboxManager): string {
   const registered = routers.get(manager)

@@ -23,14 +23,9 @@ const KNEX_MESSAGE =
 const MAX_REASON = 500
 
 /**
- * Whether `error` comes from the database driver, whose message knex
- * rewrites as `<statement with its bindings> - <reason>`: mysql2 (`sql`,
- * `sqlState`), pg (`severity` and `routine`) and SQLite (`SQLITE_*` codes,
- * `SqliteError`). Also any error whose message has knex's shape: a plain
- * error raised while a query ran (pg's "Connection terminated
- * unexpectedly", "Query read timeout") has no driver field, and knex
- * prefixes its message with the statement all the same (Final re-review 2,
- * m-1).
+ * Whether `error` comes from the database driver (mysql2, pg or SQLite), or
+ * has knex's message shape: a plain error raised while a query ran has no
+ * driver field, yet knex still prefixes its message with the statement.
  */
 function isDatabaseError(error: Record<string, unknown>): boolean {
   return (
@@ -44,15 +39,10 @@ function isDatabaseError(error: Record<string, unknown>): boolean {
 }
 
 /**
- * What a log keeps of `error` (Final re-review I-3). Without `redact`
- * (announcements off), and for any error that is not the database's (an
- * app's resolver, a transport, a bug), the error itself, message and stack,
- * as before Stage 7. A database error with `redact` loses what can carry
- * the statement and its bindings (the stored audiences among them, Final
- * review A, m-13): it keeps its name, its codes and schema names, the
- * driver's reason (mysql2's `sqlMessage`, or what follows knex's last
- * `" - "`, which never holds the statement) and the stack's frames (its
- * first line repeats the message).
+ * What a log keeps of `error`: the error itself, unless it is a database
+ * error and `redact` is on. Then the statement and its bindings (which hold
+ * the stored audiences) are dropped, keeping the name, codes, schema names,
+ * the driver's reason and the stack frames.
  */
 export function loggableError(error: unknown, redact: boolean): unknown {
   if (!redact || typeof error !== 'object' || error === null) return error

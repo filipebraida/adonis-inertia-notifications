@@ -1,6 +1,5 @@
-// `announced` and the announcement channels' authorization adapted from
-// inertiaui/notifications (src/Events/AnnouncementPublished.php,
-// src/NotificationsServiceProvider.php), MIT, © Protone Media B.V.
+// `announced` and the announcement channels' authorization are adapted from
+// inertiaui/notifications, MIT, © Protone Media B.V.
 import type { HttpContext } from '@adonisjs/core/http'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
@@ -78,9 +77,8 @@ export class TransmitBroadcaster implements InboxBroadcaster {
   }
 
   /**
-   * An announcement published, edited or withdrawn (Stage 7): its id and
-   * action only, on everyone's channel or its tenant's. Nothing for an
-   * empty tenant (see `announcementChannel`).
+   * An announcement published, edited or withdrawn: its id and action only,
+   * on everyone's channel or its tenant's.
    */
   announced(payload: {
     id: string
@@ -104,11 +102,9 @@ export class TransmitBroadcaster implements InboxBroadcaster {
 
 /**
  * Only the notifiable itself, in its own tenant, may subscribe to its
- * channel; the announcement channels, any resolved owner (a tenant's, an
- * owner of that tenant). Transmit passes the params as they appear in the
- * channel, still URL-encoded, so they are decoded before comparing with
- * the request's notifiable. Any failure (a malformed escape, a resolver that throws)
- * refuses the subscription.
+ * channel; the announcement channels admit any resolved owner (a tenant's,
+ * only an owner of that tenant). Params arrive URL-encoded and are decoded
+ * before comparing. Any failure refuses the subscription.
  */
 export function authorizeInboxChannels(transmit: TransmitLike, manager: InboxManager): void {
   const check = async (
@@ -133,12 +129,11 @@ export function authorizeInboxChannels(transmit: TransmitLike, manager: InboxMan
     transmit.authorize<{ type: string; id: string; tenant?: string }>(pattern, check)
   }
 
-  // Stage 7: the announcement channels carry ids only, yet are secured all
-  // the same (Transmit lets anyone into a channel no pattern secures):
+  // Transmit lets anyone into a channel no pattern secures, so the
+  // announcement channels are secured even though they carry ids only:
   // everyone's to any request with a resolved owner, a tenant's only to an
-  // owner of that tenant. Registered whether announcements are on or not,
-  // so the names are never open; while they or their broadcast are off,
-  // they are nobody's (an app's own message there would reach no one).
+  // owner of that tenant. Registered whether announcements are on or not;
+  // while they or their broadcast are off, nobody may join.
   const announcements = async (ctx: HttpContext, params: { tenant?: string }) => {
     if (manager.config.announcements?.broadcast !== true) return false
     try {

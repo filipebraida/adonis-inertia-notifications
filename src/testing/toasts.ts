@@ -1,19 +1,13 @@
 import { TOASTS_HEADER, type ToastData } from '../wire.js'
 
 /**
- * What the helpers read from a response. A `@japa/api-client` `ApiResponse`
- * fits (its `headers()` and `body()` are methods), and so does a plain
- * `{ headers, body }` object. Nothing here imports the client or the
- * assertion library: this entry runs in Node test processes only.
+ * What the helpers read from a response: a `@japa/api-client` `ApiResponse`
+ * or a plain `{ headers, body }` object.
  */
 export interface ToastResponse {
   headers: (() => Record<string, unknown>) | Record<string, unknown>
   body?: (() => unknown) | unknown
-  /**
-   * The session flash the response wrote, as the `@adonisjs/session` Japa
-   * plugin exposes it on api-client responses (`sessionApiClient(app)`).
-   * That is where a redirect leaves its toasts.
-   */
+  /** The session flash, as the `@adonisjs/session` Japa plugin exposes it. A redirect leaves its toasts here. */
   flashMessages?: () => unknown
 }
 
@@ -71,16 +65,11 @@ function fromHeader(value: string): ToastData[] {
   return decoded as ToastData[]
 }
 
-/**
- * The toasts of an Inertia page object, wherever the app's InertiaMiddleware
- * put them: the page's `flash` (Inertia 3), `props.flash`, or the object
- * itself, which is what `flashToasts(ctx)` returns.
- */
+/** The toasts of an Inertia page object, wherever the app's middleware put them. */
 function fromBody(body: unknown, key: string): ToastData[] {
   let value = body
   if (typeof value === 'string') {
-    // Plain text (an HTML page) is not an Inertia page; only text that
-    // looks like JSON but does not parse is a mistake worth failing on.
+    // Plain text (an HTML page) is not an Inertia page; only broken JSON is an error.
     if (!/^\s*[{[]/.test(value)) return []
     try {
       value = JSON.parse(value)
@@ -98,20 +87,14 @@ function fromBody(body: unknown, key: string): ToastData[] {
   return []
 }
 
-/**
- * The toasts the response flashed to the session (a redirect), when the
- * response carries the Japa session plugin's `flashMessages()`. The
- * middleware flashes the list itself; `{ toasts }` is accepted too. A
- * response without the plugin's session data has none.
- */
+/** The toasts a redirect flashed to the session, read through the Japa session plugin. */
 function fromSession(response: ToastResponse, key: string): ToastData[] {
   if (typeof response.flashMessages !== 'function') return []
   let flash: unknown
   try {
     flash = response.flashMessages()
   } catch {
-    // The macro exists once the plugin is registered, but the session bag
-    // is only set on responses of requests that went through it.
+    // The bag is only set on responses of requests that went through the session.
     return []
   }
   if (!isRecord(flash)) return []
@@ -122,10 +105,9 @@ function fromSession(response: ToastResponse, key: string): ToastData[] {
 }
 
 /**
- * Every toast a response delivered: the `X-Notifications-Toasts` header
- * (any non-Inertia response), the flash of an Inertia page (request it with
- * `X-Inertia: true` so the body is the page object), and, with the Japa
- * session plugin, the toasts a redirect flashed to the session. The same
+ * Every toast a response delivered: from the `X-Notifications-Toasts`
+ * header, the flash of an Inertia page (request it with `X-Inertia: true`)
+ * and, with the Japa session plugin, the session flash of a redirect. A
  * toast found in several places counts once, by id.
  */
 export function readToasts(response: ToastResponse, options: ReadToastsOptions = {}): ToastData[] {
@@ -139,7 +121,6 @@ export function readToasts(response: ToastResponse, options: ReadToastsOptions =
     ...fromBody(body, key),
     ...fromSession(response, key),
   ]
-  // A hand-built response can carry the same toast in both places.
   const seen = new Set<string>()
   return (
     all
@@ -149,8 +130,7 @@ export function readToasts(response: ToastResponse, options: ReadToastsOptions =
         seen.add(toast.id)
         return true
       })
-      // The server leaves `data` out when a toast has none; the client reads
-      // that as `{}`, and so do the helpers, so a test sees what it renders.
+      // The server leaves `data` out when empty; the client reads it as `{}`.
       .map((toast) => (isRecord(toast) && !('data' in toast) ? { ...toast, data: {} } : toast))
   )
 }

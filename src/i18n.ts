@@ -1,5 +1,4 @@
 // `actorsText` is adapted from inertiaui/notifications, MIT, © Protone Media B.V.
-// (its doc comment cites the source).
 import type { HttpContext } from '@adonisjs/core/http'
 
 import { interpolate } from './interpolate.js'
@@ -8,21 +7,14 @@ import { activeConfig } from './registry.js'
 export { interpolate }
 
 /**
- * Translation helpers shared by inbox items and toasts. Both store or keep
- * their texts untranslated, with placeholder values, and resolve them when
- * they are delivered, in the locale of the request that delivers them.
- */
-
-/**
- * Same shape as the `I18n` instance from `@adonisjs/i18n`, so HTTP code can
- * hand `ctx.i18n` over directly. Null means the app has no i18n installed.
+ * The shape of the `I18n` instance from `@adonisjs/i18n`, so `ctx.i18n` can
+ * be handed over directly. `null` means the app has no i18n.
  */
 export type Translator = {
   hasMessage(key: string): boolean
   /**
-   * The message of a key, as `@adonisjs/i18n` resolves it: read only to
-   * tell whether a translated text uses a placeholder. Optional; without
-   * it the placeholder is assumed used.
+   * The message of a key, read only to tell whether a translated text uses
+   * a placeholder. Without it the placeholder is assumed used.
    */
   resolveIdentifier?(key: string): { message: string } | null
   formatMessage(key: string, values?: object): string
@@ -30,10 +22,8 @@ export type Translator = {
 } | null
 
 /**
- * The request's `ctx.i18n`. It only exists when the app installed
- * @adonisjs/i18n (and its locale middleware), so it is read loosely. With
- * `translate: false` in the config there is none, so texts go out as
- * written (as the reference's `translate` switch).
+ * The request's `ctx.i18n`, or `null` when the app has none or the config
+ * sets `translate: false`.
  */
 export function translatorOf(ctx: HttpContext): Translator {
   if (activeConfig().translate === false) return null
@@ -41,7 +31,7 @@ export function translatorOf(ctx: HttpContext): Translator {
 }
 
 /**
- * A text is either a translation key or a literal message that may carry
+ * Resolves a text, which is a translation key or a literal with
  * placeholders. Without a translator the placeholders are only filled in.
  */
 export function translate(
@@ -50,8 +40,8 @@ export function translate(
   translator: Translator
 ): string {
   if (!translator) return interpolate(text, values)
-  // intl-messageformat throws on malformed messages (unbalanced braces, missing
-  // values); one bad text must not turn a whole response into a 500.
+  // intl-messageformat throws on malformed messages: one bad text must not
+  // turn a whole response into a 500.
   try {
     return translator.hasMessage(text)
       ? translator.formatMessage(text, values)
@@ -62,10 +52,8 @@ export function translate(
 }
 
 /**
- * The server texts of `{actors}`, by how many actors there are: the
- * translation key the app may define, and the English ICU message used
- * when the translator lacks it (or there is none). `count` is the number
- * of actors besides the newest.
+ * The texts of `{actors}` by how many actors there are: the translation key
+ * the app may define, and the English ICU message used when it lacks it.
  */
 export const ACTORS_TEXTS = {
   one: { key: 'inbox.actors_one', fallback: '{name}' },
@@ -76,7 +64,7 @@ export const ACTORS_TEXTS = {
   },
 } as const
 
-/** The English fallbacks of `ACTORS_TEXTS` without an ICU formatter (no translator). */
+/** The English fallbacks of `ACTORS_TEXTS`, for when there is no translator. */
 const ENGLISH_ACTORS = {
   one: (v: { name: string }) => v.name,
   two: (v: { name: string; other: string }) => `${v.name} and ${v.other}`,
@@ -85,11 +73,9 @@ const ENGLISH_ACTORS = {
 }
 
 /**
- * The `{actors}` value of a title or body, after the reference's
- * `actorsText` (`src/Models/InboxNotification.php` of
- * inertiaui/notifications): "Sophie", "Sophie and Maria", "Sophie and 2
- * others". `names` are the newest actors first, `count` how many distinct
- * actors there are in all; '' without any.
+ * The `{actors}` value of a title or body: "Sophie", "Sophie and Maria",
+ * "Sophie and 2 others". `names` are the newest actors first, `count` the
+ * number of distinct actors in all; '' without any.
  */
 export function actorsText(names: string[], count: number, translator: Translator): string {
   const [name, other] = names
@@ -106,8 +92,7 @@ function actorsForm<F extends keyof typeof ACTORS_TEXTS>(
 ): string {
   const { key, fallback } = ACTORS_TEXTS[form]
   if (translator) {
-    // A missing key is told by `hasMessage`, as for any other text; a
-    // malformed translation falls back to English rather than failing.
+    // A malformed translation falls back to English rather than failing.
     try {
       return translator.hasMessage(key)
         ? translator.formatMessage(key, values)
@@ -119,9 +104,7 @@ function actorsForm<F extends keyof typeof ACTORS_TEXTS>(
 
 /**
  * Whether `text` (a literal, or the message of a translation key) may use
- * the `{name}` placeholder: values that cost something to compute (the
- * `{actors}` text) are only computed for texts that use them. When the
- * translator cannot show a key's message, it is assumed to.
+ * the `{name}` placeholder, so costly values are only computed when needed.
  */
 export function usesPlaceholder(text: string, name: string, translator: Translator): boolean {
   const mark = new RegExp(`\\{\\s*${name}\\b`)
@@ -138,11 +121,9 @@ export function usesPlaceholder(text: string, name: string, translator: Translat
 }
 
 /**
- * The server texts of a digest mail (Stage 6): the translation key the
- * app may define, and the English ICU message used when the translator
- * lacks it (or there is none). `subject` takes `{count}` (a plural),
- * `lead` `{count}` and `{category}` for one section (the sections are then
- * joined as the locale lists things), `other` labels notifications
+ * The texts of a digest mail: the translation key the app may define, and
+ * the English ICU message used when it lacks it. `subject` takes `{count}`,
+ * `lead` takes `{count}` and `{category}`, `other` labels notifications
  * without a category.
  */
 export const DIGEST_TEXTS = {
@@ -162,7 +143,7 @@ export const DIGEST_TEXTS = {
 
 export type DigestTextName = keyof typeof DIGEST_TEXTS
 
-/** The English fallbacks of `DIGEST_TEXTS` without an ICU formatter (no translator). */
+/** The English fallbacks of `DIGEST_TEXTS`, for when there is no translator. */
 const ENGLISH_DIGEST: Record<DigestTextName, (values: Record<string, unknown>) => string> = {
   subject: (v) => `You have ${v.count} new ${v.count === 1 ? 'notification' : 'notifications'}`,
   lead: (v) => `${v.count} in ${v.category}`,
@@ -174,9 +155,7 @@ const ENGLISH_DIGEST: Record<DigestTextName, (values: Record<string, unknown>) =
 
 /**
  * A text of the digest mail in the translator's language: the app's
- * translation of its key, else the English fallback (formatted by the
- * translator, for its plural rules), else, without a translator or when
- * either fails, plain English. Never the key itself.
+ * translation, else the English fallback. Never the key itself.
  */
 export function digestText(
   name: DigestTextName,

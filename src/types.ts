@@ -13,10 +13,7 @@ import type {
   InboxWeekday,
 } from './wire.js'
 
-/**
- * The wire types live in their own augmentation-free module so the browser
- * can import them alone; they are re-exported here for server code.
- */
+/** The wire types live in their own module so the browser can import them alone. */
 export type * from './wire.js'
 
 /** A scalar a tab compares a `meta` value with, by type and value. */
@@ -118,9 +115,8 @@ export interface InboxTabConfig {
 
 export interface InboxConfig {
   /**
-   * The table of notifications. Defaults to `inbox_notifications`. The
-   * published migrations create that name: for another one, edit them
-   * (the create and the lifecycle one) before running them.
+   * The table of notifications. Defaults to `inbox_notifications`. For
+   * another name, edit the published migrations before running them.
    */
   table?: string
   notifiableType?: string
@@ -152,10 +148,9 @@ export interface InboxConfig {
    */
   realtime?: 'auto' | false
   /**
-   * Toast titles, descriptions and action texts (and the inbox's) go through
-   * `ctx.i18n` when the app has it, so a translation key can stand for the
-   * text. `false` sends them as written, only filling the `{placeholders}`:
-   * for apps whose literal texts could clash with a key. Defaults to true.
+   * Whether toast and inbox texts go through `ctx.i18n` when the app has
+   * it, so a translation key can stand for the text. `false` sends them as
+   * written, only filling the `{placeholders}`. Defaults to true.
    */
   translate?: boolean
   /**
@@ -180,15 +175,13 @@ export interface InboxConfig {
   /** Let users select items to change them together (`/batch`). Defaults to true. */
   selectable?: boolean
   /**
-   * The table of muted groups. Defaults to `inbox_mutes`. The published
-   * migrations create that name: for another one, edit them before
-   * running them.
+   * The table of muted groups. Defaults to `inbox_mutes`. For another name,
+   * edit the published migrations before running them.
    */
   mutesTable?: string
   /**
    * The table of the preferences and the pause. Defaults to
-   * `inbox_preferences`. The published migrations create that name: for
-   * another one, edit them before running them.
+   * `inbox_preferences`. For another name, edit the published migrations.
    */
   preferencesTable?: string
   /**
@@ -221,36 +214,33 @@ export interface InboxConfig {
    */
   push?: InboxPushConfig
   /**
-   * The language a person's texts are written in: a locale (`'pt'`,
-   * `'pt-BR'`) or `undefined` (or `null`) for the app's default locale.
-   * Asked once per pushed notification, only when the person has a device
-   * (with push off, never), on the direct path and on `deliver(job)`. A
-   * hook that throws or rejects is logged with the owner and the default
-   * locale is used. With `@adonisjs/i18n`, a locale the app does not
-   * support falls back as `i18n.getSupportedLocaleFor()` says. Without it,
-   * the default locale. `push.localeOf` is an alias of it.
+   * The language a person's pushes are written in: a locale (`'pt'`,
+   * `'pt-BR'`), or `null`/`undefined` for the app's default. Asked once per
+   * pushed notification, only when the person has a device. A hook that
+   * throws is logged and the default locale is used. A locale the app does
+   * not support falls back as `@adonisjs/i18n` says. `push.localeOf` is an
+   * alias of it.
    */
   localeOf?: (owner: {
     type: string
     id: string
   }) => string | null | undefined | Promise<string | null | undefined>
   /**
-   * Who `node ace inbox:send` sends to, from what was typed: an id, an
-   * email, whatever the app looks people up by. Answers the notifiable
-   * (the user model Facteur sends to), or `null` when there is none.
-   * Only that command uses it.
+   * Who `node ace inbox:send` sends to, from what was typed (an id, an
+   * email...): the notifiable, or `null` when there is none. Only that
+   * command uses it.
    */
   findNotifiable?: (search: string) => unknown | null | Promise<unknown | null>
   /**
-   * The table of the push subscriptions (a person's devices). Defaults to
-   * `inbox_push_subscriptions`. The published migrations create that name:
-   * for another one, edit them before running them.
+   * The table of the push subscriptions. Defaults to
+   * `inbox_push_subscriptions`. For another name, edit the published
+   * migrations.
    */
   pushTable?: string
   /**
    * The table of the messages held for a digest or a later send. Defaults
-   * to `inbox_digest_items`. The published migrations create that name:
-   * for another one, edit them before running them.
+   * to `inbox_digest_items`. For another name, edit the published
+   * migrations.
    */
   digestTable?: string
   /**
@@ -287,16 +277,14 @@ export interface InboxConfig {
    */
   announcements?: false | InboxAnnouncementsConfig
   /**
-   * The table of the announcements. Defaults to `inbox_announcements`. The
-   * published migrations create that name: for another one, edit them
-   * before running them.
+   * The table of the announcements. Defaults to `inbox_announcements`. For
+   * another name, edit the published migrations.
    */
   announcementsTable?: string
   /**
-   * The table of each person's state of an announcement (read, seen,
-   * archived, snoozed, removed). Defaults to `inbox_announcement_states`.
-   * The published migrations create that name: for another one, edit them
-   * before running them.
+   * The table of each person's state of an announcement. Defaults to
+   * `inbox_announcement_states`. For another name, edit the published
+   * migrations.
    */
   announcementStatesTable?: string
 }
@@ -336,8 +324,7 @@ export interface InboxAnnouncementsConfig {
    * How long the audience calls of one read may take, all of them
    * together, in milliseconds (1 to 60000). A call that has not answered
    * (or not started) by then hides its announcements from that owner for
-   * that read, as one that throws, and is logged; its late answer is
-   * dropped. Defaults to 1000.
+   * that read, as one that throws, and is logged. Defaults to 1000.
    */
   audienceTimeout?: number
 }
@@ -375,9 +362,8 @@ export type InboxDigestEntry = {
   id: string
   title: string
   /**
-   * The title as the notification gave it, before the translation: its
-   * key (or literal) and values, and the two formatted together, untranslated
-   * (what `assertDigestSent` of `./testing` matches besides `title`).
+   * The title as the notification gave it, before translation: its key (or
+   * literal), its values, and the two formatted together.
    */
   source: { title: string; titleValues: Record<string, unknown>; untranslatedTitle: string }
   body: string | null
@@ -431,8 +417,7 @@ export type InboxDigest = {
 
 /**
  * `inbox:digest_sent`: a digest went out through `channels` for `target`
- * with `count` notifications. Emitted once the send succeeded, awaited; a
- * listener that throws is logged and changes nothing.
+ * with `count` notifications. A listener that throws is logged.
  */
 export interface InboxDigestSent {
   target: NotifiableRef
@@ -446,9 +431,7 @@ export type InboxDigestRun = {
   owners: number
   /**
    * Digests sent (one per owner, tenant and channel), plus what waited for
-   * `unlessReadWithin()`: each notification sent again, and each push
-   * handed to `inbox.push.deliver(job)`'s runner (which still pushes
-   * nothing for a row read, archived or gone).
+   * `unlessReadWithin()` and was then sent again or pushed.
    */
   sent: number
   /** Held items left out by the checks at send, forgotten unsent. */
@@ -463,10 +446,9 @@ export type InboxDigestRun = {
 }
 
 /**
- * One held item, as `inbox.digests.held(target)` reads it: a mail (or
- * another digest channel) kept for a digest, a pause or the notification
- * hours (`digest`), or a send waiting for `unlessReadWithin()`
- * (`redeliver`, `push`).
+ * One held item, as `inbox.digests.held(target)` reads it: a message kept
+ * for a digest, a pause or the notification hours (`digest`), or waiting
+ * for `unlessReadWithin()` (`redeliver`, `push`).
  */
 export type InboxHeldItem = {
   id: number
@@ -478,11 +460,7 @@ export type InboxHeldItem = {
   category: string | null
   key: string | null
   group: string | null
-  /**
-   * What it is sent from: the inbox message's data (`InboxData`) for a
-   * `digest` item; the notification's name, params and tenant for a
-   * `redeliver` item; the push job for a `push` item.
-   */
+  /** What it is sent from: the inbox message's data (`digest`), the notification's name, params and tenant (`redeliver`), or the push job (`push`). */
   data: unknown
   /** Left out (or not sent again) once the person read its inbox row. */
   unlessRead: boolean
@@ -526,7 +504,7 @@ export interface InboxDigestsConfig {
   /**
    * The inbox page the digest links to, absolute or from `url`; `null` (the
    * default) hides the button. A function of the owner gives each tenant
-   * its own page (decision 1); one that throws hides the button (logged).
+   * its own page; one that throws hides the button (logged).
    */
   inboxUrl?: InboxDigestLink
   /** The preferences page the digest links to, as `inboxUrl`; `null` (the default) hides the link. */
@@ -534,18 +512,15 @@ export interface InboxDigestsConfig {
   /** The class that sends the digest, to send it with the app's own layout. */
   notification?: () => Promise<{ default: InboxDigestNotificationClass }>
   /**
-   * The notifiable Facteur sends an owner's digest to (the user model),
-   * or `null` (strictly) when there is none any more: its held messages
-   * are then forgotten, logged at warn. `undefined` (a missing `return`)
-   * or any other value that is not an object (a string, a number) is
-   * taken as a failure: the items wait for their next try, logged with
-   * the hook's name.
+   * The notifiable Facteur sends an owner's digest to, or `null` when there
+   * is none any more: its held messages are then forgotten (logged). Any
+   * other non-object value, `undefined` included, is a failure: the items
+   * wait for their next try.
    */
   notifiableOf: (owner: InboxDigestOwner) => unknown | null | Promise<unknown | null>
   /**
    * The notification classes `unlessReadWithin()` may send again later,
-   * keyed by the notification's name (its `options.name`, which the held
-   * item records), not by the class name: `{ invite: () => import(...) }`.
+   * keyed by `options.name`, not the class name: `{ invite: () => import(...) }`.
    */
   redeliver?: Record<string, () => Promise<{ default: unknown }>>
   /** Seconds a sender holds the messages it claimed. At least 60; defaults to 600. */
@@ -607,12 +582,11 @@ export interface InboxPushConfig {
    */
   icon?: string | null
   /**
-   * The absolute base of the links a push opens (`https://app.acme.com`,
-   * or with a path for an app behind a proxy that adds a sub-path the
-   * router does not know: `https://acme.com/app`); the open route's path
-   * follows it. Defaults to the origin the browser subscribed from. An app
-   * that prefixes its own routes must not set it: the router already puts
-   * that prefix in each link.
+   * The absolute base of the links a push opens (`https://app.acme.com`, or
+   * with a path for an app behind a proxy that adds a sub-path:
+   * `https://acme.com/app`). Defaults to the origin the browser subscribed
+   * from. Do not set it for an app that prefixes its own routes: the router
+   * already adds that prefix.
    */
   url?: string | null
   /**
@@ -630,48 +604,35 @@ export interface InboxPushConfig {
    * Runs the sending of a push once the inbox row is committed. Defaults to
    * running it right away, not awaited, at most `concurrency` at once.
    *
-   * `send` sends it in this process (it never rejects, and `settled()`
-   * counts it once it starts): call it later to pace the sends. `job` is
-   * the same push as plain JSON (`PushJob`: the owner, the row's tenant and
-   * id, nothing secret, no text), for a queue that stores its jobs (Redis,
-   * a database): store it, and have the worker process call
-   * `inbox.push.deliver(job)`, which reads the row again. Use one or the
-   * other for each push, never both.
+   * `send` sends it in this process and never rejects: call it later to
+   * pace the sends. `job` is the same push as plain JSON (`PushJob`: no
+   * secrets, no text), for a queue that stores its jobs: store it and have
+   * the worker call `inbox.push.deliver(job)`. Use one or the other for
+   * each push, never both.
    *
-   * Return the queue's promise (`(_send, job) => queue.add(name, job)`):
-   * a hook that throws, or whose returned promise rejects, is logged and
-   * that push is not sent. A promise the hook discards itself (`void
-   * queue.add(...)`) is out of reach: its rejection is unhandled.
+   * Return the queue's promise (`(_send, job) => queue.add(name, job)`): a
+   * hook that throws or rejects is logged and that push is not sent.
    */
   dispatch?: (send: () => Promise<void>, job: PushJob) => void | PromiseLike<unknown>
   /**
-   * How many sends the default dispatcher runs at once; each send is one
-   * notification to all of a person's devices (up to 20 requests). The
-   * others wait in memory, in order, logged once the queue passes 10 ×
-   * this. Defaults to 50. Not applied to a `dispatch` of the app's own.
+   * How many sends the default dispatcher runs at once; each is one
+   * notification to all of a person's devices. The others wait in memory.
+   * Defaults to 50. Not used with your own `dispatch`.
    */
   concurrency?: number
   /**
    * Who a user signing in is, as the inbox names its owner (`{ type, id }`),
    * or `null` when it cannot say. On a sign-in, the device this browser's
-   * cookie points to is kept only when it is this owner's, and removed
-   * otherwise. Defaults to the user's `inboxTarget()` (`withInbox()`), else
-   * `notifiableType` and the user's `id`. Set it when the app names its
-   * owners another way (`inbox.resolveNotifiableUsing(...)`): it must give
-   * the owner that resolver gives for this user.
+   * cookie points to is kept only when it is this owner's. Defaults to the
+   * user's `inboxTarget()` (`withInbox()`), else `notifiableType` and the
+   * user's `id`. Set it when the app names its owners another way
+   * (`inbox.resolveNotifiableUsing(...)`): it must give the same owner.
    *
    * The second argument names the session guard that signed the user in
-   * (`guardName`, as `config/auth.ts` names it; `''` when the event gave
-   * none), so an app with, say, an `admin` guard and a `web` guard tells
-   * admin 1 from user 1.
+   * (`''` when unknown), to tell an `admin` user 1 from a `web` user 1.
    *
-   * The `type` must be the stored notifiable type, written the same way:
-   * it is not guessed. It is compared exactly, case and accents included,
-   * on every database (on MySQL the package's tables are binary; a table
-   * created before that compares without regard to case, so there two
-   * notifiable types must never differ by case alone). The `id` is
-   * compared as a string (`String(id)`, as the inbox stores it), so a
-   * number or a bigint names the same owner as its digits.
+   * The `type` must be the stored notifiable type, compared exactly, case
+   * and accents included. The `id` is compared as a string.
    */
   ownerOf?: (
     user: unknown,
@@ -723,10 +684,9 @@ export interface ResolvedInboxPush {
 }
 
 /**
- * One push of a stored notification, as `push.dispatch` gets it besides
- * `send`: plain JSON (it survives `JSON.stringify` and `JSON.parse`), with
- * nothing secret and no text of the notification. A queue that stores its
- * jobs keeps it, and its worker calls `inbox.push.deliver(job)`.
+ * One push of a stored notification, as `push.dispatch` gets it: plain
+ * JSON with no secrets and no text. A queue keeps it, and its worker calls
+ * `inbox.push.deliver(job)`.
  */
 export type PushJob = {
   /** What it is, so `inbox.push.deliver()` refuses anything else. */
@@ -738,10 +698,8 @@ export type PushJob = {
   /** The row's id. */
   id: string
   /**
-   * The send was critical (which no row stores): the owner's push
-   * preference does not apply to it, as for a direct send. Whether the
-   * row's category is locked is read again when the job runs, not taken
-   * from it. Trusted: a job must come from the app's own queue.
+   * The send was critical (no row stores it), so the owner's push preference
+   * does not apply. Trusted: a job must come from the app's own queue.
    */
   critical: boolean
 }
@@ -850,13 +808,12 @@ export interface NotifiableRef {
 
 /**
  * `inbox:preferences_changed`: what a save changed, and only that, by
- * category then channel and by channel switch (either may be empty, never
- * both). Emitted on the app's emitter once the save is committed.
+ * category then channel and by channel switch. Emitted once the save is
+ * committed.
  *
  * Listeners must be idempotent: two identical saves at the same moment can
- * both emit it (the final state is the same). They run inside the request
- * that saved, awaited; one that throws is logged and the save still
- * succeeds, so queue heavy work rather than doing it in the listener.
+ * both emit it. They run awaited inside the saving request; one that
+ * throws is logged and the save still succeeds, so queue heavy work.
  */
 export interface InboxPreferencesChanged {
   target: NotifiableRef
@@ -864,26 +821,23 @@ export interface InboxPreferencesChanged {
   channels: Record<string, boolean>
   /** The frequencies that changed, by category; only when one did (digests on). */
   frequencies?: Record<string, InboxDigestFrequency>
-  /** The person's notification hours as now saved; only when they changed. */
+  /** The person's saved notification hours; only when they changed. */
   notificationHours?: InboxNotificationHours
-  /** The person's zone as now saved; only when it changed (an alias of it is no change). */
+  /** The person's saved zone; only when it changed. */
   timezone?: string
 }
 
 /**
- * What a save changed that a held digest depends on, for rescheduling: the
- * categories whose frequency changed, whether the hours changed, and
- * whether the zone that applies changed (a zone saved while the app's
- * `timezoneOf` answers one is not). @internal
+ * What a save changed that a held digest depends on, for rescheduling.
+ * @internal
  */
 export type InboxPreferencesSaved = {
   changed: { frequencies: string[]; hours: boolean; timezone: boolean }
 }
 
 /**
- * What quiets a person now, from one read of their settings: the end of a
- * running pause (`null` while not paused or pausing is off), their hours
- * while on (`null` while off, or the feature is), and their zone.
+ * What quiets a person now: the end of a running pause, their hours while
+ * on, and their zone. `null` when not paused or not on.
  */
 export type InboxQuietState = {
   pausedUntil: Date | null
@@ -893,10 +847,8 @@ export type InboxQuietState = {
 
 /**
  * `inbox:paused`: the owner paused notifications, or moved the end of a
- * running pause, until `until`. Emitted once the pause is saved, like
- * {@link InboxPreferencesChanged} (awaited; a listener that throws is
- * logged and the pause is still saved). The pause is the person's, in
- * every tenant; `target` is the one the pause was asked for.
+ * running pause, until `until`. Emitted like {@link InboxPreferencesChanged}.
+ * The pause holds in every tenant; `target` is the one it was asked for.
  */
 export interface InboxPaused {
   target: NotifiableRef
@@ -940,18 +892,15 @@ declare module '@adonisjs/core/http' {
 }
 
 /**
- * Pushes inbox events to the browser. The manager only knows this interface,
- * so the transport (Transmit, in the next plan) is plugged in from outside.
- * Methods may be async: the manager awaits them, and a rejection is logged,
- * never thrown at the caller.
+ * Pushes inbox events to the browser. The transport (Transmit) is plugged
+ * in from outside. Methods may be async: a rejection is logged, never
+ * thrown at the caller.
  */
 export interface InboxBroadcaster {
   /**
-   * A new item, or one that moved to the top under a new `id` (a `key()`
-   * replacement, a collapsed send, a snooze that ended): then `replaces`
-   * names the id it had before, which the client drops as it puts `id` on
-   * top. `quiet` marks an arrival that counts without a toast (a throttled
-   * or `quiet()` delivery). Both are left out when they do not apply.
+   * A new item, or one that moved to the top under a new `id`: then
+   * `replaces` names its old id. `quiet` marks an arrival that counts
+   * without a toast. Both are left out when they do not apply.
    */
   arrived(
     target: NotifiableRef,
@@ -963,20 +912,15 @@ export interface InboxBroadcaster {
     exceptUid?: string
   ): void | Promise<void>
   /**
-   * The channel a notifiable's browser subscribes to. When present, the
-   * shared prop's `channel` carries it; without it (or when it returns
-   * `null`, for a notifiable it cannot name safely) the prop says `null`.
+   * The channel a notifiable's browser subscribes to, carried by the shared
+   * prop's `channel`. Without it, or when it returns `null`, the prop says `null`.
    */
   channelFor?(target: NotifiableRef): string | null
   /**
-   * An announcement was published, edited or withdrawn (Stage 7), once
-   * committed, with the tenant it shows in (`null` for every tenant; an
-   * edit that moved it is told in both). Only while
-   * `announcements.broadcast` is on. The message carries the id and the
-   * action only, never the content, audience or counts: each tab fetches
-   * the item (`GET /:id`), and a 404 means it is not for that person.
-   * Optional: a broadcaster without it tells nothing, and the
-   * announcements show on the next read.
+   * An announcement was published, edited or withdrawn, with the tenant it
+   * shows in (`null` for every tenant). Only while `announcements.broadcast`
+   * is on. The message carries the id and action only: each tab fetches the
+   * item, and a 404 means it is not for that person. Optional.
    */
   announced?(payload: {
     id: string

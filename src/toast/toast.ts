@@ -1,4 +1,4 @@
-// Adapted from inertiaui/notifications (src/Toast.php), MIT, © Protone Media B.V.
+// Adapted from inertiaui/notifications, MIT, © Protone Media B.V.
 
 import { v7 } from 'uuid'
 
@@ -29,11 +29,8 @@ let configure: ((toast: Toast) => void) | null = null
 
 /**
  * A transient message shown once by the client. Unlike inbox items it is
- * never stored: it lives in the request (or one session flash) and is gone.
- *
- * Title and description are kept untranslated, with their placeholder
- * values, until the toast is delivered: `serialize(ctx.i18n)` then resolves
- * them with the same rule as inbox items, in the locale of the request.
+ * never stored. Title and description stay untranslated, with their
+ * placeholder values, until `serialize(ctx.i18n)` delivers the toast.
  */
 export class Toast {
   #id: string = v7()
@@ -63,23 +60,18 @@ export class Toast {
     }
     this.#title = title
     this.#type = type
-    // A loading toast stands for work still running, so it waits for the
-    // toast that replaces it (same id) instead of timing out.
+    // A loading toast waits for the toast that replaces it (same id).
     if (type === 'loading') this.#duration = null
     // After the type's own defaults, so the app's defaults can override them.
     configure?.(this)
   }
 
   /**
-   * Defaults for every toast created afterwards, such as a position or a
-   * toaster. The callback receives the new toast and may call any of its
-   * methods; options set on the toast itself still win.
+   * Defaults for every toast created afterwards, such as a position. The
+   * callback receives the new toast; options set on the toast itself win.
    *
-   * It is process-wide: call it once while the app boots (a provider's
-   * `boot()` or a preload file), never per request. Each call replaces the
-   * previous callback, and `null` removes it. An error thrown by the
-   * callback is not caught: it propagates from the `Toast` factory that
-   * created the toast.
+   * Process-wide: call it once at boot, never per request. Each call
+   * replaces the previous callback and `null` removes it.
    */
   static configureUsing(callback: ((toast: Toast) => void) | null): void {
     configure = callback
@@ -128,9 +120,8 @@ export class Toast {
   }
 
   /**
-   * Milliseconds on screen; `null` keeps it until the user dismisses it.
-   * A negative, NaN or infinite value is ignored (the toast keeps whatever
-   * duration it had), since the client could not time it.
+   * Milliseconds on screen; `null` keeps it until dismissed. A negative, NaN
+   * or infinite value is ignored.
    */
   duration(ms: number | null): this {
     if (ms !== null && (!Number.isFinite(ms) || ms < 0)) return this
@@ -143,8 +134,7 @@ export class Toast {
   }
 
   /**
-   * A stable id lets the client replace a toast instead of stacking a new
-   * one (a progress message updated across requests, for example).
+   * A stable id lets the client replace a toast instead of stacking a new one.
    */
   id(id: string): this {
     this.#id = id
@@ -168,8 +158,7 @@ export class Toast {
 
   /**
    * An icon name the client resolves, in place of the type's icon; `false`
-   * shows no icon at all, `null` goes back to the type's icon. It is a name,
-   * never a url: the client must not use it as an image `src`.
+   * shows none, `null` restores the type's icon. Never a url.
    */
   icon(name: string | false | null): this {
     this.#icon = name
@@ -178,18 +167,14 @@ export class Toast {
 
   /** An image url shown in place of the icon, such as an avatar. */
   image(src: string | null): this {
-    // Only rooted paths and http(s) urls (src/url_rule.ts): `data:`,
-    // `javascript:`, `//host` and relative paths become null. The client
-    // applies the same rule to whatever reaches it.
+    // Only rooted paths and http(s) urls; the client applies the same rule.
     this.#image = isImageUrl(src) ? src : null
     return this
   }
 
   /**
-   * How much of the work is done, from 0 to 1, shown as a bar. Values out
-   * of range are clamped rather than refused, since they usually come from
-   * a division (`done / total`) that can overshoot; `NaN` or `null` hide
-   * the bar.
+   * How much of the work is done, from 0 to 1, shown as a bar. Out-of-range
+   * values are clamped; `NaN` or `null` hide the bar.
    */
   progress(value: number | null): this {
     this.#progress = value === null || Number.isNaN(value) ? null : Math.min(1, Math.max(0, value))
@@ -221,8 +206,7 @@ export class Toast {
 
   /**
    * Data for the component that renders the toast's type. Each call adds to
-   * the earlier ones. It travels as JSON (through the session too), so
-   * objects arrive as what they encode to.
+   * the earlier ones. It travels as JSON.
    */
   with(data: Record<string, unknown>): this {
     this.#data = { ...this.#data, ...data }
@@ -252,19 +236,17 @@ export class Toast {
       position: this.#position,
       toaster: this.#toaster,
     }
-    // Left out rather than sent as undefined, so the shape is the same
-    // before and after a JSON round trip.
+    // Left out, not undefined, so the shape survives a JSON round trip.
     if (this.#duration !== undefined) json.duration = this.#duration
-    // Only sent when set, like `duration`: an always-present `{}` made every
-    // server toast look like one with data, which is never deduplicated.
+    // Only sent when set: an always-present `{}` would make every server
+    // toast look like one with data, which is never deduplicated.
     if (Object.keys(this.#data).length > 0) json.data = { ...this.#data }
     return json
   }
 
   /**
-   * Without a translator: placeholders are interpolated, keys stay keys.
-   * Takes no argument on purpose, since `JSON.stringify` passes the
-   * property key as the first one.
+   * Without a translator: placeholders are interpolated, keys stay keys. Takes
+   * no argument because `JSON.stringify` passes the property key.
    */
   toJSON(): ToastData {
     return this.serialize(null)

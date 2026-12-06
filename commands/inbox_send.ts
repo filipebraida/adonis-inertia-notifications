@@ -28,13 +28,11 @@ type FacteurLike = {
 }
 
 /**
- * Sends one of the app's notifications to a user, to see how it looks: the
- * bell, the toast, the page, the mail. The notifications are the classes
- * Facteur found in `app/` that have `static sample(to)`, named by their
- * `options.name`; the user comes from
- * `findNotifiable` in `config/inbox.ts`. Every channel of the notification
- * runs, as on a real send, and each one is printed: `inbox: sent`,
- * `mail: failed (reason)`. Asks for what is left out.
+ * Sends one of the app's notifications to a user, to see how it looks. The
+ * notifications are the classes Facteur found in `app/` that have `static
+ * sample(to)`; the user comes from `findNotifiable` in `config/inbox.ts`.
+ * Every channel runs, as on a real send, and each result is printed:
+ * `inbox: sent`, `mail: failed (reason)`.
  *
  * @example
  *   node ace inbox:send

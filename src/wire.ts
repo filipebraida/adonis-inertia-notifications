@@ -1,17 +1,14 @@
 /**
  * The JSON contract between the server and the browser: every shape the
  * routes answer, the shared prop and the toasts carry, plus the two header
- * names both sides use. It is the single source of truth for both sides,
- * which is why this module imports nothing and augments nothing. A browser
+ * names both sides use. It imports nothing and augments nothing, so a browser
  * tsconfig can import it through `adonis-inertia-notifications/wire` without
- * pulling the AdonisJS module augmentations (and their packages) into the
- * client build.
+ * pulling in the AdonisJS module augmentations.
  */
 
 /**
  * Request header carrying the realtime connection id of the tab that made a
- * change. The server leaves that tab out of the broadcast, since it already
- * applied the change from the HTTP response.
+ * change. The server leaves that tab out of the broadcast.
  */
 export const TRANSMIT_UID_HEADER = 'x-transmit-uid'
 
@@ -21,7 +18,6 @@ export const TOASTS_HEADER = 'X-Notifications-Toasts'
 /**
  * The built-in types, plus any other the app renders itself, such as
  * `'deployment'` (lowercase letters, digits and dashes, a letter first).
- * `(string & {})` keeps the built-in names in autocompletion.
  */
 export type ToastType =
   'default' | 'info' | 'success' | 'warning' | 'error' | 'loading' | (string & {})
@@ -31,10 +27,8 @@ export type ToastPosition =
   'top-left' | 'top-center' | 'top-right' | 'bottom-left' | 'bottom-center' | 'bottom-right'
 
 /**
- * Anything JSON can carry. The shapes that reach a page as props (`InboxItem`
- * and what it nests) use it for their free-form fields: Inertia's and
- * AdonisJS' page prop types only accept values they can prove are JSON,
- * which `unknown` is not.
+ * Anything JSON can carry. Used for the free-form fields of shapes that
+ * reach a page as props, which only accept values provably JSON.
  */
 export type JsonValue =
   string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
@@ -46,9 +40,8 @@ export type JsonObject = { [key: string]: JsonValue }
  * A button or link attached to an item or a toast. `url` is `null` for
  * client-side actions (`event`) and for urls refused as unsafe.
  *
- * A type alias, like every shape nested in a page prop (see
- * `InboxSharedProp`): only aliases get the implicit index signature that
- * lets Inertia's prop types accept them.
+ * A type alias, like every shape nested in a page prop: only aliases are
+ * accepted by Inertia's prop types.
  */
 export type ActionData = {
   label: string
@@ -80,9 +73,8 @@ export type ActionData = {
 
 /**
  * An action as stored in the `data` column: texts untranslated, with the
- * placeholder values of each. The values are resolved at read time and
- * never sent to the client, which gets a plain `ActionData`. Rows written
- * before the values existed lack them.
+ * placeholder values of each, resolved at read time and never sent to the
+ * client. Rows written before the values existed lack them.
  */
 export type StoredActionData = ActionData & {
   values?: {
@@ -93,8 +85,8 @@ export type StoredActionData = ActionData & {
 }
 
 /**
- * What is stored in the `data` column. Titles and bodies are kept
- * untranslated, with their placeholder values, and resolved at read time.
+ * What is stored in the `data` column: titles and bodies untranslated, with
+ * their placeholder values.
  */
 export interface InboxData {
   title: string
@@ -110,25 +102,22 @@ export interface InboxData {
   meta: Record<string, unknown>
 }
 
-/** An alias, not an interface: it is nested in page props (see `ActionData`). */
+/** An alias, not an interface: it is nested in page props. */
 export type InboxResult = {
   action: number | null
   message: string | null
   completedAt: string
 }
 
-/**
- * Someone behind an item, as the client receives it. An alias, not an
- * interface: it is nested in page props (see `ActionData`).
- */
+/** Someone behind an item, as the client receives it. */
 export type InboxActor = { name: string; avatar: string | null }
 
 /**
  * One item as the client receives it, already translated. An alias, not an
- * interface: `inbox.page()` sends items as page props (see `ActionData`).
+ * interface, because `inbox.page()` sends items as page props.
  *
  * The lifecycle fields (`snoozedUntil`, `muted`, `actors`, `actorCount`,
- * `total`) are always present, so a client never has to default them.
+ * `total`) are always present.
  */
 export type InboxItem = {
   id: string
@@ -144,11 +133,7 @@ export type InboxItem = {
   actor: { name: string; avatar: string | null } | null
   toast: ToastType | null
   meta: JsonObject
-  /**
-   * The keys of the configured tabs this item matches (category and meta),
-   * in config order; `[]` when it matches none or no tabs are configured.
-   * The browser cannot tell on its own: a tab's meta stays on the server.
-   */
+  /** The keys of the configured tabs this item matches, in config order. */
   tabs: string[]
   readAt: string | null
   seenAt: string | null
@@ -163,8 +148,8 @@ export type InboxItem = {
   /** The item's `group` is muted for this notifiable (in this tenant). */
   muted: boolean
   /**
-   * Who is behind the item, newest first, at most a few: the actors of a
-   * collapsed item, or `[actor]` for a plain one (`[]` without an actor).
+   * Who is behind the item, newest first: the actors of a collapsed item, or
+   * `[actor]` for a plain one (`[]` without an actor).
    */
   actors: InboxActor[]
   /** How many distinct actors the item has, `actors` being only the first of them. */
@@ -172,100 +157,82 @@ export type InboxItem = {
   /** How many notifications the item stands for: 1, or more once collapsed. */
   total: number
   /**
-   * The item's tag on a device (decision 12 of Stage 5): the same for a
-   * keyed item (`k:…`) or a collapsing one (`g:…`) whatever its id, else the
-   * id. A push and a system notification with one tag replace each other.
-   * Read it with `pushTagOf(item)`; absent from a server older than it.
+   * The item's tag on a device, the same for a keyed (`k:…`) or collapsing
+   * (`g:…`) item whatever its id, else the id. A push and a system
+   * notification with one tag replace each other. Read it with
+   * `pushTagOf(item)`.
    */
   tag?: string
   /**
-   * An announcement (Stage 7): published once for everyone, a tenant or an
-   * audience, with this person's own state. It cannot be completed or
-   * muted. Sent while announcements are on (`true` for an announcement,
-   * `false` for a notification); absent while they are off and from an
-   * older server, read as `false`.
+   * Whether this is an announcement: published once for everyone, a tenant or
+   * an audience, with this person's own state. It cannot be completed or
+   * muted. Absent while announcements are off, read as `false`.
    */
   announcement?: boolean
   /**
-   * When an announcement stops showing (ISO), `null` without an end and for
-   * a notification. Sent while announcements are on; absent while they are
-   * off and from an older server, read as `null`.
+   * When an announcement stops showing (ISO); `null` without an end and for a
+   * notification. Absent while announcements are off, read as `null`.
    */
   expiresAt?: string | null
 }
 
-/**
- * An alias, not an interface, because it is nested in the shared prop and
- * Inertia only accepts JSON-shaped props (see `InboxSharedProp`).
- */
+/** An alias, not an interface: it is nested in the shared prop. */
 export type InboxCounts = {
   unread: number
   unseen: number
   /**
    * The server clock (ms) when these counts were read. Counts reach the
-   * browser from several places (the page prop, an action's answer, a
-   * realtime message, another tab) in no guaranteed order: the client keeps
-   * the ones read last and drops anything older.
+   * browser from several places in no guaranteed order: the client keeps the
+   * ones read last and drops anything older.
    */
   at: number
   /**
-   * The newest id on top of the inbox (not archived, not snoozed past
-   * now), `null` when there is none; read in the same statement as
-   * `unread`. Ids sort by time, and an item that comes back on top (a
-   * snooze that ended, a keyed send that replaced it) gets a new id, so the
-   * mark moves exactly when something new shows on top of the list.
+   * The newest id on top of the inbox (not archived, not snoozed past now),
+   * `null` when there is none. An item that comes back on top gets a new id,
+   * so this moves exactly when something new shows on top of the list.
    * Without realtime, the client compares it with the mark its lists were
-   * read with to tell that something arrived. Absent from a server older
-   * than it: such a client then reloads no list on its own.
+   * read with to tell that something arrived.
    */
   latest?: string | null
   /**
-   * How many rows the visible list holds (not archived, not snoozed past
-   * now: the condition of `latest` and of the lists), read in the same
-   * statement. An item unarchived or unsnoozed by hand keeps its id, so
-   * `latest` does not move for it; this number does. Without realtime the
-   * client reloads a list whose read counted fewer. Absent from a server
-   * older than it.
+   * How many rows the visible list holds (the condition of `latest`). An item
+   * unarchived or unsnoozed by hand keeps its id, so `latest` does not move
+   * for it; this number does. Without realtime the client reloads a list
+   * whose read counted fewer.
    */
   visible?: number
   /**
    * Unread, not archived items of each configured category, by key, in the
-   * config's order. Only present when the app configured `categories`; read
-   * in the same statement as `unread`, so it shares their `at`.
+   * config's order. Only present with `categories`; it shares the `at` of
+   * `unread`.
    */
   categories?: Record<string, number>
   /** Same as `categories`, for each configured tab. Only present with `tabs`. */
   tabs?: Record<string, number>
   /**
-   * The earliest time a snoozed item comes back (ISO), so the client can
-   * set one timer and reload then, without the snoozed items loaded. Only
-   * present while something is snoozed. It is the earliest snooze, ended
-   * or not: while snoozes that already ended are still waiting to be
-   * brought back (a read brings back at most 20), it is in the past, and
-   * the client reads again.
+   * The earliest time a snoozed item comes back (ISO), so the client can set
+   * one timer without the snoozed items loaded. Only present while something
+   * is snoozed. It may be in the past while ended snoozes wait to be brought
+   * back (a read brings back at most 20); the client then reads again.
    */
   wakeAt?: string
   /**
    * When the user's pause ends (ISO); `null` when not paused. Absent while
-   * pausing is off in the config, or from a server older than it: the
-   * client then reads it as not paused. Read with the counts, so the rule
-   * "the newest `at` wins" orders a pause and a resume like any change. A
-   * past time reads as not paused: no job ends a pause.
+   * pausing is off. Read with the counts, so "the newest `at` wins" orders a
+   * pause and a resume like any change. A past time reads as not paused.
    */
   pausedUntil?: string | null
   /**
-   * The earliest end (ISO) of an announcement the person sees, so the
-   * client can set one timer and drop it then, as for `wakeAt`. Only
-   * present while a visible announcement has an end (never with
-   * announcements off).
+   * The earliest end (ISO) of an announcement the person sees, so the client
+   * can set one timer and drop it then, as for `wakeAt`. Only present while a
+   * visible announcement has an end.
    */
   nextExpiry?: string
 }
 
 /**
  * A category of the config as the client receives it: the label already
- * translated, and its unread count at the time the prop was read (the live
- * number keeps coming in `InboxCounts.categories`).
+ * translated, and its unread count when the prop was read.
  */
 export type InboxCategory = {
   key: string
@@ -274,8 +241,8 @@ export type InboxCategory = {
 }
 
 /**
- * A tab of the config. Only the key travels back (`?tab=<key>`): which
- * category and meta values a tab matches stays on the server.
+ * A tab of the config. Only the key travels back (`?tab=<key>`); what it
+ * matches stays on the server.
  */
 export type InboxTab = {
   key: string
@@ -305,9 +272,8 @@ export interface InboxChange {
     | 'pause'
     | 'resume'
   /**
-   * The items changed; `[]` for `mute` and `unmute`, which change a group,
-   * and for `pause` and `resume`, which change the user (the end of the
-   * pause travels in `counts.pausedUntil`).
+   * The items changed; `[]` for `mute`/`unmute` (they change a group) and for
+   * `pause`/`resume` (the end travels in `counts.pausedUntil`).
    */
   ids: string[]
   /** `snooze`: when the items come back (ISO). */
@@ -317,20 +283,19 @@ export interface InboxChange {
 }
 
 /**
- * What the client receives for each toast, from the flash or the header.
- * Title and description arrive translated, in the locale of the request
- * that delivered the toast.
+ * What the client receives for each toast, from the flash or the header,
+ * with title and description translated in the request's locale.
  */
 export interface ToastData {
   /**
-   * Delivery identity: one id per toast sent, the same when one response
-   * carries it twice (flash and header).
+   * Delivery id: one per toast sent, the same when one response carries it
+   * twice (flash and header).
    */
   id: string
   /**
    * `true` when the app chose the id (`.id()` on the server, `id` in the
-   * browser): a later toast with that id replaces this one in place. A
-   * generated id is only a delivery id, and identical toasts are counted
+   * browser): a later toast with that id replaces this one in place.
+   * Generated ids only identify a delivery; identical toasts are counted
    * ("×2") instead.
    */
   explicitId: boolean
@@ -338,16 +303,14 @@ export interface ToastData {
   title: string
   description: string | null
   /**
-   * Milliseconds on screen. Left out (the key is absent from the JSON) to
-   * let the client pick its default; `null` keeps the toast open until the
-   * user dismisses it.
+   * Milliseconds on screen. Absent to let the client pick its default;
+   * `null` keeps the toast open until dismissed.
    */
   duration?: number | null
   actions: ActionData[]
   /**
    * An icon name the client resolves; `null` uses the type's icon and
-   * `false` shows no icon (nor image). A name, never a url: it must not be
-   * used as an image `src`.
+   * `false` shows no icon (nor image). Never a url.
    */
   icon: string | false | null
   /**
@@ -363,9 +326,8 @@ export interface ToastData {
   /** The name of the Toaster that shows it; `null` is the default one. */
   toaster: string | null
   /**
-   * Free-form data for the component that renders the toast's type. Left
-   * out when the toast has none (the client then uses `{}`), so a toast
-   * with data can be told from one without.
+   * Free-form data for the component that renders the toast's type. Absent
+   * when the toast has none (the client then uses `{}`).
    */
   data?: Record<string, unknown>
 }
@@ -373,21 +335,19 @@ export interface ToastData {
 /**
  * What every page receives about the inbox: enough for the bell (counts,
  * newest ids) and for the client to know where to fetch the rest. The
- * `revision` is opaque; it changes whenever items are added, updated or
- * removed, so the client can tell whether its cached list is stale.
+ * `revision` is opaque and changes whenever items are added, updated or
+ * removed.
  *
- * A type alias rather than an interface: Inertia only accepts JSON-shaped
- * props, and only aliases get the implicit index signature that proves it.
+ * A type alias rather than an interface, so Inertia accepts it as props.
  */
 export type InboxSharedProp = {
   url: string
   channel: string | null
   /**
-   * Whose inbox this is, as an opaque key: the same for one notifiable in
-   * one tenant on every request, different for any other. The browser only
-   * compares it, to tell that the inbox became someone else's (another
-   * user signed in, impersonation, a tenant switch) even when neither the
-   * url nor the realtime channel says so. A keyed hash, never the ids.
+   * Whose inbox this is, as an opaque keyed hash: the same for one notifiable
+   * in one tenant on every request, different for any other. The browser
+   * compares it to tell that the inbox became someone else's (another user,
+   * impersonation, a tenant switch).
    */
   identity: string
   allowedActions: string[]
@@ -399,9 +359,8 @@ export type InboxSharedProp = {
   /** Whether the panel shows a row of category chips (`filterCategories` has any). */
   categoryFilter: boolean
   /**
-   * The chips, in order: every configured category, or the subset the
-   * config chose, each with the label to show (the chip's own, or the
-   * category's) and its unread count when the prop was read.
+   * The chips, in order: every configured category, or the subset the config
+   * chose, each with its label and unread count.
    */
   filterCategories: InboxCategory[]
   /** The app's tabs, shown after the built-in filters; `[]` when none. */
@@ -409,26 +368,19 @@ export type InboxSharedProp = {
   /** Whether items can be selected for batch actions (the `/batch` route). */
   selectable: boolean
   /**
-   * The pause menu's presets (minutes, or `'tomorrow'`, 8:00 the next day
-   * in the browser's time), while pausing is on. The key is absent while
-   * pausing is off, and from a server older than it; read `null` the same
-   * way (off). Whether the user is paused is in `counts.pausedUntil`.
+   * The pause menu's presets (minutes, or `'tomorrow'`, 8:00 the next day in
+   * the browser's time). Absent while pausing is off. Whether the user is
+   * paused is in `counts.pausedUntil`.
    */
   pause?: { presets: Array<number | 'tomorrow'> } | null
   /**
    * Whether the preferences routes answer (preferences are configured and
-   * some category offers a channel). Absent from a server older than it.
+   * some category offers a channel).
    */
   preferences?: boolean
-  /**
-   * Web push, while it is configured; absent otherwise (and from a server
-   * older than it).
-   */
+  /** Web push, while it is configured. */
   push?: InboxPushSettings
-  /**
-   * Announcements, while they are on; absent otherwise (and from a server
-   * older than them).
-   */
+  /** Announcements, while they are on. */
   announcements?: InboxAnnouncementSettings
 }
 
@@ -436,8 +388,7 @@ export type InboxSharedProp = {
 export type InboxAnnouncementSettings = {
   /**
    * The realtime channels announcements are told on (everyone's, and the
-   * tenant's when there is one); `[]` while `announcements.broadcast` is
-   * off: announcements then show on the next page or counts read.
+   * tenant's when there is one); `[]` while `announcements.broadcast` is off.
    */
   channels: string[]
   /** The most a tab waits (ms, at random) before it fetches an announcement. */
@@ -449,31 +400,26 @@ export type InboxPushSettings = {
   /** The VAPID public key the browser subscribes with, URL-safe base64. */
   publicKey: string
   /**
-   * The path of the service worker, with `?v=<hash of the file>`: a new
-   * file has a new url, which the browser installs. Its scope is the
-   * folder it is in (`{prefix}/push/`).
+   * The path of the service worker, with `?v=<hash of the file>` so a new
+   * file has a new url. Its scope is the folder it is in (`{prefix}/push/`).
    */
   worker: string
   /**
    * Whether this browser's device cookie points at a device of the user.
-   * `false` while the browser holds a subscription means the server does
-   * not know it as this user's: the page releases it (`POST /push/release`).
+   * `false` while the browser holds a subscription means the server does not
+   * know it as this user's: the page releases it (`POST /push/release`).
    */
   subscribed: boolean
   /**
-   * The person, as an opaque key: an HMAC of the owner's type and id (no
-   * tenant), keyed with the app key, as `identity` is. Devices and pushes
-   * are the person's, so the page closes the pushes on screen and starts
-   * over only when this key changes (another person) or `push` leaves the
-   * prop (a sign-out); a tenant switch of the same person changes nothing.
-   * A page of a server from before this key goes by `identity` instead.
+   * The person, as an opaque HMAC of the owner's type and id (no tenant).
+   * The page closes the pushes on screen only when this key changes or
+   * `push` leaves the prop (a sign-out); a tenant switch changes nothing.
    */
   owner: string
   /**
    * `push.preview` of the config. Under `'generic'` the page's own system
-   * notification (the `desktopNotifications` alert of a hidden tab) shows
-   * `genericTitle` alone, as a push does: no body, no avatar. A page of a
-   * server from before this key shows the item's text.
+   * notification shows `genericTitle` alone, as a push does: no body, no
+   * avatar.
    */
   preview?: 'full' | 'generic'
   /** The title of a generic push ("New notification"), in the page's language; under `'generic'` only. */
@@ -482,12 +428,12 @@ export type InboxPushSettings = {
 
 /**
  * `POST /push/subscribe`: what `PushSubscription.toJSON()` gives, plus
- * `refresh`. A page's own re-save sends `refresh: true`, which only saves
- * a device the user still has: it answers `subscribed: false` for one
- * removed meanwhile (from another device), and the page unsubscribes.
- * The endpoint must be an `https` URL of a push service in `push.hosts`
- * (at most 2048 characters, no user name); `p256dh` a P-256 point and
- * `auth` 16 bytes, both URL-safe base64. 422 otherwise.
+ * `refresh`. A page's own re-save sends `refresh: true`, which only saves a
+ * device the user still has; it answers `subscribed: false` for one removed
+ * meanwhile, and the page unsubscribes. The endpoint must be an `https` URL
+ * of a push service in `push.hosts` (at most 2048 characters, no user
+ * name); `p256dh` a P-256 point and `auth` 16 bytes, both URL-safe base64.
+ * 422 otherwise.
  */
 export type PushSubscribeRequest = {
   endpoint: string
@@ -496,11 +442,10 @@ export type PushSubscribeRequest = {
   keys: { p256dh: string; auth: string }
   /**
    * The VAPID public key the subscription was made with
-   * (`subscription.options.applicationServerKey`), URL-safe base64; a P-256
-   * point, 422 otherwise. The device is stored with it. One that is not the
-   * server's current key answers 409 {@link PushKeyChangedResponse} and
-   * stores nothing. Left out (an older client, a browser that does not tell
-   * it), the current key is stored.
+   * (`subscription.options.applicationServerKey`), URL-safe base64. One that
+   * is not the server's current key answers 409
+   * {@link PushKeyChangedResponse} and stores nothing. When absent, the
+   * current key is stored.
    */
   applicationServerKey?: string
   refresh?: boolean
@@ -510,11 +455,10 @@ export type PushSubscribeRequest = {
 export const PUSH_KEY_CHANGED = 'vapid-key-changed'
 
 /**
- * `POST /push/subscribe`, 409: the subscription was made with another
- * VAPID public key than the server's current one (the app rotated its
- * keys). Nothing was stored, and the device the cookie names is kept: the
- * page replaces the subscription with `publicKey` and saves it again. Not
- * a `{ subscribed: false }`, which would release the device.
+ * `POST /push/subscribe`, 409: the subscription was made with another VAPID
+ * public key than the server's current one. Nothing was stored and the
+ * device the cookie names is kept: the page replaces the subscription with
+ * `publicKey` and saves it again.
  */
 export type PushKeyChangedResponse = {
   message: string
@@ -532,7 +476,7 @@ export type PushSubscribeResponse = { subscribed: boolean }
 /**
  * `POST /push/unsubscribe` (the user's own subscription of this endpoint)
  * and `POST /push/release` (any subscription of this endpoint, whoever
- * owns it: the browser that holds the endpoint proves it is its own).
+ * owns it: the browser holding the endpoint proves it is its own).
  */
 export type PushEndpointRequest = { endpoint: string }
 
@@ -564,8 +508,7 @@ export type PushPayload = {
     body?: string
     /**
      * The absolute url the push opens: the item's `open` route
-     * (`{prefix}/{id}/open`), or the app's root for the test push
-     * (`node ace inbox:push:test`), which no item backs.
+     * (`{prefix}/{id}/open`), or the app's root for the test push.
      */
     navigate: string
     tag: string
@@ -576,8 +519,8 @@ export type PushPayload = {
     /** Milliseconds since the epoch. */
     timestamp: number
     /**
-     * `id`: the inbox item the push is of. Absent from the test push (tag
-     * `inbox-push-test`), which is no item: the page then visits `navigate`.
+     * The inbox item the push is of. Absent from the test push, which the page
+     * visits through `navigate`.
      */
     data: { id?: string }
   }
@@ -587,16 +530,15 @@ export type PushPayload = {
 /**
  * What a page rendered with `inbox.page()` receives as props: the scope the
  * list was read with, its first page, the cursor of the next one and the
- * inbox's revision at that moment. Declare the page's props with it and hand
- * them to the list as they are:
+ * inbox's revision. Declare the page's props with it and hand them to the
+ * list as they are:
  *
  *   export default function Page(props: NotificationListPageProps) {
  *     return <NotificationList initial={props} />
  *   }
  *
- * JSON-shaped (aliases all the way down), so it fits the page types
- * AdonisJS generates from the component and `inertia.render()` accepts
- * `await inbox.page(ctx)` for it without a cast.
+ * JSON-shaped, so it fits the page types AdonisJS generates and
+ * `inertia.render()` accepts `await inbox.page(ctx)` for it without a cast.
  */
 export type NotificationListPageProps = {
   filter: 'all' | 'unread' | 'snoozed' | 'archived'
@@ -612,19 +554,18 @@ export type NotificationListPageProps = {
   revision: string | null
   /**
    * The inbox's `latest` mark and `visible` count (see `InboxCounts`), read
-   * before the rows: the client compares later counts with these to tell
-   * an arrival the rows lack. Left out by a server from before them.
+   * before the rows: the client compares later counts with these to tell an
+   * arrival the rows lack.
    */
   latest?: string | null
   visible?: number
 }
 
 /**
- * `GET /`. Query string: `filter` (`all`, `unread`, `snoozed`, `archived`;
- * `all` and `unread` leave snoozed items out until they come back), `tab` (a
- * configured tab key), `category` (a configured category key, or any stored
- * value when none are configured), `cursor` and `per_page`. They compose:
- * a tab narrows the filter, a category narrows the tab. An unknown tab or
+ * `GET /`. Query string: `filter` (`all`, `unread`, `snoozed`, `archived`),
+ * `tab` (a configured tab key), `category` (a configured category key, or
+ * any stored value when none are configured), `cursor` and `per_page`. A
+ * tab narrows the filter, a category narrows the tab. An unknown tab or
  * category answers 422.
  */
 export interface ListResponse {
@@ -635,17 +576,16 @@ export interface ListResponse {
 
 /**
  * `GET /:id`. The id may be one the item had before it moved to the top
- * under a new one (a wake, a `key()` replacement, a collapse): it is
- * followed while it is among the item's last 20 ids and the item among the
- * user's 200 newest (404 otherwise). `item.id` is then the item's current
- * id, not the one asked for: a client keyed by id moves the item to it.
+ * under a new one (a wake, a `key()` replacement, a collapse); it is
+ * followed while among the item's last 20 ids and the item among the
+ * user's 200 newest (404 otherwise). `item.id` is the current id.
  */
 export interface ItemResponse {
   item: InboxItem
   counts: InboxCounts
   /**
    * Only for an announcement fetched while the person is paused or outside
-   * their notification hours: the client then plays no alert for it.
+   * their notification hours: the client plays no alert for it.
    */
   quiet?: true
 }
@@ -666,8 +606,8 @@ export type InboxMuteEntry = {
 
 /**
  * `GET /mutes`: the threads the user muted in the current tenant, newest
- * first, at most 500 (404 with `actions.mute` off). `DELETE /mutes`, with
- * a body `{ group }`, ends one (idempotent) and answers a `ChangeResponse`
+ * first, at most 500 (404 with `actions.mute` off). `DELETE /mutes`, with a
+ * body `{ group }`, ends one (idempotent) and answers a `ChangeResponse`
  * whose change is `{ action: 'unmute', ids: [], group }`.
  */
 export interface MutesResponse {
@@ -677,8 +617,8 @@ export interface MutesResponse {
 
 /**
  * How often a category's held e-mails (or other digest channel) reach a
- * person: `'instant'` sends each one as it comes, the others gather them
- * in one digest per hour, per day or per week, in the person's zone.
+ * person: `'instant'` sends each one as it comes, the others gather them in
+ * one digest per hour, day or week, in the person's zone.
  */
 export type InboxDigestFrequency = 'instant' | 'hourly' | 'daily' | 'weekly'
 
@@ -688,10 +628,9 @@ export type InboxWeekday =
 
 /**
  * A person's notification hours: outside them arrivals are quiet and held
- * mail waits for them to start. Each day lists up to 4 ranges
- * `'HH:MM-HH:MM'` (24 h, the person's zone); a range that ends at or before
- * its start runs past midnight, `'00:00-00:00'` is the whole day, an empty
- * list is a day without hours.
+ * mail waits. Each day lists up to 4 ranges `'HH:MM-HH:MM'`; a range whose
+ * end is before its start runs past midnight. An empty list is a day
+ * without hours.
  */
 export type InboxNotificationHours = {
   /** Off until the person turns the hours on. */
@@ -701,10 +640,9 @@ export type InboxNotificationHours = {
 
 /**
  * `GET /preferences`: the table of the user's choices in the current
- * tenant, in config order. Labels and descriptions arrive translated.
- * Absent choices read as the default (on, or off for an opt-in category),
- * so the answer always holds a value for every cell. An alias, not an
- * interface, so a page can receive it as a prop.
+ * tenant, in config order, with labels translated. Absent choices read as
+ * the default (on, or off for an opt-in category), so every cell has a
+ * value.
  */
 export type PreferencesResponse = {
   channels: Array<{
@@ -736,22 +674,18 @@ export type PreferencesResponse = {
     channels: Record<string, boolean>
     /**
      * How often its digest channels reach the user; `null` for a category
-     * without a digest (not `digest: true`, locked, or digests off).
+     * without a digest.
      */
     frequency: InboxDigestFrequency | null
   }>
-  /**
-   * The frequencies offered, `'instant'` first. Absent while digests are
-   * off; an older server never sends it.
-   */
+  /** The frequencies offered, `'instant'` first. Absent while digests are off. */
   frequencies?: InboxDigestFrequency[]
   /** The user's notification hours. Absent while the hours are off. */
   notificationHours?: InboxNotificationHours
   /**
    * The time zone the user's hours and digests run in (an IANA name): what
-   * the app's `timezoneOf` answers, else the zone saved for the user;
-   * `null` when neither gives one (the config's default applies). Absent
-   * while digests and notification hours are both off.
+   * the app's `timezoneOf` answers, else the saved zone; `null` when neither
+   * gives one. Absent while digests and notification hours are both off.
    */
   timezone?: string | null
 }
@@ -783,22 +717,20 @@ export interface CountsResponse {
 
 /**
  * What the server publishes on a notifiable's realtime channel. `arrived`
- * carries only the id: the client fetches the item when it needs it.
- * `replaces` names the id the item had before it moved to the top under a
- * new one (a collapse, a `key()` replace, a snooze waking up): the client
- * drops the old one. `quiet` arrivals (a throttled or `quiet()` send) are
- * counted and listed, without a toast or `onArrival`.
+ * carries only the id; the client fetches the item when it needs it.
+ * `replaces` names the id the item had before it moved to the top; the
+ * client drops the old one. `quiet` arrivals are counted and listed,
+ * without a toast or `onArrival`.
  */
 export type RealtimeMessage =
   | { event: 'arrived'; id: string; counts: InboxCounts; replaces?: string; quiet?: true }
   | { event: 'changed'; change: InboxChange; counts: InboxCounts }
 
 /**
- * What the server publishes on the announcement channels (everyone's,
- * `notifications/announcements`, or a tenant's), never on an owner's
- * channel, and without counts: they differ from person to person. A tab
- * waits a random time up to the shared prop's `announcements.spread`, then
- * fetches the item (`GET /:id`); a 404 means it is not for this person.
+ * What the server publishes on the announcement channels (everyone's, or a
+ * tenant's), never on an owner's channel, and without counts. A tab waits a
+ * random time up to `announcements.spread`, then fetches the item
+ * (`GET /:id`); a 404 means it is not for this person.
  */
 export type AnnouncementMessage = {
   event: 'announcement'

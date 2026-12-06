@@ -14,8 +14,7 @@ export type { InboxSharedProp }
 const LATEST = 5
 
 /**
- * Read and seen are the inbox itself; the rest follow the config. The order
- * is fixed so clients can rely on it.
+ * Read and seen are always allowed; the rest follow the config, in a fixed order.
  */
 export function allowedActions(config: ResolvedInboxConfig): string[] {
   const { actions } = config
@@ -37,19 +36,15 @@ async function build(
   translator: Translator,
   ctx: HttpContext
 ): Promise<InboxSharedProp> {
-  // One after another, never Promise.all: inside a transaction (an app's
-  // test suite, for one) every query shares one client, and pg warns about,
-  // and from pg@9 rejects, a query sent while another is still running.
-  // `counts()` first: it brings ended snoozes back, so the latest ids
-  // below already have them on top.
-  // The announcements' scope once, for the three reads (decision 19): no
-  // query while announcements are off.
+  // Sequential, never Promise.all: inside a transaction every query shares one
+  // client, and pg warns about (and from pg@9 rejects) overlapping queries.
+  // `counts()` goes first: it brings ended snoozes back, so the latest ids
+  // already have them on top. The announcements' scope is read once.
   const scope = await manager.announcements.scopeFor(target)
   const counts = await manager.counts(target, { scope })
   const latestIds = await manager.latestIds(target, LATEST, scope)
   const revision = await manager.revision(target, scope)
-  // Only while push is on, so an app without it sees no new key; one
-  // statement, and only when this browser has a device cookie.
+  // Only while push is on, and one statement only with a device cookie.
   const push = manager.config.push ? { push: await pushSettings(manager, target, ctx) } : {}
   return {
     // Set by the routes registration, which knows the real url.
@@ -61,9 +56,7 @@ async function build(
     counts,
     latestIds,
     revision,
-    // Labels and order come from the config; the numbers are the ones of
-    // `counts` above (same reading), which is also how they keep arriving
-    // afterwards: in the counts of every response and realtime message.
+    // Labels and order come from the config; the numbers are the `counts` above.
     categories: Object.entries(manager.config.categories).map(([key, { label }]) => ({
       key,
       label: translate(label, {}, translator),
@@ -81,17 +74,13 @@ async function build(
       unread: counts.tabs?.[tab.key] ?? 0,
     })),
     selectable: manager.config.selectable,
-    // The menu's presets, only while pausing is on, so an app without it
-    // sees no new key. Whether the user is paused travels in
-    // `counts.pausedUntil`, read with the counts above (after their stamp),
-    // so the newest reading wins on the client.
+    // Whether the user is paused travels in `counts.pausedUntil`.
     ...(manager.config.pause ? { pause: { presets: [...manager.config.pause.presets] } } : {}),
-    // Only while on, so an app without preferences sees no new key.
+    // Optional keys appear only while their feature is on.
     ...(manager.config.preferences ? { preferences: true } : {}),
     ...push,
-    // Only while announcements are on (Stage 7), so an app without them
-    // sees no new key. `channels` is `[]` unless `broadcast` is on and the
-    // transport tells announcements: the client then subscribes to none.
+    // `channels` is `[]` unless `broadcast` is on and the transport tells
+    // announcements.
     ...(manager.config.announcements
       ? {
           announcements: {
@@ -104,14 +93,10 @@ async function build(
 }
 
 /**
- * The `push` key. Fails open: a device lookup that fails (a table not
- * migrated yet) is logged and reads as "not subscribed", rather than take
- * the whole inbox prop down.
- *
- * The device cookie is only read here, never written: a page clearing it
- * would race with a subscribe made meanwhile. A stale cookie (a device
- * removed when another user signed in, or from another device) reads as
- * "not subscribed" and stays until a route that owns it runs.
+ * The `push` key. A failing device lookup (a table not migrated yet) is
+ * logged and reads as "not subscribed", rather than take the inbox prop down.
+ * The device cookie is only read here: clearing it would race with a
+ * subscribe made meanwhile.
  */
 async function pushSettings(manager: InboxManager, target: NotifiableRef, ctx: HttpContext) {
   const hash = deviceHashOf(ctx)
@@ -133,19 +118,16 @@ async function pushSettings(manager: InboxManager, target: NotifiableRef, ctx: H
  *
  * `share()` also runs for pages rendered before auth (a 404, for example),
  * so this never throws and never calls `auth.check()`: it only reads a user
- * that auth already loaded. Without one the prop is `null` and no query
- * runs, unless `resolveNotifiableUsing()` was set: then that resolver
- * decides, and a `null` from it gives a `null` prop. The value is lazy, so it is only computed when the page is
- * rendered, and an "always" prop, so partial reloads still refresh the bell.
+ * that auth already loaded. Without one the prop is `null`, unless
+ * `resolveNotifiableUsing()` was set: then that resolver decides. The value
+ * is lazy and an "always" prop, so partial reloads still refresh the bell.
  *
- * The key is typed, so the page props know `inbox`; an app that sets
- * `sharedProp` names it too: `shareInbox<'myInbox'>(ctx)`. A config value
- * is only known at runtime, so the type cannot follow it on its own.
+ * An app that sets `sharedProp` names the key: `shareInbox<'myInbox'>(ctx)`.
  */
 export function shareInbox<Key extends string = 'inbox'>(
   ctx: HttpContext
 ): { [K in Key]: AlwaysProp<InboxSharedProp | null> } {
-  // Looked up synchronously: the prop key is spread into `share()`.
+  // Synchronous: the prop key is spread into `share()`.
   const manager = activeManager()
   const key = manager?.config.sharedProp ?? 'inbox'
 
@@ -153,18 +135,16 @@ export function shareInbox<Key extends string = 'inbox'>(
     // Read loosely: the package does not depend on @adonisjs/auth.
     const user = (ctx as { auth?: { user?: unknown } }).auth?.user
     if (!manager) return null
-    // A custom notifiable resolver may read another guard, so only the
-    // default rule (auth.user) can be checked here without a query.
+    // A custom resolver may read another guard: only `auth.user` is checkable
+    // here without a query.
     if (!user && !manager.hasNotifiableResolver()) return null
     try {
       const target = await manager.targetFor(ctx)
       return target ? await build(manager, target, translatorOf(ctx), ctx) : null
     } catch (error) {
-      // A shared prop is on every page: a failing query must not take the
-      // whole app down with it, so it degrades to "no inbox".
+      // A failing query must not take every page down: degrade to "no inbox".
       // With announcements on, a database error loses its statement and
-      // bindings, the stored audiences among them (Final review A, m-13);
-      // any other error is logged whole (Final re-review I-3).
+      // bindings (they hold the stored audiences).
       ;(ctx as Partial<HttpContext>).logger?.error(
         { err: loggableError(error, manager.config.announcements !== null) },
         'adonis-inertia-notifications: failed to build the shared inbox prop'
@@ -173,14 +153,11 @@ export function shareInbox<Key extends string = 'inbox'>(
     }
   }
 
-  // Inertia resolves an always prop whose value is a function lazily, but
-  // its types only describe plain values, hence the cast.
+  // Inertia resolves a function value lazily; its types only describe plain values.
   const value = compute as unknown as InboxSharedProp | null
 
-  // On a partial context (an error page rendered before the Inertia
-  // middleware ran) there is no `ctx.inertia`. `always()` is not exported
-  // standalone, so the prop is built by hand with the same public symbol,
-  // which is exactly what `always()` returns.
+  // An error page rendered before the Inertia middleware has no `ctx.inertia`;
+  // `always()` is not exported, so the prop is built by hand like it does.
   const inertia = (ctx as { inertia?: Inertia<any> }).inertia
   const prop: AlwaysProp<InboxSharedProp | null> = inertia
     ? inertia.always(value as any)
