@@ -1,5 +1,5 @@
 // Adapted from inertiaui/notifications (src/Digest.php, src/Console/SendDigestsCommand.php), MIT,
-// © Protone Media B.V.: the sender, its checks and its grouping cite `Digest.php` in their comments.
+// © Protone Media B.V.
 import type { Logger } from '@adonisjs/core/logger'
 import type { EmitterService } from '@adonisjs/core/types'
 import type { Database } from '@adonisjs/lucid/database'
@@ -57,36 +57,18 @@ export const DIGEST_TEST_HOOKS: unique symbol = Symbol('digestTestHooks')
 /** How many times the claim (or a reschedule) runs again after a deadlock (MySQL's range update). */
 const CLAIM_ATTEMPTS = 5
 
-/**
- * How many batches of `digests.batch` owners one `sendDue()` call sends at
- * most, while due owners remain (Task 6 review m-2): 1000 owners a call
- * by default, so a sender run every minute drains up to 60 000 owners an
- * hour, and each sender run alongside adds as much (a run that lost the
- * owners it read takes the next ones). An explicit `limit` caps the
- * owners of the call instead.
- */
+/** Most batches of `digests.batch` owners one `sendDue()` call sends; an explicit `limit` caps owners instead. */
 export const BATCHES_PER_CALL = 10
 
-/** The longest wait between two tries of a digest that failed, in minutes. */
 const RETRY_CAP_MINUTES = 60
 
-/**
- * The wait before the `attempt`th try after a failure (1, 2, 4… minutes,
- * at most an hour): an owner that keeps failing is not claimed first on
- * every run, so it never takes the whole batch from the others (Task 6
- * review I-2).
- */
+/** The wait before the `attempt`th try after a failure (1, 2, 4… minutes, at most an hour), so an owner that keeps failing does not take whole batches. */
 export function retryDelayMs(attempt: number): number {
   const minutes = Math.min(2 ** Math.max(0, attempt - 1), RETRY_CAP_MINUTES)
   return minutes * 60_000
 }
 
-/**
- * Whether try number `tries` (the first is 1) is one to warn about when a
- * send keeps running no channel (final review Minor 11): the first, then
- * the one that ends each day of waiting, so an owner who can never be
- * mailed warns once a day, not hourly until `prune()`.
- */
+/** Whether try number `tries` is one to warn about when a send keeps running no channel: the first, then once a day. */
 export function warnsOnTry(tries: number): boolean {
   if (tries <= 1) return true
   const day = 24 * 60 * 60_000
@@ -104,33 +86,23 @@ export function attemptsWithin(days: number): number {
   return Math.max(1, attempts)
 }
 
-/** Ids per `UPDATE … WHERE id IN (…)` of a reschedule. */
 const MOVE_CHUNK = 500
 
-/**
- * What changed that held items depend on (`reschedule()`): the
- * categories whose frequency changed in the target's tenant, the person's
- * zone, and their pause or hours. @internal
- */
+/** What changed that held items depend on. @internal */
 export type HeldChange = { categories: string[]; timezone: boolean; quiet: boolean }
 
 /** What the sender needs of the inbox manager: its reads, its clock and its hooks. @internal */
 export type DigestHost = {
   now(): number
   zoneMath(): ZoneMath | null
-  /** The settings of the person's `('*', '*')` row of tenant `''`, read locked when `lock` (outside SQLite). */
   personSettings(
     client: QueryClientContract,
     owner: NotifiableRef,
     lock?: boolean
   ): Promise<Record<string, unknown>>
-  /** Inserts the person's `('*', '*')` row of tenant `''` when missing (no choice, no settings). */
   ensurePersonRow(client: QueryClientContract, owner: NotifiableRef): Promise<void>
-  /** The pause running at `now` and the hours the person turned on. */
   quietOf(settings: Record<string, unknown>, now: number): QuietNow
-  /** The person's zone (the app's hook, logged when it throws, else saved, else the default). */
   zoneOf(owner: NotifiableRef, settings: Record<string, unknown>): Promise<string>
-  /** The owner's preference rows in its tenant, with the person's row. */
   storedPreferences(client: QueryClientContract, owner: NotifiableRef): Promise<StoredPreferences>
   linkHeld(
     owner: NotifiableRef,
@@ -142,36 +114,25 @@ export type DigestHost = {
     owner: NotifiableRef,
     groups: string[]
   ): Promise<Set<string>>
-  /** The person's locale (the config's hook, logged when it throws), `undefined` for the default. */
   localeOf(owner: { type: string; id: string }): Promise<string | undefined>
-  /**
-   * Sends a held push as `inbox.push.deliver(job)` does (the row read
-   * again: read, archived or removed pushes nothing), but throws when that
-   * fails, so the item is tried again later. Nothing while push is off.
-   * `held`: the row's quiet flags are skipped (Task 12 review M-3): they
-   * tell of the row's newest arrival, and this push's own was not quiet.
-   */
+  /** Sends a held push as `inbox.push.deliver(job)` does, but throws on failure so the item is tried again. With `held`, the row's quiet flags are skipped: they describe the row's newest arrival, not this push. */
   deliverPush(job: PushJob, held?: boolean): Promise<void>
 }
 
-/** The part of Facteur the sender uses. */
 type FacteurLike = {
   notification(notification: unknown): {
     params(params: unknown): any
   }
 }
 
-/** One send's result, as Facteur answers it. */
 type SendResult = {
   success?: number
   failed?: number
   results?: Array<{ channel: string; status: string; error?: unknown }>
 }
 
-/** A translator in a locale, and that locale's tag. */
 type Translation = { translator: Translator; lang: string | null }
 
-/** One held item as the sender reads it back. */
 type HeldItem = {
   id: number
   owner: NotifiableRef
@@ -190,24 +151,17 @@ type HeldItem = {
   at: Date
 }
 
-/** What one run knows of a person: read once, whatever their tenants. */
-/** The person's settings are read once per run; the pause and hours are judged when used. */
 type PersonState = {
   settings: Record<string, unknown>
   zone: string
   locale: string | undefined
 }
 
-/**
- * The later send of its key or group that took over the row of a send
- * (Task 8 review I-1), `null` for none: the row's newest send, when newer.
- * A row that changed id without a send (a wake) is still the send's.
- */
+/** The later send of its key or group that took over the row of a send, or `null`. A row that changed id without a send (a wake) is still the send's. */
 function laterSendOf(link: HeldLink, sendId: string, channel: string): string | null {
   if (link.state !== 'row' || link.current) return null
-  // A push: any later store of the row. Another channel: only a later send
-  // meant to run that channel (Task 9 review m-4). Only a gate: the held
-  // rows then say whether that send still waits (Task 12 review M-1, M-3).
+  // A push: any later store of the row. Another channel: only a later send meant to run that
+  // channel. Only a gate; the held rows say whether that send still waits.
   const newest =
     channel === PUSH_CHANNEL
       ? link.row.collapsed?.send
@@ -215,15 +169,9 @@ function laterSendOf(link: HeldLink, sendId: string, channel: string): string | 
   return typeof newest === 'string' && newest > sendId ? newest : null
 }
 
-/** A held item as evidence that a later send of a row waits on a channel. */
 type HeldSend = { sendId: string; channel: string; key: string | null }
 
-/**
- * Whether `other`, held, is a later send of the row `item` was linked to,
- * on the same channel (Task 12 review M-1): the same key, or a send id the
- * row took (its id, or one of its earlier ids: a key replacement or a
- * collapse). Not the group alone: two rows of one thread share it.
- */
+/** Whether `other`, held, is a later send of the row `item` was linked to, on the same channel: same key, or a send id the row took. Not the group alone: two rows of one thread share it. */
 function takesOver(other: HeldSend, item: HeldItem, row: InboxNotification): boolean {
   if (other.channel !== item.channel || other.sendId <= item.sendId) return false
   if (item.key !== null && other.key === item.key) return true
@@ -238,12 +186,7 @@ function json(value: unknown): unknown {
   return typeof value === 'string' ? JSON.parse(value) : value
 }
 
-/**
- * Digests (Stage 6): `inbox.digests`. `sendDue()` sends what is due, every
- * minute from the app's scheduler; `forgetOwner()` and `prune()` keep the
- * table of held items tidy. Every method answers without a query while
- * digests are off.
- */
+/** `inbox.digests`. `sendDue()` sends what is due, every minute from the app's scheduler. Every method answers without a query while digests are off. */
 export class DigestManager {
   #facteur: (() => unknown) | null = null
   #translator: ((locale?: string) => Promise<Translation>) | null = null
@@ -265,19 +208,14 @@ export class DigestManager {
     protected host: DigestHost
   ) {}
 
-  /**
-   * Where Facteur comes from: the provider points it at the container's
-   * `notifications.manager` (`@facteurjs/adonisjs`); a test or an app
-   * without that provider hands its own instance.
-   */
+  /** Where Facteur comes from; the provider points it at the container's `notifications.manager`. */
   useFacteur(resolver: (() => unknown) | null): void {
     this.#facteur = resolver
   }
 
   /**
-   * How a digest is translated in its person's locale (the provider wires
-   * `@adonisjs/i18n` when the app has it). Without it, the texts are the
-   * English fallbacks and the messages as written.
+   * How a digest is translated in its person's locale. Without it, the texts are the English
+   * fallbacks.
    *
    * @internal
    */
@@ -285,11 +223,7 @@ export class DigestManager {
     this.#translator = resolver
   }
 
-  /**
-   * The class that sends a digest: `digests.notification`'s, else the
-   * package's `InboxDigestNotification`. Loaded once (the provider loads
-   * it at boot, to check it).
-   */
+  /** The class that sends a digest: `digests.notification`'s, else `InboxDigestNotification`. Loaded once. */
   async notificationClass(): Promise<InboxDigestNotificationClass> {
     if (this.#notification !== null) return this.#notification
     const load = this.config.digests?.notification ?? null
@@ -329,49 +263,17 @@ export class DigestManager {
   }
 
   /**
-   * Sends the digests that are due (REF `Digest::sendDue`), for at most
-   * `limit` owners (an owner in a tenant; by default ten batches of
-   * `digests.batch`, see {@link BATCHES_PER_CALL}), those whose items came
-   * due first, batch after batch while due owners remain. `now` is the
-   * clock of the run (the manager's by default); a lease runs from the
-   * manager's clock when `now` is behind it, so a missed tick replayed
-   * with its scheduled time never takes a lease already over.
+   * Sends the digests that are due, for at most `limit` owners (default ten batches of
+   * `digests.batch`), those whose items came due first. `now` is the run's clock; a lease runs from
+   * the manager's clock when `now` is behind it, so a replayed tick never takes a live lease.
    *
-   * 1. **Claim**, portable on the three databases: one `UPDATE` sets a
-   *    token of this batch and a lease (`digests.lease`) on the due items
-   *    of those owners that no live claim holds, then the items are read
-   *    back by the token (write connection). Two runs at once never claim
-   *    the same item, and one that lost the owners it read takes the next
-   *    ones; a deadlock runs the claim again. No row lock is held past
-   *    that statement, so nothing is locked while a mail goes out.
-   * 2. Per owner, the lease is renewed first: an owner another run took
-   *    over (this run outlived its lease) is left to it. Still paused or
-   *    outside the hours → the items move to when that ends (`moved`).
-   * 3. `digests.notifiableOf(owner)`: `null` (strictly) forgets the
-   *    owner's items, logged at warn; one that throws, or answers
-   *    `undefined` or anything but an object, puts them back for their
-   *    next try (logged, with the hook's name).
-   * 4. Checks again (decision 16), with one read of the preferences, one
-   *    of the mutes and `linkHeld()`: a category or channel switched off
-   *    since, an item whose inbox row was removed (its row gone after it
-   *    was stored; a row never stored is sent from the held data), an
-   *    `unlessRead` item read since, a thread muted since (not for a
-   *    mention). Items of one row show once, with the row's current data.
-   * 5. Per channel, the lease renewed again, then one digest through Facteur (`retries(3)`, never
-   *    throwing): sent → its items are forgotten and `inbox:digest_sent`
-   *    is emitted; failed, or no channel ran → the items wait for their
-   *    next try, 1, 2, 4… minutes later (at most 60; `prune()` bounds the
-   *    tries); every item left out → forgotten, nothing sent. A crash (or
-   *    a failed delete) after the send leaves the claim until the lease
-   *    ends: the digest goes again then (at least once, decision 12).
-   *
-   * What waits for `unlessReadWithin()` (Task 8) is claimed the same way:
-   * a `push` item goes to the runner of `inbox.push.deliver(job)` (dropped
-   * while the person is paused or outside their hours, decision 25); a
-   * `redeliver` item, checked as a digest item is (and left out when its
-   * row moved on to a later send of its key), sends the app's class again
-   * through its channel (`#redeliver`). Errors of one owner never stop the
-   * others.
+   * Items are claimed with a token and a lease (`digests.lease`) in one `UPDATE`, so two runs never
+   * send the same item and no row lock is held while a mail goes out. Each owner's items are
+   * checked again (preferences, removed or read rows, mutes), sent as one digest per channel, then
+   * forgotten. A failure puts them back for a later try (1, 2, 4… minutes, at most 60); a crash
+   * after the send repeats the digest once the lease ends. Items that wait for `unlessReadWithin()`
+   * are claimed the same way: pushes go to `inbox.push.deliver(job)`, mails are sent again through
+   * their channel. An error of one owner never stops the others.
    */
   async sendDue(options: { now?: Date; limit?: number } = {}): Promise<InboxDigestRun> {
     const run: InboxDigestRun = { owners: 0, sent: 0, left: 0, failed: 0, moved: 0 }
@@ -407,8 +309,7 @@ export class DigestManager {
     }
     let remaining = limit
     while (remaining > 0) {
-      // A token per batch: a later batch never reads back an earlier one's
-      // claim (one kept after its delete failed, say).
+      // A token per batch, so a later batch never reads back an earlier claim.
       context.token = v7()
       const size = Math.min(digests.batch, remaining)
       context.leasedFrom = this.#leaseNow(context)
@@ -422,13 +323,11 @@ export class DigestManager {
       run.owners += byOwner.size
       remaining -= byOwner.size
       for (const items of byOwner.values()) await this.#runOwner(context, items)
-      // A batch not full: no due owner is left.
       if (byOwner.size < size) break
     }
     return run
   }
 
-  /** One owner of a batch: its lease renewed, then sent; a failure puts back what no channel handled. */
   async #runOwner(context: RunContext, items: HeldItem[]) {
     const { run } = context
     const owner = items[0].owner
@@ -436,9 +335,7 @@ export class DigestManager {
     try {
       renewed = await this.#renew(context, items)
     } catch (error) {
-      // A database error is no failed send (Task 7 review m-5): the items
-      // are let go as they were, without a try counted; the lease ends
-      // the claim if this fails too.
+      // A database error is no failed send: the items are let go without a counted try.
       run.failed++
       this.#log(
         'error',
@@ -448,13 +345,12 @@ export class DigestManager {
       try {
         await this.#mine(context, items).update({ claimed_by: null, claimed_until: null })
       } catch {
-        // The lease ends it.
+        // The lease ends the claim.
       }
       return
     }
     try {
-      // The lease again, before each owner (Task 6 review m-1): a run
-      // slower than its lease leaves an owner another run took over.
+      // A run slower than its lease leaves an owner another run took over.
       if (!renewed) {
         this.#log(
           'warn',
@@ -471,9 +367,7 @@ export class DigestManager {
         { owner: whoOf(owner), items: items.map((item) => item.id), err: errorIds(error) },
         'adonis-inertia-notifications: sending a digest failed; its items wait for their next try'
       )
-      // Only what no channel handled yet: a channel already sent keeps
-      // its claim, so it is not sent again before the lease ends (Task 6
-      // review m-6).
+      // Only what no channel handled: a channel already sent keeps its claim.
       await this.#retryLater(
         context,
         items.filter((item) => !context.handled.has(item.id))
@@ -481,47 +375,27 @@ export class DigestManager {
     }
   }
 
-  /** The run's clock now: its `now` plus what the manager's clock says went by. */
   #current(context: RunContext): Date {
     return new Date(context.now.getTime() + Math.max(0, this.host.now() - context.startedAt))
   }
 
-  /**
-   * The clock a lease runs from and is judged by: the run's, or the
-   * manager's when the run's is behind it (final review Minor 1). A `now`
-   * from the past (a missed tick replayed with its scheduled time) judges
-   * what is due, never a lease already over for the runs beside it.
-   */
+  /** The clock a lease runs from: the run's, or the manager's when the run's is behind it (a replayed tick). */
   #leaseNow(context: RunContext): number {
     return Math.max(this.#current(context).getTime(), this.host.now())
   }
 
   /**
-   * Moves the `send_at` of the target's held items after a change they
-   * depend on (REF `Digest::reschedule`), and answers how many moved. The
-   * package calls it once a preferences save, a pause or a resume is
-   * committed; an app calls it with `timezoneChanged` when its
-   * `timezoneOf` hook starts answering another zone (decision 5).
+   * Moves the `send_at` of the target's held items after a change they depend on, and answers how
+   * many moved. The package calls it after a preferences save, a pause or a resume; an app calls it
+   * with `timezoneChanged` when its `timezoneOf` hook answers another zone.
    *
-   * - `{ category }`: that category's items in the target's tenant move to
-   *   the next digest of its frequency now (`instant`: out with the next
-   *   `sendDue()`), past a pause and into the hours.
-   * - `{ timezoneChanged: true }`: every item of the person, in every
-   *   tenant, moves to the next digest of its frequency in the zone now.
-   * - neither (a pause, a resume, a change of the hours): every item of
-   *   the person keeps its digest and goes at that digest, or now when it
-   *   came due already, past the pause and into the hours as they are now.
+   * - `{ category }`: that category's items move to the next digest of its frequency.
+   * - `{ timezoneChanged: true }`: every item of the person moves to the next digest in the new
+   *   zone.
+   * - neither: every item keeps its digest and is moved past the pause and into the hours.
    *
-   * Only `digest` items move, and the mails waiting for `unlessReadWithin()`
-   * (`redeliver`, Task 8), which keep the end of their wait and move with
-   * the pause and the hours only; never a held push (decision 25), and never a row a sender claimed
-   * (`claimed_until` not past): its send is already decided. One `UPDATE`
-   * per new time, computed in JS, whose `WHERE` checks the claim again, so
-   * a claim made after the items were read wins over the move. Runs in a
-   * transaction that holds the person's settings row locked (outside
-   * SQLite), so two reschedules of one person, and a save of their pause,
-   * hours or zone, run one after the other, each from the state then
-   * saved. 0 without a query while digests are off.
+   * Claimed rows never move, and a held push never does. Runs in a transaction that locks the
+   * person's settings row. 0 without a query while digests are off.
    */
   async reschedule(
     target: NotifiableRef,
@@ -535,10 +409,7 @@ export class DigestManager {
     })
   }
 
-  /**
-   * `reschedule()` for several changes at once (a save may change
-   * frequencies and the hours together). @internal
-   */
+  /** `reschedule()` for several changes at once. @internal */
   async rescheduleChanges(target: NotifiableRef, change: HeldChange): Promise<number> {
     const { digests, preferences } = this.config
     if (digests === null || preferences === null) return 0
@@ -570,11 +441,8 @@ export class DigestManager {
     const now = new Date(this.host.now())
     const stamp = sqlDateTime(trx, now)
     const tenant = target.tenantId ?? ''
-    // The lock first: a save of this person's pause, hours or zone waits.
-    // The row is made when missing (Task 7 review m-4): a lock on a row
-    // that is not there locks nothing on Postgres, and MySQL's gap locks do
-    // not exclude each other, so two reschedules could interleave. A second
-    // insert of the same row waits for the first one's transaction.
+    // Lock first. The row is made when missing: locking a missing row locks nothing on Postgres,
+    // and MySQL gap locks do not exclude each other.
     await this.host.ensurePersonRow(trx, target)
     const settings = await this.host.personSettings(trx, target, true)
     // Free of a live claim, as the sender's claim reads it.
@@ -584,7 +452,7 @@ export class DigestManager {
       trx
         .from(table)
         .where({ notifiable_type: target.type, notifiable_id: target.id })
-        // A push never waits past a pause or into the hours (decision 25).
+        // A push never waits past a pause or into the hours.
         .whereIn('kind', ['digest', 'redeliver'])
     )
     if (!change.timezone && !change.quiet) {
@@ -625,8 +493,8 @@ export class DigestManager {
     const groups = new Map<string, { digestAt: string | null; sendAt: string; ids: number[] }>()
     for (const row of rows) {
       const category = (row.category as string | null) ?? null
-      // A mail waiting to be sent again keeps the end of its wait
-      // (`digest_at`): only the pause and the hours move it.
+      // A mail waiting to be sent again keeps the end of its wait; only the pause and the hours
+      // move it.
       const toNextDigest =
         row.kind !== 'redeliver' &&
         (change.timezone ||
@@ -647,14 +515,12 @@ export class DigestManager {
       } else {
         digestAt = parseSqlDateTime(trx, row.digest_at)
       }
-      // Never before the end of an unlessReadWithin() wait (Task 8 review
-      // m-2): a new frequency may give an earlier digest, or none.
+      // Never before the end of an `unlessReadWithin()` wait.
       const waitUntil = parseSqlDateTime(trx, row.wait_until)
       const due =
         waitUntil !== null && waitUntil.getTime() > (digestAt ?? now).getTime()
           ? waitUntil
           : digestAt
-      // The zone matters to the hours only.
       const sendAt = sendAtOf(quiet, quiet.hours === null ? 'UTC' : await zoneOf(), math, due, now)
       const next = {
         digestAt: digestAt === null ? null : sqlDateTime(trx, digestAt),
@@ -678,7 +544,7 @@ export class DigestManager {
     for (const group of groups.values()) {
       for (let start = 0; start < group.ids.length; start += MOVE_CHUNK) {
         const ids = group.ids.slice(start, start + MOVE_CHUNK)
-        // The claim checked again here: one made since the read is left alone.
+        // The claim is checked again: one made since the read wins.
         const updated = await free(trx.from(table).whereIn('id', ids)).update({
           digest_at: group.digestAt,
           send_at: group.sendAt,
@@ -690,13 +556,7 @@ export class DigestManager {
     return moved
   }
 
-  /**
-   * What waits in the held table for the target, in its tenant, oldest
-   * first: mails kept for a digest, a pause or the hours, and sends
-   * waiting for `unlessReadWithin()`. Read on the write connection (a
-   * read right after a send must see it). `[]` without a query while
-   * digests are off.
-   */
+  /** What waits in the held table for the target, oldest first. Read on the write connection. `[]` while digests are off. */
   async held(target: NotifiableRef): Promise<InboxHeldItem[]> {
     if (this.config.digests === null) return []
     const client = this.db.connection(undefined, { mode: 'write' })
@@ -724,11 +584,7 @@ export class DigestManager {
     }))
   }
 
-  /**
-   * Forgets every held item of the person, in every tenant, and answers how
-   * many: what an app calls when it deletes an account. 0 without a query
-   * while digests are off.
-   */
+  /** Forgets every held item of the person, in every tenant, and answers how many. For account deletion. */
   async forgetOwner(target: NotifiableRef): Promise<number> {
     if (this.config.digests === null) return 0
     const deleted = await this.db
@@ -739,13 +595,7 @@ export class DigestManager {
     return affected(deleted)
   }
 
-  /**
-   * Forgets the person's held items in the target's tenant only (none:
-   * the items held without a tenant), and answers how many: what an app
-   * calls when it removes a person from a team, so that team's digest does
-   * not reach them (final review Minor 5). 0 without a query while digests
-   * are off.
-   */
+  /** Forgets the person's held items in the target's tenant only, and answers how many. For removing a person from a team. */
   async forgetOwnerIn(target: NotifiableRef): Promise<number> {
     if (this.config.digests === null) return 0
     const deleted = await this.db
@@ -756,19 +606,13 @@ export class DigestManager {
     return affected(deleted)
   }
 
-  /**
-   * Forgets the held items whose send time is more than `days` ago (by
-   * default `pruneAfterDays`), a sender that never ran, and those whose
-   * failed tries add up to that many days (`attemptsWithin`), an owner
-   * whose digest kept failing. 0 without a query while digests are off.
-   */
+  /** Forgets held items whose send time is more than `days` ago (default `pruneAfterDays`), and those whose failed tries add up to that many days. */
   async prune(days: number = this.config.pruneAfterDays): Promise<number> {
     const before = pruneCutoff(this.host.now(), days)
     if (this.config.digests === null) return 0
     const client = this.db.connection()
     const cutoff = sqlDateTime(client, before)
-    // A digest that kept failing moves its send time ahead on every try:
-    // forgotten once its tries add up to that many days.
+    // A failing digest moves its send time ahead on every try.
     const deleted = await client
       .from(this.config.digestTable)
       .where('send_at', '<', cutoff)
@@ -787,7 +631,6 @@ export class DigestManager {
     return facteur as FacteurLike
   }
 
-  /** The due items of the first `limit` owners, claimed with `token` until the lease ends. */
   async #claim(
     client: QueryClientContract,
     token: string,
@@ -800,8 +643,6 @@ export class DigestManager {
     const stamp = sqlDateTime(client, now)
     const live = sqlDateTime(client, current)
     const until = sqlDateTime(client, new Date(current.getTime() + digests.lease * 1000))
-    // Every kind: digests, and what waits for `unlessReadWithin()` (Task
-    // 8): a mail to send again (`redeliver`) and a push (`push`).
     const due = <Q extends { where(...args: any[]): Q }>(query: Q): Q =>
       query
         .where('send_at', '<=', stamp)
@@ -810,9 +651,8 @@ export class DigestManager {
     for (let attempt = 1; ; attempt++) {
       try {
         const owners: Array<Record<string, string>> = await due(client.from(table))
-          // Not an owner another run is sending now (final review Minor 9):
-          // an item that came due meanwhile waits for the next run rather
-          // than go in a second digest the same minute.
+          // Not an owner another run is sending now: an item that came due meanwhile waits for the
+          // next run.
           .whereNotExists((busy) =>
             busy
               .from(`${table} as busy`)
@@ -842,8 +682,7 @@ export class DigestManager {
             }
           })
           .update({ claimed_by: token, claimed_until: until })
-        // Another run claimed every owner read: read the next ones rather
-        // than give up, so senders at once add up (Task 6 review m-2).
+        // Another run claimed every owner read: read the next ones.
         if (affected(claimed) > 0 || ++raced >= CLAIM_ATTEMPTS) return
       } catch (error) {
         if (!isDeadlock(error) || attempt >= CLAIM_ATTEMPTS) throw error
@@ -904,22 +743,19 @@ export class DigestManager {
     const math = this.#zoneMath()
     const pushes = items.filter((item) => item.kind === 'push')
     const held = items.filter((item) => item.kind !== 'push')
-    // Judged now, not at the call's start (Task 7 review m-2): a call may
-    // run for minutes, and a pause may end or the hours open meanwhile.
+    // Judged now: a call may run for minutes.
     const now = this.#current(context)
     const quiet = this.host.quietOf(person.settings, now.getTime())
     if (silencedAt(quiet, person.zone, math, now)) {
       await this.#beforeQuietMove?.()
-      // Checked again under the person's row lock, from the row as it is
-      // (Task 7 review m-1): a resume or an hours change since the run
-      // read it would otherwise park the items at the old end, and its
-      // reschedule skips claimed rows. The reschedule locks the same row.
+      // Checked again under the person's row lock: a resume or an hours change since the run read
+      // it would park the items at the old end, and the reschedule skips claimed rows.
       const fresh = await this.#moveIfQuiet(context, owner, pushes, held, now, math)
       if (fresh === null) return
       context.people.set(JSON.stringify([owner.type, owner.id]), Promise.resolve(fresh))
     }
-    // Read once, before any of them goes: a later send's push that goes
-    // first in this run is still evidence for an earlier one.
+    // Read once, before any push goes: a later send's push that goes first is still evidence for an
+    // earlier one.
     const evidence = pushes.length === 0 ? [] : await this.#laterHeld(context.client, owner, pushes)
     for (const item of pushes) {
       if (await this.#stillMine(context, owner, item)) {
@@ -942,8 +778,7 @@ export class DigestManager {
       return
     }
     if (notifiable === null) {
-      // No one to send to any more (decision 21): the owner's items go,
-      // said at warn so a mass forget is seen (final review I-1).
+      // Said at warn so a mass forget is seen.
       const deleted = await context.client
         .from(this.config.digestTable)
         .where(ownerScope(owner))
@@ -957,8 +792,7 @@ export class DigestManager {
       return
     }
     if (typeof notifiable !== 'object' && typeof notifiable !== 'function') {
-      // Only a strict null forgets (final review I-1): undefined is what a
-      // missing `return` gives, so it is a hook failure, tried again.
+      // Only a strict null forgets: `undefined` is what a missing `return` gives.
       run.failed++
       this.#log(
         'error',
@@ -991,9 +825,7 @@ export class DigestManager {
         run.left += all.length
         continue
       }
-      // The lease again right before the send (final review I-2): the
-      // owner's sends before this one can outlive it, and another run that
-      // took these items over sends the digest itself.
+      // Another run may have taken these items over while the owner's earlier sends ran.
       if (!(await this.#renew(context, all))) {
         for (const item of all) context.handled.add(item.id)
         this.#log(
@@ -1007,13 +839,7 @@ export class DigestManager {
     }
   }
 
-  /**
-   * The person is quiet at `now` by the run's read of them: reads their
-   * row again, locked (outside SQLite), in a short transaction, and if
-   * they are still quiet drops the due pushes (decision 25) and moves the
-   * other items to when that ends, answering `null`. Otherwise answers the
-   * person as they are now, to send with. A deadlock runs it again.
-   */
+  /** Reads the person's row again, locked, and if they are still quiet drops the due pushes and moves the other items to when that ends, answering `null`. Otherwise answers the person as they are now. A deadlock runs it again. */
   async #moveIfQuiet(
     context: RunContext,
     owner: NotifiableRef,
@@ -1029,8 +855,7 @@ export class DigestManager {
         const outcome = await this.db.transaction(async (trx) => {
           const settings = await this.host.personSettings(trx, owner, true)
           await this.#inQuietMove?.()
-          // The zone as the run read it: the app's hook is not run while
-          // the row is locked (it may query on another connection).
+          // The zone as the run read it: the app's hook is not run while the row is locked.
           const zone = person.zone
           const quiet = this.host.quietOf(settings, now.getTime())
           if (!silencedAt(quiet, zone, math, now)) return { quietEnded: true as const, settings }
@@ -1042,8 +867,8 @@ export class DigestManager {
                 'id',
                 items.map((item) => item.id)
               )
-          // Counted from the rows touched (final review Minor 8): an item
-          // another run took over is neither dropped nor moved by this one.
+          // Counted from the rows touched: an item another run took over is neither dropped nor
+          // moved.
           const dropped = pushes.length > 0 ? affected(await mine(pushes).delete()) : 0
           const moved =
             held.length > 0
@@ -1068,15 +893,7 @@ export class DigestManager {
     }
   }
 
-  /**
-   * A push that waited for `unlessReadWithin()` (Task 8): handed to the
-   * runner of `inbox.push.deliver(job)`, which reads the row again and
-   * pushes nothing for a row read, archived, removed (or replaced by its
-   * key) or quiet, or whose push preference is off now; then forgotten.
-   * One whose sending throws (a read that failed) waits for its next
-   * try. A device's own failure is the push sender's, logged there and
-   * not tried again, as for a push sent at once.
-   */
+  /** Hands a push that waited for `unlessReadWithin()` to `inbox.push.deliver(job)`, which reads the row again and pushes nothing for a row read, archived, removed or quiet. Forgotten once handed over; a throw leaves it for the next try. */
   async #sendPush(context: RunContext, owner: NotifiableRef, item: HeldItem, evidence: HeldSend[]) {
     const { run } = context
     context.handled.add(item.id)
@@ -1103,12 +920,7 @@ export class DigestManager {
     await this.#forgetSent(context, owner, [item], item.channel)
   }
 
-  /**
-   * Renews the lease of one item before its own send (Task 8 review m-8):
-   * each send again is a full Facteur send with its retries, and each push
-   * a network call per device, so an owner's turn can outlive the lease.
-   * `false` (logged) when another run took it over: left to that run.
-   */
+  /** Renews the lease of one item before its own send, since a send can outlive it. `false` (logged) when another run took it over. */
   async #stillMine(context: RunContext, owner: NotifiableRef, item: HeldItem): Promise<boolean> {
     if (await this.#renew(context, [item])) return true
     context.handled.add(item.id)
@@ -1120,15 +932,7 @@ export class DigestManager {
     return false
   }
 
-  /**
-   * The job of a held push as it goes now, or `null` when it must not go
-   * (Task 8 review I-1 and m-1): its row found again by the send (a wake
-   * from snooze gave it a new id, which the job then takes), and nothing
-   * when the row is gone, a later send of its row took it over (its own
-   * push waits too), it is still snoozed, or its thread was muted
-   * (unless a mention). The runner checks the rest (read, archived, quiet,
-   * the push preference).
-   */
+  /** The job of a held push as it goes now, or `null` when it must not go: the row is gone, a later send took it over, it is snoozed, or its thread was muted. The runner checks the rest. */
   async #heldPushJob(
     context: RunContext,
     owner: NotifiableRef,
@@ -1144,9 +948,8 @@ export class DigestManager {
     const link = links.get(item.sendId)
     if (link === undefined || link.state === 'gone') return null
     const row = link.row
-    // A later send of the row takes the push over only when its own push
-    // waits too (Task 12 review M-3, the mail's rule): a later store that
-    // pushed nothing (quiet) leaves this one to go.
+    // A later send takes the push over only when its own push waits too: a later store that pushed
+    // nothing (quiet) leaves this one to go.
     if (
       laterSendOf(link, item.sendId, PUSH_CHANNEL) !== null &&
       evidence.some((other) => takesOver(other, item, row))
@@ -1162,16 +965,7 @@ export class DigestManager {
     return { ...job, id: row.id }
   }
 
-  /**
-   * A mail that waited for `unlessReadWithin()` and is still unread (Task
-   * 8, decision 8): the app's own class, found again in
-   * `digests.redeliver` by its name, is sent again with its params to the
-   * owner's notifiable, in its tenant, through that one channel
-   * (`.via({ [channel]: true })`: the inbox is not stored again), inside
-   * `redeliveryScope`, where `withInboxRules()` applies no rule and holds
-   * nothing. Sent → forgotten; failed, ran no channel, or the class could
-   * not be loaded → tried again later, as a digest is.
-   */
+  /** Sends again a mail that waited for `unlessReadWithin()` and is still unread: the app's class, found in `digests.redeliver` by name, goes to the owner through that one channel, inside `redeliveryScope`. Failure, no channel run, or a class that cannot be loaded leaves it for a later try. */
   async #redeliver(context: RunContext, owner: NotifiableRef, notifiable: unknown, item: HeldItem) {
     const { run } = context
     context.handled.add(item.id)
@@ -1207,12 +1001,9 @@ export class DigestManager {
       status = 'failed'
       failure = error
     }
-    // The class's own shouldSend() said no, in its base (the mixin saw it)
-    // or in an override above the mixin, before or after `super` (Facteur
-    // never went past shouldSend(), so the mixin's afterSend() never ran):
-    // the app's decision, forgotten quietly (Task 8 review m-7, re-review
-    // Minor 3). The cost: a subclass that overrides afterSend() without
-    // `super` and runs no channel is taken for a refusal too.
+    // The class's own `shouldSend()` said no (Facteur never reached the mixin's `afterSend()`): the
+    // app's decision, forgotten quietly. A subclass that overrides `afterSend()` without `super`
+    // and runs no channel looks like a refusal too.
     const rules = (scope.notification as Record<symbol, unknown> | null)?.[RULES_CLASS] === true
     const refused = scope.refused === true || (status === 'none' && rules && scope.reached !== true)
     if (refused) {
@@ -1221,8 +1012,8 @@ export class DigestManager {
       return
     }
     if (status === 'none' && !rules) {
-      // No mixin to tell a refusal from a slip (final review Minor 2): the
-      // class lost withInboxRules() since the hold. Forgotten, said once.
+      // The class lost `withInboxRules()` since the hold, so a refusal cannot be told from a slip.
+      // Forgotten, said once.
       run.left++
       this.#log(
         'warn',
@@ -1238,8 +1029,7 @@ export class DigestManager {
       return
     }
     if ((failure as { code?: unknown } | null)?.code === 'E_INBOX_REDELIVER_UNKNOWN') {
-      // The name no longer resolves (renamed or removed since): no later try
-      // can send it (Task 8 review m-7). Forgotten, said once.
+      // The name no longer resolves, so no later try can send it. Forgotten, said once.
       run.left++
       this.#log(
         'error',
@@ -1256,8 +1046,7 @@ export class DigestManager {
     }
     if (status !== 'sent') {
       run.failed++
-      // Ran no channel: said on the first try, then once a day (final
-      // review Minor 11). A failure is said each time.
+      // Ran no channel: said on the first try, then once a day. A failure is said each time.
       const tries = item.attempts + 1
       if (status === 'failed' || warnsOnTry(tries)) {
         this.#log(
@@ -1282,7 +1071,6 @@ export class DigestManager {
     await this.#forgetSent(context, owner, [item], item.channel)
   }
 
-  /** The class `digests.redeliver[name]` loads, once per run; throws when it cannot. */
   #redeliveryClass(context: RunContext, name: string): Promise<unknown> {
     let found = context.classes.get(name)
     if (found === undefined) {
@@ -1301,21 +1089,15 @@ export class DigestManager {
         }
         return loaded.default
       })()
-      // A failed load is tried again by the next run, not this one.
       context.classes.set(name, found)
     }
     return found
   }
 
-  /**
-   * Forgets the items of something sent; a delete that fails leaves the
-   * claim until the lease ends, and it is sent again then (at least once,
-   * decision 12).
-   */
+  /** Forgets the items of something sent. A delete that fails leaves the claim until the lease ends, and it is sent again then. */
   async #forgetSent(context: RunContext, owner: NotifiableRef, items: HeldItem[], channel: string) {
     try {
-      // A deadlock (a reschedule's lock, say) runs the delete again (Task 7
-      // review m-7): kept, the claim would send it again after the lease.
+      // A deadlock (a reschedule's lock, say) runs the delete again.
       for (let attempt = 1; ; attempt++) {
         try {
           await this.#beforeForget?.()
@@ -1334,10 +1116,7 @@ export class DigestManager {
     }
   }
 
-  /**
-   * The checks at send (decision 16, REF `Digest::shouldSend`), each item
-   * answered with the row it shows (`null`: its own held data).
-   */
+  /** The checks at send, each item answered with the row it shows (`null`: its own held data). */
   async #recheck(
     context: RunContext,
     owner: NotifiableRef,
@@ -1361,15 +1140,8 @@ export class DigestManager {
       if (link === undefined || link.state === 'gone') return 'gone'
       return link.row
     }
-    // A waiting mail that a later send of its key or group took over (REF
-    // `supersedes`): only a later send (Task 8 review I-1), and only on
-    // evidence (Task 11 review I-1): a later send of the same row has its
-    // own mail held on the same channel, so it goes at its own time. The
-    // evidence is the held rows themselves (Task 12 review M-1): a still
-    // later send that mailed nothing does not hide it. Without it (the
-    // later sends left the mail out through `.via()` or Facteur's own
-    // preferences, mailed at once, or their held mail already went), the
-    // waiting mail goes: two mails rather than none.
+    // A waiting mail that a later send took over is left out only on evidence: the later send has
+    // its own mail held on the same channel. Without evidence it goes: two mails rather than none.
     const later = held.filter((item) => {
       const link = item.kind === 'redeliver' && item.inInbox ? links.get(item.sendId) : undefined
       return link !== undefined && laterSendOf(link, item.sendId, item.channel) !== null
@@ -1399,21 +1171,18 @@ export class DigestManager {
         if (decides !== true && !verdict(stored, entry!, decides)) continue
       }
       const row = rowOf(item)
-      // Removed after it was stored: left out. Never stored: sent from the held data.
       if (row === 'gone' && item.rowStored) continue
       const shown = row === 'gone' ? null : row
       if (item.unlessRead && shown !== null && shown.readAt !== null) continue
       if (item.kind === 'redeliver' && superseded(item)) continue
       const group = shown !== null ? shown.groupKey : item.group
-      // A mention passed the mute when it was sent (REF `threadIsMuted`):
-      // a mute, before the hold or since, leaves it in.
+      // A mention passed the mute when sent, so a mute leaves it in.
       if (group !== null && !item.mention && muted.has(group)) continue
       kept.set(item.id, shown)
     }
     return kept
   }
 
-  /** The owner's held items, on the channels of `items`, sent after the oldest of them. */
   async #laterHeld(
     client: QueryClientContract,
     owner: NotifiableRef,
@@ -1447,8 +1216,7 @@ export class DigestManager {
     person: PersonState
   ) {
     const { run, digests, now } = context
-    // Items of one row show once, as the newest of them, with the row's
-    // current data (REF `Digest::newestOfEachRow`). Items are oldest first.
+    // Items of one row show once, as the newest, with the row's current data.
     const byRow = new Map<string, DigestSource>()
     for (const item of sending) {
       const row = kept.get(item.id) ?? null
@@ -1509,9 +1277,8 @@ export class DigestManager {
       return
     }
     if (status === 'none') {
-      // A configuration mistake must never delete a mail (Task 6 review
-      // m-5): kept, and tried again later as a failure is. Said on the
-      // first try, then once a day (final review Minor 11).
+      // A configuration mistake must never delete a mail: kept, tried again, said on the first try
+      // then once a day.
       run.failed++
       const tries = Math.max(0, ...all.map((item) => item.attempts)) + 1
       if (warnsOnTry(tries)) {
@@ -1524,7 +1291,7 @@ export class DigestManager {
       await this.#retryLater(context, all)
       return
     }
-    // The claim stays until the lease ends if this fails: the digest goes again then.
+    // If this fails the claim stays until the lease ends and the digest goes again.
     await this.#forgetSent(context, owner, all, channel)
     run.left += all.length - sending.length
     run.sent++
@@ -1540,12 +1307,7 @@ export class DigestManager {
     }
   }
 
-  /**
-   * A link of the digest for `owner`: the config's, or what its function
-   * answers (Task 6 review m-4). A function that throws, or answers
-   * anything but a non-empty string, leaves the link out (logged by name
-   * when it throws).
-   */
+  /** A link of the digest for `owner`: the config's, or what its function answers. One that throws or answers anything but a non-empty string leaves the link out. */
   async #link(
     name: 'inboxUrl' | 'preferencesUrl',
     link: InboxDigestLink,
@@ -1555,8 +1317,7 @@ export class DigestManager {
     try {
       const value: unknown = await link(whoOf(owner))
       if (value === null || value === undefined || value === '') return null
-      // Through the rule every item's url takes (Task 7 review m-6): a
-      // `javascript:` answer never reaches the digest's href.
+      // Same rule as every item url: a `javascript:` answer never reaches the href.
       const safe = typeof value === 'string' ? sanitizeUrl(value.trim()) : null
       if (safe === null) {
         this.#log(
@@ -1576,7 +1337,7 @@ export class DigestManager {
     }
   }
 
-  /** The person's pause, hours, zone and locale: asked once per run, whatever their tenants. */
+  /** The person's pause, hours, zone and locale, asked once per run. */
   #person(context: RunContext, owner: NotifiableRef): Promise<PersonState> {
     const key = JSON.stringify([owner.type, owner.id])
     let state = context.people.get(key)
@@ -1594,7 +1355,6 @@ export class DigestManager {
     return state
   }
 
-  /** A translator in `locale`, once per locale and run; none when it fails (logged). */
   #translation(context: RunContext, locale: string | undefined): Promise<Translation> {
     const key = locale ?? ''
     let translation = context.translations.get(key)
@@ -1619,18 +1379,13 @@ export class DigestManager {
     return translation
   }
 
-  /**
-   * Renews this run's lease on `items` from the run's clock (its `now`
-   * plus the time the manager's clock says went by); `false` when another
-   * run holds any of them now (this run's lease ended and was taken over).
-   */
+  /** Renews this run's lease on `items`; `false` when another run holds any of them now. */
   async #renew(context: RunContext, items: HeldItem[]): Promise<boolean> {
     const current = this.#leaseNow(context)
     const lease = context.digests.lease * 1000
-    // Within the first half of an item's lease (from the batch's claim, or
-    // its last renewal) nobody can have taken it over: no statement (Task 7
-    // review m-5). Past it, the new end differs from the stored one by half
-    // a lease at least, so MySQL's affected rows count every row of ours.
+    // Within the first half of a lease nobody can have taken the item over, so no statement. Past
+    // it, the new end differs from the stored one by half a lease at least, so MySQL's affected
+    // rows count every row of ours.
     const due = items.filter(
       (item) => current - (context.renewed.get(item.id) ?? context.leasedFrom) >= lease / 2
     )
@@ -1641,8 +1396,7 @@ export class DigestManager {
     if (Number(mine[0]?.total) !== due.length) return false
     await this.#afterRenewCount?.()
     const until = new Date(current + lease)
-    // Decided from the UPDATE too (Task 8 review m-4): a takeover between
-    // the count and here leaves a row out.
+    // Decided from the UPDATE too: a takeover between the count and here.
     const updated = await this.#mine(context, due).update({
       claimed_until: sqlDateTime(context.client, until),
     })
@@ -1651,7 +1405,6 @@ export class DigestManager {
     return true
   }
 
-  /** The given items of this run's claim. */
   #mine(context: RunContext, items: HeldItem[]) {
     return context.client
       .from(this.config.digestTable)
@@ -1666,20 +1419,13 @@ export class DigestManager {
     await this.#mine(context, items).delete()
   }
 
-  /**
-   * Lets the claim of failed `items` go and moves them to their next try
-   * (`retryDelayMs`, from the most attempts among them), counting the
-   * attempt: never forgotten, `prune()` bounds how long they are tried. A
-   * write that fails is logged, and the lease ends the claim.
-   */
+  /** Lets the claim of failed `items` go and moves them to their next try, counting the attempt. Never forgotten here; `prune()` bounds the tries. */
   async #retryLater(context: RunContext, items: HeldItem[]) {
     if (items.length === 0) return
-    // Each item counts its own tries (Task 7 review m-3): a fresh item does
-    // not take on a failing one's, and is not pruned with it. The wait
-    // follows the most tried, so the owner's items go out together.
+    // Each item counts its own tries; the wait follows the most tried, so the owner's items go out
+    // together.
     const attempts = Math.max(0, ...items.map((item) => item.attempts)) + 1
-    // From the time it failed (Task 7 review m-2): late in a long call, a
-    // wait from the call's start would already be over.
+    // Counted from the failure: late in a long call, the call's start would already be past.
     const next = new Date(this.#current(context).getTime() + retryDelayMs(attempts))
     try {
       await this.#mine(context, items).update({
@@ -1697,12 +1443,7 @@ export class DigestManager {
     }
   }
 
-  /**
-   * The time math, which the provider loads whenever digests are on.
-   * Without it (a hand-built manager) this fails as `holdPlan()` does
-   * (Task 6 review m-8): the sender puts the owner back, a reschedule
-   * leaves the items where they are.
-   */
+  /** The time math, loaded by the provider whenever digests are on. Without it (a hand-built manager) this throws. */
   #zoneMath(): ZoneMath {
     const math = this.host.zoneMath()
     if (math === null) throw new Error('the time math is not loaded')
@@ -1727,20 +1468,15 @@ type RunContext = {
   notification: InboxDigestNotificationClass
   people: Map<string, Promise<PersonState>>
   translations: Map<string, Promise<Translation>>
-  /** The classes of `digests.redeliver`, loaded once per run. */
   classes: Map<string, Promise<unknown>>
-  /** Items a channel already sent, put back or forgot: an owner's later error leaves them. */
+  /** Items a channel already sent, put back or forgot: a later error leaves them. */
   handled: Set<number>
-  /** The manager's clock when the run started: the run's `now` plus what went by since renews a lease. */
   startedAt: number
-  /** The run's clock when this batch was claimed: its lease runs from then. */
   leasedFrom: number
-  /** When an item's lease was last renewed (run clock), when after the claim. */
   renewed: Map<number, number>
   run: InboxDigestRun
 }
 
-/** How one channel of a send went, from Facteur's result. */
 function statusOf(
   result: SendResult | undefined,
   channel: string
@@ -1757,10 +1493,7 @@ function statusOf(
   return { status: 'none', failure: null }
 }
 
-/**
- * The Facteur channels of `digests.channels` the class has no
- * `as<Channel>Message()` for: the provider refuses to boot with any.
- */
+/** The channels of `digests.channels` the class has no `as<Channel>Message()` for. The provider refuses to boot with any. */
 export function missingBuilders(
   notification: InboxDigestNotificationClass,
   config: ResolvedInboxConfig
@@ -1777,12 +1510,7 @@ export function missingBuilders(
   })
 }
 
-/**
- * The Facteur channels of `digests.channels` the class builds but has no
- * `deliverBy` entry for (final review Minor 3): Facteur would never run
- * them, and every digest would end as "went through no channel". The
- * provider refuses to boot with any.
- */
+/** The channels of `digests.channels` the class builds but has no `deliverBy` entry for: Facteur would never run them. The provider refuses to boot with any. */
 export function missingDeliverBy(
   notification: InboxDigestNotificationClass,
   config: ResolvedInboxConfig

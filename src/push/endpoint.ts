@@ -3,16 +3,12 @@
 // `src/Http/Requests/SubscribePushRequest.php`).
 import { decodeBase64Url, isP256Point } from './keys.js'
 
-/** The longest endpoint stored (the reference's limit). */
+/** The longest endpoint stored. */
 export const MAX_ENDPOINT_LENGTH = 2048
 
-/**
- * The latest expiration time stored, in milliseconds: the end of
- * 9999-12-30 in UTC, which a DATETIME column still holds in every zone.
- */
+/** The latest expiration time stored, in milliseconds: the end of 9999-12-30 in UTC, which a DATETIME column holds in every zone. */
 export const MAX_EXPIRATION_TIME = 253402214399999
 
-/** Whether a host matches an entry of `push.hosts` (lowercase): exact, or `*.` for any subdomain. */
 function matchesHost(host: string, pattern: string): boolean {
   if (!pattern.startsWith('*.')) return host === pattern
   const suffix = pattern.slice(1)
@@ -21,15 +17,7 @@ function matchesHost(host: string, pattern: string): boolean {
   return /^[a-z0-9-]+(?:\.[a-z0-9-]+)*$/.test(sub)
 }
 
-/**
- * What is wrong with an endpoint, or `null`: it must be an `https` URL of
- * a push service in `hosts`, at most {@link MAX_ENDPOINT_LENGTH}
- * characters, without a user name or password, a port or a fragment, and
- * written as the URL parser writes it back (as browsers hand it), so the
- * URL stored is the very one the server calls later. The server calls no
- * other host, and only on the default port. The sender checks every stored
- * endpoint again with this before it calls it.
- */
+/** What is wrong with an endpoint, or `null`: an `https` URL of a push service in `hosts`, at most {@link MAX_ENDPOINT_LENGTH} characters, without credentials, port or fragment, written as the URL parser writes it back, so the URL stored is the one the server calls. The sender checks every stored endpoint again with this. */
 export function endpointProblem(endpoint: unknown, hosts: string[]): string | null {
   if (typeof endpoint !== 'string' || endpoint === '') return 'the endpoint must be an https:// URL'
   if (endpoint.length > MAX_ENDPOINT_LENGTH) {
@@ -41,8 +29,8 @@ export function endpointProblem(endpoint: unknown, hosts: string[]): string | nu
     return 'the endpoint must not carry a user name or a password'
   }
   if (url.href !== endpoint) return 'the endpoint must be a URL as the browser writes it'
-  // A fragment gives a second row for one push resource (which `release`
-  // misses); a port lets the server call an allowed host on any port.
+  // A fragment gives a second row for one push resource (which `release` misses); a port lets the
+  // server call an allowed host on any port.
   if (url.port !== '') return 'the endpoint must not name a port'
   if (endpoint.includes('#')) return 'the endpoint must not carry a fragment'
   if (!hosts.some((pattern) => matchesHost(url.hostname, pattern))) {
@@ -51,19 +39,16 @@ export function endpointProblem(endpoint: unknown, hosts: string[]): string | nu
   return null
 }
 
-/** The browser's `p256dh` key as stored (URL-safe base64), or `null` when it is not a P-256 point. */
 export function normalizedP256dh(value: unknown): string | null {
   const bytes = typeof value === 'string' ? decodeBase64Url(value) : null
   return bytes !== null && isP256Point(bytes) ? bytes.toString('base64url') : null
 }
 
-/** The browser's `auth` secret as stored (URL-safe base64), or `null` when it is not 16 bytes. */
 export function normalizedAuth(value: unknown): string | null {
   const bytes = typeof value === 'string' ? decodeBase64Url(value) : null
   return bytes !== null && bytes.length === 16 ? bytes.toString('base64url') : null
 }
 
-/** Whether an expiration time is `null` or whole milliseconds a DATETIME column holds. */
 export function isExpirationTime(value: unknown): value is number | null {
   return (
     value === null ||

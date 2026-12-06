@@ -1,16 +1,9 @@
 /**
- * The clock math of digests and notification hours, on the person's wall
- * clock (decisions 5, 10 and 18 of Stage 6). Pure: every instant comes in
- * as a parameter, nothing reads `Date.now()`. Luxon is passed in (the
- * optional peer the provider loaded at boot, `luxon.ts`).
+ * The clock math of digests and notification hours, on the person's wall clock. Pure: every instant
+ * comes in as a parameter, and luxon is passed in.
  *
- * Daylight saving, by one rule that never depends on the clock it runs
- * at (`wallClock`): a time the clock skips (`02:30` in a spring gap)
- * moves forward by the gap (`03:30`); a time the clock shows twice
- * (`01:30` as it falls back) is the second one. A daily digest at a
- * repeated time is so sent once. The hours open at the first instant
- * `withinHours` accepts, the first occurrence of a repeated start
- * included.
+ * Daylight saving follows one rule: a time the clock skips (`02:30` in a spring gap) moves forward
+ * by the gap (`03:30`); a time shown twice (`01:30` as it falls back) is the second one.
  *
  * Adapted from inertiaui/notifications (`src/Digest.php`,
  * `src/NotificationHours.php`, `src/DoNotDisturbSchedule.php`), MIT.
@@ -22,44 +15,25 @@ import type { InboxWeekday } from '../wire.js'
 import { parseRange, type HoursDays } from './hours.js'
 import type { LuxonModule } from './luxon.js'
 
-/** The days to look through for the next range start, today included. */
 const DAYS_TO_LOOK_AHEAD = 8
 
-/** Every zone offset in use is a whole number of quarter hours. */
 const QUARTER_HOUR_MS = 15 * 60_000
 
-/** The minutes of a day, the end of a range that runs past midnight. */
 const END_OF_DAY = 24 * 60
 
 export type ZoneMath = {
-  /**
-   * The next digest of a frequency, strictly after `now`: hourly at the
-   * next full hour of the person's clock, daily at `schedule.time`, weekly
-   * at that time on `schedule.weekday`, in `zone`.
-   */
+  /** The next digest of a frequency, strictly after `now`. */
   nextDigestAt(
     frequency: 'hourly' | 'daily' | 'weekly',
     schedule: { time: string; weekday: InboxWeekday },
     zone: string,
     now: Date
   ): Date
-  /**
-   * Whether `at` falls in the hours on the person's clock: today's ranges
-   * plus the tail of yesterday's ranges that run past midnight. A start is
-   * in, an end is out.
-   */
+  /** Whether `at` falls in the hours: today's ranges plus the tail of yesterday's that run past midnight. A start is in, an end is out. */
   withinHours(days: HoursDays, zone: string, at: Date): boolean
-  /**
-   * `at` when it falls in the hours, else the first instant after it that
-   * `withinHours` accepts (a range start, or a daylight-saving jump into a
-   * range), looking 8 days ahead; `null` when the week has no range.
-   */
+  /** `at` when it falls in the hours, else the first instant after it that does (a range start, or a daylight-saving jump); `null` when the week has no range. */
   nextHoursStart(days: HoursDays, zone: string, at: Date): Date | null
-  /**
-   * When notifications reach the person again: `at` when nothing silences
-   * them, else the end of the pause (when it is still ahead), moved to the
-   * next hours. Hours with no range hold nothing (fail open).
-   */
+  /** When notifications reach the person again: `at` when nothing silences them, else the end of the pause moved to the next hours. Hours with no range hold nothing. */
   quietEndsAt(
     state: { pausedUntil: Date | null; hours: HoursDays | null },
     zone: string,
@@ -70,7 +44,7 @@ export type ZoneMath = {
 export function createZoneMath(luxon: LuxonModule): ZoneMath {
   const { DateTime } = luxon
 
-  /** `at` on the clock of `zone`; an unknown zone throws, for the caller to fail open. */
+  /** An unknown zone throws, for the caller to fail open. */
   function local(zone: string, at: Date): DateTime {
     const time = DateTime.fromJSDate(at, { zone })
     if (!time.isValid) {
@@ -79,24 +53,14 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
     return time
   }
 
-  /** The calendar date `offset` days after `time`'s, free of any zone. */
   function dateAfter(time: DateTime, offset: number) {
     const date = DateTime.utc(time.year, time.month, time.day).plus({ days: offset })
     return { year: date.year, month: date.month, day: date.day, weekday: date.weekday }
   }
 
-  /** The zone's offset at an instant, in minutes. */
   const offsetAt = (zone: string, ms: number) => DateTime.fromMillis(ms, { zone }).offset
 
-  /**
-   * A wall-clock time of a date in `zone`, as an instant, by one rule that
-   * never reads a clock (C-1 of the Task 2 review: Luxon's `fromObject`
-   * picks a repeated time by the zone's offset at its own current time).
-   * The candidates are the time under the zone's offsets a day before and
-   * a day after; of those that show this wall clock, the later one (a
-   * repeated time is the second). None does in a spring gap: the time
-   * moves forward by the gap (`02:30` becomes `03:30`).
-   */
+  /** A wall-clock time of a date in `zone`, as an instant, by a rule that never reads a clock (Luxon's `fromObject` picks a repeated time by the zone's offset at its own current time). Of the candidates that show this wall clock the later one wins; none in a spring gap moves it forward by the gap. */
   function wallClock(
     zone: string,
     date: { year: number; month: number; day: number },
@@ -125,9 +89,8 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
   ): Date {
     const clock = local(zone, now)
     if (frequency === 'hourly') {
-      // The next quarter hour of UTC whose local minute is 0: right across
-      // every offset (Kathmandu's :45, Lord Howe's half-hour DST) and both
-      // repeated hours of a fall back.
+      // The next quarter hour of UTC whose local minute is 0: right for every offset (Kathmandu's
+      // :45, Lord Howe's half-hour DST) and both repeated hours of a fall back.
       let candidate = Math.floor(now.getTime() / QUARTER_HOUR_MS) * QUARTER_HOUR_MS
       for (let step = 0; step < 16; step++) {
         candidate += QUARTER_HOUR_MS
@@ -143,7 +106,6 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
       const candidate = wallClock(zone, date, minutes)
       if (candidate > now.getTime()) return new Date(candidate)
     }
-    // Unreachable: a week holds every weekday, each with the time ahead.
     throw new Error('adonis-inertia-notifications: no digest time in the next 8 days')
   }
 
@@ -165,10 +127,7 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
     return false
   }
 
-  /**
-   * Every instant that shows a wall-clock time of a date in `zone`: none
-   * in a spring gap, two in a repeated hour (earlier first), else one.
-   */
+  /** Every instant that shows a wall-clock time of a date: none in a spring gap, two in a repeated hour. */
   function occurrences(
     zone: string,
     date: { year: number; month: number; day: number },
@@ -194,14 +153,12 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
     return [...found].sort((a, b) => a - b)
   }
 
-  /** The instants in `[from, to)` where the zone's offset changes (one a day at most). */
   function transitions(zone: string, from: number, to: number): number[] {
     const found: number[] = []
     for (let day = from; day < to; day += 86_400_000) {
       let low = day
       let high = Math.min(day + 86_400_000, to)
       if (offsetAt(zone, low) === offsetAt(zone, high)) continue
-      // The first millisecond of the new offset.
       while (high - low > 1) {
         const middle = Math.floor((low + high) / 2)
         if (offsetAt(zone, middle) === offsetAt(zone, low)) low = middle
@@ -212,14 +169,7 @@ export function createZoneMath(luxon: LuxonModule): ZoneMath {
     return found
   }
 
-  /**
-   * The first instant after `when` that `withinHours` accepts (I-1 of the
-   * Task 2 review). The hours can only open where the local clock reaches
-   * a range start (each real occurrence of it) or jumps (a daylight-saving
-   * transition: into a range whose start the gap skipped, or back into a
-   * range as the clock falls back), so those are the candidates, checked
-   * in order with `withinHours`.
-   */
+  /** The first instant after `when` that `withinHours` accepts. The hours can only open at a range start or at a daylight-saving transition, so those are the candidates. */
   function nextHoursStart(days: HoursDays, zone: string, when: Date): Date | null {
     if (withinHours(days, zone, when)) return new Date(when.getTime())
     if (WEEKDAYS.every((day) => (days[day] ?? []).every((text) => parseRange(text) === null))) {

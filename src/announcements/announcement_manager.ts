@@ -1,6 +1,6 @@
 // Adapted from inertiaui/notifications (src/Announcement.php: publishing, its guards and the
 // audiences; src/Models/InboxAnnouncement.php: `audiencesOf`, `scopeVisibleTo`), MIT,
-// © Protone Media B.V. Editing and withdrawing are ours (decision 9 of Stage 7).
+// © Protone Media B.V. Editing and withdrawing are ours.
 import type { Logger } from '@adonisjs/core/logger'
 import type { Database } from '@adonisjs/lucid/database'
 import type { QueryClientContract, TransactionClientContract } from '@adonisjs/lucid/types/database'
@@ -52,7 +52,6 @@ import {
 } from './visibility.js'
 import { InboxAnnouncement } from './models/inbox_announcement.js'
 
-/** How `publish()` reaches people: who, where and until when; and its idempotency key. */
 export type AnnouncementOptions = {
   /** `null` (or absent) for everyone; a name of `announcements.audiences`, alone or with parameters. */
   audience?: AnnouncementAudience
@@ -64,52 +63,28 @@ export type AnnouncementOptions = {
   key?: string | null
 }
 
-/**
- * Tells the open pages about a publication, an edit or a withdrawal, once
- * committed, with the tenant the announcement shows in (`null` for every
- * tenant). Plugged in by the realtime part (Task 4); nothing until then.
- */
+/** Tells the open pages about a publication, an edit or a withdrawal, once committed, with the tenant it shows in (`null` for every tenant). */
 export type AnnouncementAnnouncer = (
   message: AnnouncementMessage,
   tenantId: string | null
 ) => void | Promise<void>
 
-/** What the announcements need of the inbox manager that holds them. */
 export type AnnouncementHost = {
-  /** The manager's clock (`testing.setClock`). */
   now(): number
-  /**
-   * The owner's preference rows in its tenant, read in a savepoint of
-   * `client` when it is a transaction (the inbox manager's one read).
-   */
   storedPreferences(client: QueryClientContract, owner: NotifiableRef): Promise<StoredPreferences>
 }
 
-/** Ids per `IN (...)` list of the upkeep. */
 const CHUNK = 500
 
-/**
- * States prune deletes per transaction: the row locks of an announcement
- * are held through one bounded delete, never through all its states.
- */
+/** States prune deletes per transaction, so row locks are never held through all of an announcement's states. */
 const STATE_BATCH = 1000
 
-/** The type every announcement is stored with: it has no type of its own (decision 12). */
 const ANNOUNCEMENT_TYPE = 'announcement'
 
-/**
- * The type of an announcement being withdrawn or pruned, ended already,
- * whose states are still going (Final re-review I-1).
- */
+/** The type of an announcement being withdrawn or pruned: ended already, its states still going. */
 const WITHDRAWN_TYPE = 'withdrawn'
 
-/**
- * The first builder method of `message` that an announcement refuses
- * (decision 12), by its name; `null` when there is none. A key, once key,
- * group or collapse is per recipient; a push, toast, quiet or mention is
- * about one delivery; an action's result is stored per person; and an
- * announcement has no actor and the fixed type `announcement`.
- */
+/** The first builder method of `message` that an announcement refuses, or `null`. Per-recipient or per-delivery builders (key, once, group, collapse, push, toast, quiet, mention, action results, actor, type) make no sense for one shared row. */
 function refusedBuilder(message: InboxMessage): string | null {
   const data = message.toData()
   if (message.getKey() !== null) return 'key()'
@@ -127,22 +102,12 @@ function refusedBuilder(message: InboxMessage): string | null {
   return null
 }
 
-/**
- * Publishing, editing and withdrawing announcements (Stage 7), reached as
- * `inbox.announcements`. While `announcements` is not in the config,
- * `publish()`, `update()` and `withdraw()` throw
- * `E_INBOX_ANNOUNCEMENTS_OFF`; `prune()` and `forgetOwner()` answer 0 and
- * every read answers nothing, without a query.
- */
+/** Publishing, editing and withdrawing announcements, as `inbox.announcements`. While `announcements` is not in the config, `publish()`, `update()` and `withdraw()` throw `E_INBOX_ANNOUNCEMENTS_OFF`; `prune()` and `forgetOwner()` answer 0 and reads answer nothing, without a query. */
 export class AnnouncementManager {
   #announcer: AnnouncementAnnouncer | null = null
-  /** The broken audiences already logged, by name and failure (bounded; forgotten after an hour). */
   #warned: OnceLog
-  /** Test hook: runs between prune's choice of the rows and their lock. */
   #afterPruneChoice: (() => Promise<void>) | null = null
-  /** States deleted per transaction of prune (a test hook makes it small). */
   #stateBatch = STATE_BATCH
-  /** Test hook: runs after each committed batch of states that left more to delete. */
   #afterStateBatch: (() => Promise<void>) | null = null
 
   constructor(
@@ -154,16 +119,10 @@ export class AnnouncementManager {
     this.#warned = new OnceLog(AUDIENCE_WARNINGS_KEPT, () => host.now())
   }
 
-  /**
-   * Plugs in what tells the open pages (`null` takes it out).
-   *
-   * @internal
-   */
   useAnnouncer(announcer: AnnouncementAnnouncer | null): void {
     this.#announcer = announcer
   }
 
-  /** @internal */
   [INBOX_TEST_HOOKS]() {
     return {
       setAfterPruneChoice: (hook: (() => Promise<void>) | null) => {
@@ -178,45 +137,29 @@ export class AnnouncementManager {
     }
   }
 
-  /**
-   * The manager's clock (`testing.setClock`), for `inbox:announce --expires 7d`.
-   *
-   * @internal
-   */
   now(): Date {
     return new Date(this.host.now())
   }
 
-  /** Whether announcements are on (`announcements` in the config). */
   get enabled(): boolean {
     return this.config.announcements !== null
   }
 
   /**
-   * Stores an announcement for everyone, a tenant (`tenantId`) or an audience
-   * of the config (`audience: ['role', 'admin']`), and tells the open pages
-   * once it is committed (in the message's `useTransaction()`, if any).
+   * Stores an announcement for everyone, a tenant (`tenantId`) or an audience of the config
+   * (`audience: ['role', 'admin']`), and tells the open pages once it is committed.
    *
-   * The message takes `body`, `icon`, `image`, `url`, `toRoute`, actions
-   * without a result, `category` and `with`; any other builder throws
-   * `E_INBOX_INVALID_MESSAGE` naming it. So does an `expiresAt` that is not
-   * a valid `Date` strictly after now (the manager's clock) and within the
-   * year 9999, an audience parameter with a `,` or an audience longer
-   * than 255 characters; an
-   * audience that is not in `announcements.audiences` throws
-   * `E_INBOX_UNKNOWN_AUDIENCE`; a key or category over 255 characters or a
-   * tenant over 100, `E_INBOX_FIELD_TOO_LONG`.
+   * The message takes `body`, `icon`, `image`, `url`, `toRoute`, actions without a result,
+   * `category` and `with`; any other builder throws `E_INBOX_INVALID_MESSAGE`, as does an invalid
+   * `expiresAt` (it must be after now and within the year 9999) or audience parameter. An audience
+   * not in `announcements.audiences` throws `E_INBOX_UNKNOWN_AUDIENCE`; a field over its column
+   * width, `E_INBOX_FIELD_TOO_LONG`.
    *
-   * `key` makes it idempotent: publishing a key again answers the stored
-   * announcement, written and announced once. A key is global, across
-   * tenants: publishing one already used by an announcement of another
-   * tenant (or of every tenant, or the other way round) throws
-   * `E_INBOX_INVALID_MESSAGE` instead of answering that other tenant's
-   * announcement. Name keys per tenant (`tos-2027:${tenant}`) to publish
-   * one per tenant. A key held by an announcement this publish cannot read
-   * yet (another publish of the key committed after the snapshot of the
-   * app's transaction) throws `E_INBOX_ANNOUNCEMENT_KEY_BUSY`, having
-   * written nothing: publish again, in a new transaction.
+   * `key` makes it idempotent: publishing a key again answers the stored announcement. A key is
+   * global across tenants: reusing one of another tenant's announcement throws
+   * `E_INBOX_INVALID_MESSAGE`, so name keys per tenant. A key held by an announcement this publish
+   * cannot read yet (committed after the app's transaction snapshot) throws
+   * `E_INBOX_ANNOUNCEMENT_KEY_BUSY`, having written nothing: publish again in a new transaction.
    */
   async publish(
     message: InboxMessage,
@@ -228,8 +171,6 @@ export class AnnouncementManager {
     const audience = formatAudience(options.audience, settings.audiences)
     const tenantId = tenantOf(options.tenantId)
     const key = options.key ?? null
-    // An empty key (an optional form field posted as '') would make every
-    // later publish with it answer the first one (Final review A, m-4).
     if (key !== null && (typeof key !== 'string' || key.trim() === '')) {
       throw new E_INBOX_INVALID_MESSAGE([
         'announcement key: must be a non-blank string (leave it out to publish without one)',
@@ -261,11 +202,9 @@ export class AnnouncementManager {
       await client.table(table).insert(row)
       stored = await this.#query(client).where('id', id).firstOrFail()
     } else {
-      // Two publishes of one key racing settle on the unique index: the
-      // loser inserts nothing and reads the winner's row. In the app's
-      // transaction the read locks it: a plain read there sees the
-      // transaction's snapshot (MySQL's REPEATABLE READ takes it at its
-      // first read), which may predate the winner's commit.
+      // Two publishes of one key racing settle on the unique index: the loser reads the winner's
+      // row. In the app's transaction the read locks it, since a plain read sees a snapshot that
+      // may predate the winner's commit.
       await client.knexQuery().table(table).insert(row).onConflict(['unique_key']).ignore()
       const byKey = this.#query(client).where('unique_key', key)
       if (trx !== null && !isSqlite(client)) byKey.forShare()
@@ -281,24 +220,13 @@ export class AnnouncementManager {
         }
         return found
       }
-      // The row just written: no need to read it again.
       stored = found
     }
     await this.#announceAfter(trx, { event: 'announcement', id, action: 'published' }, [tenantId])
     return stored
   }
 
-  /**
-   * Edits an announcement, found by its id or its key: with a message, its
-   * content and category; each option given replaces the announcement's
-   * (`audience`, `tenantId`, `expiresAt`; `null` clears one), and an option
-   * left out or `undefined` keeps it. The id and each person's state are
-   * kept (an edit does not come back unread, decision 9); `updated_at`
-   * moves. Checked as `publish()` checks. `null` when no announcement has
-   * that id or key.
-   * The open pages are told once committed, in the tenant it showed in and
-   * the one it shows in now.
-   */
+  /** Edits an announcement, found by its id or key: with a message, its content and category. Each option given replaces the announcement's (`null` clears one); an option left out or `undefined` keeps it. The id and each person's state are kept. Checked as `publish()` checks. `null` when none is found. The open pages are told once committed. */
   async update(
     idOrKey: string,
     message: InboxMessage | null,
@@ -311,10 +239,8 @@ export class AnnouncementManager {
       this.#checkMessage('update', message)
       checkFieldLengths({ category: message.getCategory() })
     }
-    // `undefined` keeps the stored value, as a key left out does: an
-    // optional form field passed through must never clear the audience,
-    // tenant or end, which would show the announcement to more people or
-    // for longer. Only `null` clears one.
+    // `undefined` keeps the stored value: an optional form field passed through must never clear
+    // the audience, tenant or end. Only `null` clears one.
     if (options.audience !== undefined) {
       patch.audience = formatAudience(options.audience, settings.audiences)
     }
@@ -334,7 +260,6 @@ export class AnnouncementManager {
       patch.expires_at = expiresAt === null ? null : expiresAt.getTime()
     }
     patch.updated_at = sqlDateTime(client, now)
-    // Withdrawn meanwhile (even halfway, Final re-review I-1): nothing is edited.
     await client
       .from(this.config.announcementsTable)
       .where('id', found.id)
@@ -353,40 +278,27 @@ export class AnnouncementManager {
   }
 
   /**
-   * Withdraws an announcement, found by its id or its key, from everyone:
-   * each person's state, then the announcement (no reliance on the
-   * foreign key's cascade, which SQLite applies only with its pragma).
-   * `false` when no announcement has that id or key.
+   * Withdraws an announcement, found by its id or key, from everyone: each person's state, then the
+   * announcement. `false` when none is found.
    *
-   * The first transaction locks the row and ends it before any state goes
-   * (`#end`: its end is now, by the manager's clock, its key is freed and
-   * it is marked withdrawn), and the open pages are told once that
-   * commits: from then on no read shows it, `find()` and `update()` do not
-   * find it and its key publishes anew (Final re-review I-1). Then the
-   * states go in transactions of at most `STATE_BATCH`, each locking the
-   * row first, and the row in the last one (Final review A, m-5): no lock
-   * is held through one unbounded delete, and a person whose state already
-   * went does not see it come back unread. A withdrawal that stops midway
-   * is finished by the next `prune()`, which deletes ended announcements.
-   * An announcement withdrawn by someone else meanwhile ends gone all the
-   * same; this call then answers `false`.
+   * The first transaction locks the row and ends it (`#end`), and the open pages are told once that
+   * commits: from then on no read shows it and its key publishes anew. The states then go in
+   * transactions of at most `STATE_BATCH`, so no lock is held through one unbounded delete. A
+   * withdrawal that stops midway is finished by the next `prune()`.
    */
   async withdraw(idOrKey: string): Promise<boolean> {
     this.#settings()
     const write = this.db.connection(undefined, { mode: 'write' })
-    // Found first without a lock, then locked by its id in each
-    // transaction: on MySQL a locking read that finds nothing (an id that
-    // is a key, a key that is not there) locks the gap, which would hold
-    // every publish up meanwhile.
+    // Found first without a lock, then locked by id in each transaction: on MySQL a locking read
+    // that finds nothing locks the gap and would hold every publish up.
     const seen = await this.#lookup(write, idOrKey)
     if (seen === null) return false
     const batch = this.#stateBatch
     let ended = false
     for (;;) {
       const step = await write.transaction(async (trx) => {
-        // Locked before anything is deleted: a person's action holding the
-        // row (shared) is waited for, and its state removed below; one that
-        // comes later waits, then finds it ended and writes nothing.
+        // Locked before anything is deleted: a person's action holding the row is waited for, and
+        // one that comes later finds it ended.
         const found = isSqlite(trx)
           ? await this.#query(trx).where('id', seen.id).first()
           : await this.#query(trx).where('id', seen.id).forUpdate().first()
@@ -402,7 +314,6 @@ export class AnnouncementManager {
         if (!isSqlite(trx)) keys.forUpdate()
         const rows = (await keys) as Array<Record<string, unknown>>
         await deleteStates(trx, this.config.announcementStatesTable, rows)
-        // A full batch: more may be left, for the next transaction.
         if (rows.length === batch) return { done: false, ended: ends, tenantId: found.tenantId }
         await trx.from(this.config.announcementsTable).where('id', found.id).delete()
         return { done: true, ended: ends, tenantId: found.tenantId }
@@ -419,13 +330,7 @@ export class AnnouncementManager {
     return ended
   }
 
-  /**
-   * Ends the announcements `ids` (locked by the caller) before their states
-   * go, so that no read shows one from this commit on (Final re-review
-   * I-1): an end that is now (by the manager's clock) unless it ended
-   * already, the key freed, and the type `withdrawn`, which `find()`,
-   * `update()` and `withdraw()` pass over.
-   */
+  /** Ends the announcements `ids` (locked by the caller) before their states go, so no read shows one from this commit on: an end that is now unless it ended already, the key freed, and the type `withdrawn`, which `find()`, `update()` and `withdraw()` pass over. */
   async #end(trx: QueryClientContract, ids: string[]): Promise<void> {
     const now = this.host.now()
     const table = this.config.announcementsTable
@@ -438,28 +343,16 @@ export class AnnouncementManager {
   }
 
   /**
-   * Deletes the announcements that ended (`expiresAt` reached) and those
-   * published more than `days` ago (by default `pruneAfterDays`; a
-   * positive number, else a `RangeError`), read or not, each with every
-   * person's state (decision 5), and answers how many announcements went.
-   * `inbox:prune` calls it. The states go first, by the announcement's id,
-   * never through the foreign key's cascade (SQLite applies it only with
-   * its pragma). The rows are chosen without a lock; then each transaction
-   * reads which of them are still there, locks those by their id
-   * (`FOR UPDATE`; on MySQL a locking read of a missing id would lock the
-   * gap) and checks them again before it deletes, as `withdraw()` does: a
-   * person's action holding one is waited for (on MySQL, deleting its
-   * states first would deadlock with it), and one edited back to life
-   * meanwhile is kept. Each transaction deletes at most `STATE_BATCH`
-   * states, and the rows only once none is left, so no lock is held
-   * through one unbounded delete; the first ends the chosen rows (`#end`)
-   * before any state goes, so one still live shows to nobody meanwhile and
-   * a prune that stops midway leaves them ended for the next. An announcement edited back to life
-   * between two batches of its own states keeps the states not deleted
-   * yet. On SQLite, states whose announcement is already gone go too
-   * (left without the pragma by a delete made by hand); elsewhere the
-   * foreign key makes them impossible, and nothing looks for them. 0
-   * without a query while announcements are off.
+   * Deletes the announcements that ended and those published more than `days` ago (default
+   * `pruneAfterDays`), each with every person's state, and answers how many went. `inbox:prune`
+   * calls it.
+   *
+   * The rows are chosen without a lock; each transaction then locks those still there by id (on
+   * MySQL a locking read of a missing id would lock the gap), checks them again, and deletes at
+   * most `STATE_BATCH` states, the rows only once none is left. The first transaction ends the
+   * chosen rows (`#end`), so one still live shows to nobody meanwhile and a prune that stops midway
+   * leaves them ended. One edited back to life meanwhile is kept. On SQLite, states whose
+   * announcement is gone go too. 0 without a query while announcements are off.
    */
   async prune(days: number = this.config.pruneAfterDays): Promise<number> {
     const now = this.host.now()
@@ -475,7 +368,6 @@ export class AnnouncementManager {
           .where((e) => e.whereNotNull('expires_at').where('expires_at', '<=', now))
           .orWhere('created_at', '<', cutoff)
       ) as Q
-    // A plain read takes no lock: the scan of a small table holds nothing up.
     const idsOf = (rows: Array<Record<string, unknown>>, column = 'id') =>
       rows.map((row) => String(row[column]))
     const chosen = idsOf(await due(write.from(table).select('id') as AnnouncementQuery))
@@ -489,7 +381,6 @@ export class AnnouncementManager {
       while (pending.length > 0) {
         const step = await write.transaction(async (trx) => {
           const sqlite = isSqlite(trx)
-          // Those still there, then locked by their id alone (m-2).
           const there = sqlite
             ? pending
             : idsOf(await trx.from(table).whereIn('id', pending).select('id'))
@@ -498,18 +389,13 @@ export class AnnouncementManager {
           if (!sqlite) lock.orderBy('id').forUpdate()
           const locked = idsOf(await lock)
           if (locked.length === 0) return { left: [], gone: 0 }
-          // Ended before any state goes: an over-age one still live would
-          // otherwise show again, unread, to each person whose state went
-          // (Final re-review I-1).
+          // Ended before any state goes: a live over-age one would otherwise show again, unread, to
+          // people whose state went.
           if (!ended) await this.#end(trx, locked)
-          // At most `batch` states, in the order of their key; a locking
-          // read on MySQL and Postgres, which sees the state an action
-          // committed while prune waited for its lock. Under MySQL's
-          // REPEATABLE READ this read scans a range of the key and takes
-          // next-key locks, the record after the range included (Final
-          // review A, m-6): short, and only after the announcement rows are
-          // held, so an action on them is already waiting. The delete that
-          // follows names each key.
+          // At most `batch` states in key order, read with a lock on MySQL and Postgres so it sees
+          // a state an action committed while prune waited. Under REPEATABLE READ the scan takes
+          // next-key locks, short and only after the announcement rows are held. The delete names
+          // each key.
           const keys = trx
             .from(states)
             .whereIn('announcement_id', locked)
@@ -519,7 +405,6 @@ export class AnnouncementManager {
           if (!sqlite) keys.forUpdate()
           const found = (await keys) as Array<Record<string, unknown>>
           await deleteStates(trx, states, found)
-          // A full batch: more may be left, for the next transaction.
           if (found.length === batch) return { left: locked, gone: 0 }
           await trx.from(table).whereIn('id', locked).delete()
           return { left: [], gone: locked.length }
@@ -531,9 +416,8 @@ export class AnnouncementManager {
       }
     }
 
-    // States whose announcement is gone: left on SQLite without the
-    // cascade by a delete made by hand or by an older release. Postgres
-    // and MySQL keep the foreign key: no scan of every state there (m-3).
+    // States whose announcement is gone (SQLite, no cascade). Postgres and MySQL keep the foreign
+    // key: no scan there.
     if (!isSqlite(write)) return removed
     const orphans = idsOf(
       await write
@@ -552,13 +436,7 @@ export class AnnouncementManager {
     return removed
   }
 
-  /**
-   * Forgets the person's state of every announcement (read, archived,
-   * removed...), in every tenant, since the state is per person (decision
-   * 3), and answers how many rows went: what an app calls when it deletes
-   * an account. The announcements stay. 0 without a query while
-   * announcements are off.
-   */
+  /** Forgets the person's state of every announcement, in every tenant, and answers how many rows went. For account deletion. The announcements stay. */
   async forgetOwner(target: NotifiableRef): Promise<number> {
     if (this.config.announcements === null) return 0
     const deleted: unknown = await this.db
@@ -569,29 +447,13 @@ export class AnnouncementManager {
     return Number(Array.isArray(deleted) ? deleted[0] : deleted)
   }
 
-  /**
-   * An announcement by its id, else by its key; `null` when there is none
-   * or it is being withdrawn (`#end`), and while announcements are off
-   * (without a query).
-   */
+  /** An announcement by its id, else by its key; `null` when there is none or it is being withdrawn. */
   async find(idOrKey: string): Promise<InboxAnnouncement | null> {
     if (this.config.announcements === null) return null
     return this.#lookup(this.db.connection(), idOrKey)
   }
 
-  /**
-   * What one read of `target` needs to tell which announcements it sees
-   * (decision 19), built once per read entry point and passed on to the
-   * list, the counts and the revision of that read. One query: the
-   * distinct audiences and categories of the live announcements of the
-   * tenant read (`whereLive`). None: `null`, and no announcement branch in
-   * the reads that follow. Otherwise each distinct audience's predicate is
-   * called once (`evaluateAudiences`, which fails closed), and the
-   * preferences are read once when a live announcement has a category the
-   * person could switch off for the inbox (a read that fails is logged and
-   * hides nothing, as preferences fail open). `null` without a query while
-   * announcements are off. `client` is the read's (a transaction, say).
-   */
+  /** What one read of `target` needs to tell which announcements it sees, built once per read and passed on to the list, counts and revision. `null` when no live announcement is in the tenant read. Each distinct audience's predicate is called once (`evaluateAudiences`, which fails closed); preferences are read once when a live announcement has a category the person could switch off (a failed read is logged and hides nothing). `null` while announcements are off. */
   async scopeFor(
     target: NotifiableRef,
     client?: QueryClientContract
@@ -636,24 +498,15 @@ export class AnnouncementManager {
     }
   }
 
-  /**
-   * `scopeFor()` for an action that then writes (the routes, `mark`,
-   * `markAll`): read on the primary, so an announcement published a moment
-   * ago is not a 404 behind a replica that has not caught up (Task 3
-   * review m-9). A read that fails (the tables not migrated, an outage) is
-   * logged, once an hour, with the owner and the error code, and answers
-   * `null`: the action goes on for the notifications, and an announcement
-   * id is then not found (fail closed), never a failed action on a
-   * notification (m-8). `null` without a query while announcements are off.
-   */
+  /** `scopeFor()` for an action that then writes: read on the primary, so an announcement published a moment ago is not a 404 behind a lagging replica. A read that fails is logged once an hour and answers `null`: the action goes on for notifications, and an announcement id is not found (fail closed). */
   async scopeForAction(target: NotifiableRef): Promise<AnnouncementScope | null> {
     const { scope } = await this.actionScope(target)
     return scope
   }
 
   /**
-   * `scopeForAction()`, with whether its read failed: an id that is not a
-   * notification is then not known to be gone (Final re-review m-5).
+   * `scopeForAction()`, with whether its read failed: an id that is not a notification is then not
+   * known to be gone.
    *
    * @internal
    */
@@ -683,13 +536,9 @@ export class AnnouncementManager {
   }
 
   /**
-   * Whether `id` is an announcement of the scope's tenant whose audience
-   * failed to answer in that read (`scope.unsure`): hidden, but not known
-   * to be for someone else, so an action on it is not a 404 (Final
-   * re-review m-5). The other filters of what the person sees still apply
-   * (live, not removed by them, no category switched off): an ended,
-   * withdrawn or removed one is a definite "no" (Final re-review 2, m-2).
-   * `false` without a query when every audience answered.
+   * Whether `id` is an announcement of the scope's tenant whose audience failed to answer in that
+   * read: hidden, but not known to be for someone else, so an action on it is not a 404. Other
+   * filters still apply.
    *
    * @internal
    */
@@ -707,21 +556,12 @@ export class AnnouncementManager {
     return row !== null && row !== undefined
   }
 
-  /**
-   * The primary's client, for the lookups of an action.
-   *
-   * @internal
-   */
+  /** @internal */
   writeClient(): QueryClientContract {
     return this.db.connection(undefined, { mode: 'write' })
   }
 
-  /**
-   * The announcement `id` as `target` sees it, with its state; `null` when
-   * it does not see it (not there, expired, another tenant, outside its
-   * audience, a category switched off, removed for it), and without a
-   * query when `scope` is `null` (nothing live, or announcements off).
-   */
+  /** The announcement `id` as `target` sees it, with its state, or `null`. No query when `scope` is `null`. */
   async findVisible(
     target: NotifiableRef,
     id: string,
@@ -729,7 +569,6 @@ export class AnnouncementManager {
     client?: QueryClientContract
   ): Promise<AnnouncementRow | null> {
     if (scope === null || this.config.announcements === null) return null
-    // A scope built for someone else sees nothing (fail closed).
     if (!scopeFits(scope, target)) return null
     const reader = client ?? this.db.connection()
     const row = await visibleAnnouncements(reader, this.#tables(), target, scope)
@@ -738,10 +577,7 @@ export class AnnouncementManager {
     return row ? toAnnouncementRow(reader, row) : null
   }
 
-  /**
-   * Every announcement `target` sees now, newest first, with its state:
-   * what the testing helpers read. Empty while announcements are off.
-   */
+  /** Every announcement `target` sees now, newest first. What the testing helpers read. */
   async visibleTo(target: NotifiableRef): Promise<AnnouncementRow[]> {
     const scope = await this.scopeFor(target)
     if (scope === null) return []
@@ -760,12 +596,7 @@ export class AnnouncementManager {
     }
   }
 
-  /**
-   * The categories among `categories` that `target` switched off for the
-   * inbox in its tenant (decision 7): none without preferences, or for a
-   * category that is locked, not in the table or does not offer the
-   * inbox; one read of the preferences otherwise.
-   */
+  /** The categories among `categories` that `target` switched off for the inbox: none without preferences, or for a locked category. */
   async #switchedOff(
     client: QueryClientContract,
     target: NotifiableRef,
@@ -802,7 +633,6 @@ export class AnnouncementManager {
       .map(({ category }) => category)
   }
 
-  /** The config's block, or `E_INBOX_ANNOUNCEMENTS_OFF` while announcements are off. */
   #settings(): ResolvedInboxAnnouncements {
     if (this.config.announcements === null) throw new E_INBOX_ANNOUNCEMENTS_OFF()
     return this.config.announcements
@@ -827,27 +657,21 @@ export class AnnouncementManager {
     return (await query('id')) ?? query('unique_key')
   }
 
-  /** `#announce`, once `trx` (if any) and its outermost transaction committed; nothing on a rollback. */
   async #announceAfter(
     trx: TransactionClientContract | null,
     message: AnnouncementMessage,
     tenants: Array<string | null>
   ): Promise<void> {
     if (trx === null) return this.#announce(message, tenants)
-    // A savepoint's release is no commit: the pages would fetch it before
-    // the outer transaction commits, get a 404 and drop it for good. Told
-    // once the outermost one committed; nothing on any rollback.
+    // A savepoint's release is no commit: pages would fetch it before the outer transaction
+    // commits, get a 404 and drop it. Told once the outermost one committed.
     trx.after('commit', () => {
       if (!isNested(trx)) return this.#announce(message, tenants)
       afterOutermostCommit(trx, () => void this.#announce(message, tenants))
     })
   }
 
-  /**
-   * Calls the announcer once for each distinct tenant. A failing announcer
-   * is logged (identifiers only) and never fails the write, which is
-   * committed already.
-   */
+  /** Calls the announcer once per distinct tenant. A failing announcer is logged (identifiers only) and never fails the write. */
   async #announce(message: AnnouncementMessage, tenants: Array<string | null>): Promise<void> {
     const announcer = this.#announcer
     if (announcer === null) return
@@ -872,15 +696,10 @@ export class AnnouncementManager {
   }
 }
 
-/** The options `publish()` takes; `update()` takes the same but `key`. */
 const PUBLISH_OPTIONS = ['audience', 'tenantId', 'expiresAt', 'key']
 const UPDATE_OPTIONS = ['audience', 'tenantId', 'expiresAt']
 
-/**
- * Refuses an option `method` does not know, naming it (Final re-review
- * m-4): a leftover `tenant:` spread from a form or written in JavaScript
- * was ignored, which published to every tenant.
- */
+/** Refuses an option `method` does not know: a leftover `tenant:` spread from a form was ignored, which published to every tenant. */
 function checkOptions(method: 'publish' | 'update', options: object, known: string[]): void {
   const unknown = Object.keys(options ?? {}).find((name) => !known.includes(name))
   if (unknown === undefined) return
@@ -890,7 +709,6 @@ function checkOptions(method: 'publish' | 'update', options: object, known: stri
   ])
 }
 
-/** The stored tenant: `null` for every tenant; refuses `''`, a bad type and over 100 characters. */
 function tenantOf(tenant: AnnouncementOptions['tenantId']): string | null {
   if (tenant === null || tenant === undefined) return null
   if (typeof tenant === 'number' && !Number.isFinite(tenant)) {
@@ -911,7 +729,6 @@ function tenantOf(tenant: AnnouncementOptions['tenantId']): string | null {
   return value
 }
 
-/** The end of an announcement: a valid `Date` strictly after `now`; `null` without one. */
 function expiryOf(expiresAt: Date | null | undefined, now: Date): Date | null {
   if (expiresAt === null || expiresAt === undefined) return null
   if (!(expiresAt instanceof Date) || Number.isNaN(expiresAt.getTime())) {
@@ -922,10 +739,8 @@ function expiryOf(expiresAt: Date | null | undefined, now: Date): Date | null {
       'announcement expiresAt: must be after now (an end that is now is already gone)',
     ])
   }
-  // A documented rule kept from when the column was a DATETIME (m-10):
-  // `expires_at` is now a BIGINT of epoch ms, which holds far later
-  // instants, but the year 9999 stays the latest end, in local and UTC
-  // time, so that the documentation's rule and every release agree.
+  // `expires_at` is a BIGINT, which holds later instants, but the year 9999 stays the latest end,
+  // as documented.
   if (expiresAt.getFullYear() > 9999 || expiresAt.getUTCFullYear() > 9999) {
     throw new E_INBOX_INVALID_MESSAGE([
       'announcement expiresAt: must be within the year 9999 (no end at all: leave it out)',
@@ -934,10 +749,6 @@ function expiryOf(expiresAt: Date | null | undefined, now: Date): Date | null {
   return expiresAt
 }
 
-/**
- * Deletes the states `found` (announcement id, notifiable type and id), by
- * their key: one statement per announcement and type.
- */
 async function deleteStates(
   trx: QueryClientContract,
   table: string,

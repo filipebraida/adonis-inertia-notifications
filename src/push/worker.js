@@ -7,17 +7,12 @@
 // link on a click. Plain JavaScript, no imports: the browser runs this file
 // as it is.
 
-/** Asks a window of the app to visit a link with Inertia; the page answers on the port. */
 const VISIT_MESSAGE = 'adonis-inertia-notifications:visit'
 
-/** Tells every window of the app the tag (and item) of a push that shows: a page that shows its toast closes it. */
+/** Tells every window the tag and item of a push that shows, so a page that showed the toast closes it. */
 const SHOWN_MESSAGE = 'adonis-inertia-notifications:shown'
 
-/**
- * Milliseconds a window may take to answer the visit message before a new
- * window opens instead. Firefox only lets a worker open a window within
- * about a second of the click, so the wait leaves room for it.
- */
+/** Milliseconds a window may take to answer the visit message before a new window opens. Firefox only lets a worker open a window within about a second of the click. */
 const VISIT_TIMEOUT = 500
 
 self.addEventListener('install', (event) => {
@@ -28,26 +23,16 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim())
 })
 
-/**
- * The title of a push that cannot be read or shown as sent: the last
- * resort, so a push never shows nothing. The site's hostname: it needs no
- * language (the worker cannot reach the app's translations) and tells the
- * user which site it is.
- */
+/** The title of a push that cannot be read: the site's hostname, since the worker cannot reach the app's translations. */
 const fallbackTitle = () => self.location.hostname
 
-/** The tag of the last resort, so repeated unreadable pushes replace each other rather than pile up. */
 const FALLBACK_TAG = 'adonis-inertia-notifications:fallback'
 
 const text = (value) => (typeof value === 'string' ? value : undefined)
 
 const isObject = (value) => value !== null && typeof value === 'object'
 
-/**
- * The notification of a push (Declarative Web Push JSON), or `null` when it
- * cannot be read: not JSON, no `notification` object. Its text, if any,
- * becomes the body of the fallback.
- */
+/** The notification of a push, or `null` when it cannot be read. Plain text becomes the body of the fallback. */
 const parse = (data) => {
   if (!data) return { notification: null }
   try {
@@ -65,16 +50,11 @@ const parse = (data) => {
   }
 }
 
-/** The windows of the app, also those this worker does not control (which is all of them: its scope holds no page); none when the lookup fails. */
+/** The windows of the app, also those this worker does not control; none when the lookup fails. */
 const windows = () =>
   self.clients.matchAll({ type: 'window', includeUncontrolled: true }).catch(() => [])
 
-/**
- * The notification, or the fallback one when the browser refuses it (an
- * option it rejects, such as an icon). The fallback keeps the push's tag
- * and data, so it still replaces the thread's push and closes with its
- * item; refused again, it shows under the fixed tag alone.
- */
+/** Shows the notification, or a fallback when the browser refuses it (an icon it rejects, say). The fallback keeps the tag and data so it still replaces the thread's push. */
 const show = async (title, options) => {
   try {
     await self.registration.showNotification(title, options)
@@ -92,12 +72,10 @@ const show = async (title, options) => {
   }
 }
 
-// Always shows a notification: a browser limits or revokes a subscription
-// whose pushes show nothing (Chrome shows its own "This site has been
-// updated in the background" instead). Each step is guarded so a failing one
-// still ends with something shown. While the user looks at a window of the
-// app, which shows the toast, it arrives silently. Once it shows, every
-// window hears of it, so a page that showed the toast first closes it.
+// Always shows a notification: a browser limits or revokes a subscription whose pushes show
+// nothing. Each step is guarded so a failing one still shows something. It arrives silently while
+// the user looks at a window of the app, which shows the toast; every window hears of the shown
+// push so a toast can close.
 self.addEventListener('push', (event) => {
   event.waitUntil(
     (async () => {
@@ -109,7 +87,6 @@ self.addEventListener('push', (event) => {
         return
       }
       const tag = text(notification.tag)
-      // The test push (`inbox:push:test`) carries no item.
       const id = text(isObject(notification.data) ? notification.data.id : undefined)
       await show(text(notification.title) ?? fallbackTitle(), {
         body: text(notification.body),
@@ -132,12 +109,7 @@ self.addEventListener('push', (event) => {
   )
 })
 
-/**
- * The link to open: the notification's when it is of this worker's origin
- * and carries no user name or password (the payload is the server's,
- * encrypted to this device, but it is treated defensively all the same),
- * else the app's root.
- */
+/** The link to open: the notification's when it is of this origin and has no credentials, else the app's root. */
 const linkOf = (value) => {
   const root = new URL('/', self.location.origin).href
   if (typeof value !== 'string') return root
@@ -150,7 +122,6 @@ const linkOf = (value) => {
   }
 }
 
-/** Asks a window to visit the link with Inertia; resolves whether it answered in time. */
 const visitIn = (client, url, id) =>
   new Promise((resolve) => {
     const channel = new MessageChannel()
@@ -164,10 +135,8 @@ const visitIn = (client, url, id) =>
     client.postMessage({ type: VISIT_MESSAGE, url, id }, [channel.port2])
   })
 
-// Opens the notification's link (the package's `open` route, which marks the
-// item read and redirects to it) in a window of the app: the focused one,
-// else a visible one, else any. A window whose page does not answer (a page
-// without the package) leaves it to a new window.
+// Opens the notification's link (the package's `open` route) in the focused window, else a visible
+// one, else any. A window that does not answer leaves it to a new window.
 self.addEventListener('notificationclick', (event) => {
   event.notification.close()
   const data = isObject(event.notification.data) ? event.notification.data : {}

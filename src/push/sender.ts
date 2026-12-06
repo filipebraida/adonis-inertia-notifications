@@ -12,68 +12,46 @@ import { PushSubscription } from './models/push_subscription.js'
 import { pushTopic } from './payload.js'
 import { vapidHeader } from './vapid.js'
 
-/** How long a push service may take to answer, in ms. */
 export const PUSH_TIMEOUT_MS = 10_000
 
-/** The answers of a push service for a subscription that no longer exists. */
 const GONE = new Set([404, 410])
 
-/** The longest reason kept from a push service's answer. */
 const MAX_REASON = 200
 
-/**
- * The most bytes read of a refused push's answer body, for its reason: the
- * rest is cancelled, however long (or endless) the body is.
- */
+/** The most bytes read of a refused push's answer body, for its reason; the rest is cancelled. */
 export const MAX_REASON_BYTES = 4096
 
-/** The reason of a device skipped for another VAPID public key. */
 const OTHER_KEY = 'the browser subscribed with another VAPID public key'
 
-/** A part of an endpoint this long is taken for a token and kept out of the logs. */
 const TOKEN_LENGTH = 16
 
 /** What happened to the push of one device. */
 export type PushResult = {
-  /** The device's id. */
   subscription: string
-  /** The push service's status; `null` when no request was made or none answered. */
   status: number | null
-  /** Whether the push service accepted the push (a 2xx). */
   delivered: boolean
-  /** Whether the device was removed (expired, or gone at its push service). */
   removed: boolean
-  /**
-   * Whether the sender kept the device and sent it nothing, by its own
-   * rule: its endpoint's host is no longer on `push.hosts`, it subscribed
-   * with another VAPID key, or it has no base for the link.
-   */
+  /** Whether the sender kept the device and sent it nothing: its host is no longer on `push.hosts`, it subscribed with another VAPID key, or it has no base for the link. */
   skipped: boolean
-  /** Why it was not delivered, as the push service or the sender says it; `null` when delivered. */
   reason: string | null
 }
 
-/** The payload of a push: one for every device, or one per base url (`push.url`, else the device's origin). */
 export type PushPayloadSource = PushPayload | ((base: string) => PushPayload)
 
 type Fetch = (url: string, init: RequestInit) => Promise<Response>
 
 /**
- * Sends a push to every device of a person, encrypted for each browser
- * (RFC 8291) and signed with the app's VAPID keys (RFC 8292), one request
- * per device, all at once, each with a deadline of {@link PUSH_TIMEOUT_MS}.
+ * Sends a push to every device of a person, encrypted for each browser (RFC 8291) and signed with
+ * the VAPID keys (RFC 8292), one request per device, each with a deadline of {@link
+ * PUSH_TIMEOUT_MS}.
  *
- * - An expired subscription is removed without a request; one the push
- *   service answers 404 or 410 for is removed.
- * - One whose endpoint `push.hosts` no longer allows (checked again with
- *   the subscribe route's own function), made with another VAPID public
- *   key, or with no base for its link, is skipped and kept.
- * - Any other answer, a network error or a timeout is logged with the
- *   device's id and the push service's reason, and the device kept.
+ * - An expired subscription, or one the push service answers 404 or 410 for, is removed.
+ * - A device whose endpoint `push.hosts` no longer allows, made with another VAPID key, or with no
+ *   base for its link, is skipped and kept.
+ * - Any other failure is logged with the device's id and the reason, and the device kept.
  *
- * Only the stored endpoint is called, and a redirect is never followed.
- * Logs carry the device's id and the status, never the endpoint (a bearer
- * secret), the browser's keys or the VAPID token.
+ * Only the stored endpoint is called, and a redirect is never followed. Logs never carry the
+ * endpoint (a bearer secret), keys or the VAPID token.
  */
 export class PushSender {
   #fetch: Fetch = (url, init) => fetch(url, init)
@@ -97,9 +75,8 @@ export class PushSender {
   }
 
   /**
-   * `fakePush()` of `./testing`: each push that would be sent to a device
-   * (every check passed and its body encrypted) is handed to `record` and
-   * counts as accepted (201), instead of the request. `null` sends again.
+   * `fakePush()` of `./testing`: each push that passed every check is handed to `record` and counts
+   * as accepted (201) instead of being sent.
    *
    * @internal
    */
@@ -107,12 +84,7 @@ export class PushSender {
     this.#record = record
   }
 
-  /**
-   * Sends `payload` to every device of the target's person (read now, by
-   * owner type and id, in no tenant). No result without push or a device.
-   * `source` (what the payload was built from) is only handed to the
-   * recorder of `fakePush()`.
-   */
+  /** Sends `payload` to every device of the target's person. No result without push or a device. `source` is only handed to the recorder of `fakePush()`. */
   send(
     target: NotifiableRef,
     payload: PushPayloadSource,
@@ -121,11 +93,7 @@ export class PushSender {
     return this.sendBuilt(target, async () => payload, source)
   }
 
-  /**
-   * `send`, with the payload built only once the person's devices are
-   * read and there is at least one: what it needs (the reader's language)
-   * is not asked for a person without a device.
-   */
+  /** `send`, with the payload built only once the person has a device. */
   async sendBuilt(
     target: NotifiableRef,
     build: () => Promise<PushPayloadSource>,
@@ -141,7 +109,7 @@ export class PushSender {
     const results = await Promise.all(
       devices.map((device) => this.#sendTo(push, device, payload, source))
     )
-    // A key rotation must not stop the pushes silently: one line per send.
+    // A key rotation must not stop pushes silently: one line per send.
     const rotated = results.filter((one) => one.reason === OTHER_KEY)
     if (rotated.length > 0) {
       this.logger?.warn(
@@ -177,8 +145,8 @@ export class PushSender {
         this.#warn(device, null, problem, 'a push was not sent: its endpoint is not allowed')
         return result({ skipped: true, reason: problem })
       }
-      // The stored key read as the config's is (a device stored before the
-      // config key was resolved holds it as written: padded, standard).
+      // A device stored before the config key was normalized holds it as written (padded, standard
+      // base64).
       if ((normalizedP256dh(device.vapidPublicKey) ?? device.vapidPublicKey) !== push.publicKey) {
         return result({ skipped: true, reason: OTHER_KEY })
       }
@@ -236,7 +204,6 @@ export class PushSender {
     }
   }
 
-  /** Removes one device, by id and owner. */
   async #remove(device: PushSubscription) {
     await this.db
       .connection()
@@ -255,12 +222,7 @@ export class PushSender {
   }
 }
 
-/**
- * The reason a push service gave: Apple's JSON `reason`, Mozilla's
- * `message`, Google's `error.message`, else the text itself (cut to
- * {@link MAX_REASON} characters), never with the endpoint in it. At most
- * {@link MAX_REASON_BYTES} of the body are read; the rest is cancelled.
- */
+/** The reason a push service gave (Apple's `reason`, Mozilla's `message`, Google's `error.message`, else the text, cut), never with the endpoint in it. */
 async function reasonOf(response: Response, endpoint: string): Promise<string | null> {
   let text = ''
   try {
@@ -281,7 +243,6 @@ async function reasonOf(response: Response, endpoint: string): Promise<string | 
   return cleaned === '' ? response.statusText || null : cleaned
 }
 
-/** The first `cap` bytes of a body as text (a character cut at the end is dropped); the rest is cancelled. */
 async function readCapped(response: Response, cap: number): Promise<string> {
   const reader = response.body?.getReader()
   if (!reader) return ''
@@ -295,14 +256,12 @@ async function readCapped(response: Response, cap: number): Promise<string> {
       size += value.byteLength
     }
   } finally {
-    // A body still flowing (or endless) is not read any further.
     await reader.cancel().catch(() => {})
   }
   const bytes = Buffer.concat(chunks).subarray(0, cap)
   return new TextDecoder('utf-8', { fatal: false }).decode(bytes).replace(/\uFFFD$/, '')
 }
 
-/** Why a request failed: a timeout, or the error and its cause (never the endpoint). */
 function failureOf(error: unknown, timeout: number): string {
   if (error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')) {
     return `the push service did not answer in ${timeout} ms`
@@ -314,12 +273,7 @@ function failureOf(error: unknown, timeout: number): string {
   return 'the push could not be sent'
 }
 
-/**
- * The text without the endpoint in it: the whole URL, its path, and each
- * part of it long enough to be a token (a path segment or a query value of
- * {@link TOKEN_LENGTH} characters or more, as written and decoded), each
- * replaced by `[endpoint]`.
- */
+/** The text without the endpoint in it: the URL, its path, and every part long enough to be a token, replaced by `[endpoint]`. */
 export function redact(text: string, endpoint: string): string {
   const secrets = new Set<string>([endpoint])
   if (URL.canParse(endpoint)) {
@@ -338,7 +292,7 @@ export function redact(text: string, endpoint: string): string {
     }
   }
   let out = text
-  // The longest first, so a token inside the path is not left half-replaced.
+  // Longest first, so a token inside the path is not left half-replaced.
   for (const secret of [...secrets].sort((a, b) => b.length - a.length)) {
     out = out.split(secret).join('[endpoint]')
   }

@@ -1,17 +1,8 @@
 import type { InboxDigest } from '../types.js'
 
-/**
- * Where a digest's message carries its digest: what
- * `InboxDigestNotification` (and an app's subclass) builds for a channel
- * holds it under this registered symbol, not enumerable, so the testing
- * helpers of `./testing` tell a digest (and its owner) among the sends a
- * `TestChannel` recorded. A mail channel never reads it.
- *
- * @internal
- */
+/** Where a digest's message carries its digest, under a registered symbol, not enumerable. The testing helpers read it. @internal */
 export const DIGEST_OF: unique symbol = Symbol.for('adonis-inertia-notifications.digest')
 
-/** `message` with its digest attached, when it is an object (a primitive is left as is). */
 export function markDigest<T>(message: T, digest: InboxDigest): T {
   if ((typeof message === 'object' && message !== null) || typeof message === 'function') {
     try {
@@ -23,7 +14,6 @@ export function markDigest<T>(message: T, digest: InboxDigest): T {
   return message
 }
 
-/** The digest a message carries, or `undefined`. */
 export function digestOf(message: unknown): InboxDigest | undefined {
   if ((typeof message !== 'object' || message === null) && typeof message !== 'function') {
     return undefined

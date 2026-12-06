@@ -1,31 +1,17 @@
 // Adapted from inertiaui/notifications (src/Announcement.php, `audience`, `includes` and the
-// guards of an audience; src/Models/InboxAnnouncement.php, `audiencesOf`), MIT, © Protone Media B.V.
+// guards of an audience; src/Models/InboxAnnouncement.php, `audiencesOf`), MIT, © Protone Media
+// B.V.
 import type { Logger } from '@adonisjs/core/logger'
 
 import { E_INBOX_INVALID_MESSAGE, E_INBOX_UNKNOWN_AUDIENCE } from '../errors.js'
 import type { InboxAudience, NotifiableRef } from '../types.js'
 
-/** The width of the `audience` column in the migration stub. */
 export const MAX_AUDIENCE_LENGTH = 255
 
-/**
- * Who an announcement is for: a name of `announcements.audiences`, alone
- * or with its parameters (`['role', 'admin', 'owner']`); `null` (or
- * absent) for everyone. A string is always a name: `'role:admin'` names
- * no audience.
- */
+/** Who an announcement is for: a name of `announcements.audiences`, alone or with parameters (`['role', 'admin', 'owner']`); `null` or absent for everyone. A string is always a name: `'role:admin'` names no audience. */
 export type AnnouncementAudience = string | readonly [name: string, ...params: string[]] | null
 
-/**
- * The stored form of an audience, `name` or `name:p1,p2`, after checking
- * it as `REF/src/Announcement.php:263-281,351-382` does: an unknown name
- * throws `E_INBOX_UNKNOWN_AUDIENCE` (looked up with `Object.hasOwn`, so
- * `constructor` is unknown too), a parameter that is not a string or has
- * a `,`, or a result longer than the column, `E_INBOX_INVALID_MESSAGE`.
- * Names come from the config, which already refuses `:` and `,` in them.
- * `null` for everyone. `known` is the config's audiences; without it only
- * the format is checked.
- */
+/** The stored form of an audience, `name` or `name:p1,p2`, after checking it. An unknown name throws `E_INBOX_UNKNOWN_AUDIENCE`; a parameter that is not a string or has a `,`, or a result longer than the column, `E_INBOX_INVALID_MESSAGE`. `null` for everyone. Without `known` only the format is checked. */
 export function formatAudience(
   audience: AnnouncementAudience | undefined,
   known?: Record<string, InboxAudience>
@@ -59,7 +45,6 @@ export function formatAudience(
   return stored
 }
 
-/** A stored audience read back: `role:admin,owner` is `role` with `['admin', 'owner']`. */
 export function parseAudience(stored: string): { name: string; params: string[] } {
   const colon = stored.indexOf(':')
   if (colon === -1) return { name: stored, params: [] }
@@ -68,21 +53,11 @@ export function parseAudience(stored: string): { name: string; params: string[] 
 
 type WarnLogger = Pick<Logger, 'warn'>
 
-/** How many (audience, failure) pairs a manager remembers having logged. */
 export const AUDIENCE_WARNINGS_KEPT = 1000
 
-/** How long (ms, by the manager's clock) a logged key stays quiet: one hour. */
 export const ONCE_LOG_TTL = 60 * 60_000
 
-/**
- * What was logged already, so a broken audience, which fails again on every
- * read of every person (and on every realtime count), is logged once an
- * hour for each way it fails rather than once per read: a key is forgotten
- * `ONCE_LOG_TTL` after it was logged, by `now` (the manager's clock), so a
- * predicate broken for good keeps showing in the logs. Bounded: once
- * `limit` keys are kept, the next new one clears them (a long-lived
- * process never grows it; the worst is one more line per key then).
- */
+/** What was logged already, so a broken audience, which fails on every read of every person, is logged once an hour per way of failing. Bounded: past `limit` keys the next new one clears them. */
 export class OnceLog {
   #seen = new Map<string, number>()
 
@@ -91,12 +66,10 @@ export class OnceLog {
     readonly now: () => number = Date.now
   ) {}
 
-  /** How many keys are kept now. */
   get size(): number {
     return this.#seen.size
   }
 
-  /** Whether `key` is new, or was logged an hour ago or more (then it is kept, and the caller logs it). */
   first(key: string): boolean {
     const at = this.now()
     const logged = this.#seen.get(key)
@@ -107,25 +80,15 @@ export class OnceLog {
   }
 }
 
-/** How an audience failed, part of what the once-log keys it by. */
 type AudienceFailure = 'missing' | 'threw' | 'timedOut' | 'answered'
 
-/**
- * How many predicates one read runs at the same time: the distinct
- * audiences are unbounded (`['team', id]`), and each call may be a query
- * of the app (Final review A, I-1).
- */
+/** How many predicates one read runs at once: audiences are unbounded (`['team', id]`) and each call may be a query. */
 export const AUDIENCE_CONCURRENCY = 8
 
-/** The default of `announcements.audienceTimeout`, in ms. */
 export const DEFAULT_AUDIENCE_TIMEOUT = 1000
 
 const TIMED_OUT = Symbol('timed out')
 
-/**
- * Logs with identifiers only (never the parameters), once per name and
- * failure when given a once-log; a logger that throws is swallowed.
- */
 function warn(
   logger: WarnLogger | undefined,
   once: OnceLog | undefined,
@@ -142,21 +105,13 @@ function warn(
 }
 
 /**
- * The stored audiences (each once) that include `owner`, by calling each
- * one's predicate of the config once, `AUDIENCE_CONCURRENCY` at a time,
- * all of them within `timeout` ms together (Final re-review m-1): once it
- * passed, a call still running is no longer waited for and no call is
- * started, so a hanging predicate never has more than
- * `AUDIENCE_CONCURRENCY` calls running and a read never waits longer.
- * Fails closed (decision 2): an audience whose name is no longer in the
- * config, whose predicate throws, has not answered (or not started) when
- * `timeout` passed (a late answer is dropped), or answers anything but
- * `true` or `false` (`'true'`, `1`, `undefined`) does not include the
- * owner, and is logged as a `warn` with the audience's name and the owner
- * only, never its parameters: once an hour per name and way of failing
- * with `once` (the manager's), else on every call. The audiences that
- * threw or did not answer in time go to `failed` when given: not a "no",
- * only no answer (Final re-review m-5).
+ * The stored audiences that include `owner`, calling each predicate once, `AUDIENCE_CONCURRENCY` at
+ * a time, all within `timeout` ms: after that no call is started or waited for.
+ *
+ * Fails closed: an audience that is no longer in the config, throws, answers late, or answers
+ * anything but `true` or `false` does not include the owner, and is logged as a `warn` with names
+ * only, never parameters. Those that threw or timed out go to `failed` when given: not a "no", only
+ * no answer.
  */
 export async function evaluateAudiences(
   stored: string[],
@@ -168,7 +123,6 @@ export async function evaluateAudiences(
 ): Promise<string[]> {
   const timeout = options.timeout ?? DEFAULT_AUDIENCE_TIMEOUT
   const who = { type: owner.type, id: owner.id, tenantId: owner.tenantId ?? null }
-  // One bound for every call of this evaluation.
   let expired = false
   let timer: ReturnType<typeof setTimeout> | undefined
   const bound = new Promise<typeof TIMED_OUT>((resolve) => {
@@ -191,8 +145,8 @@ export async function evaluateAudiences(
     }
     let included: unknown = TIMED_OUT
     try {
-      // Called inside the promise, so a predicate that throws at once
-      // rejects it like one that rejects; not called once the bound passed.
+      // Called inside the promise, so a predicate that throws at once rejects like one that
+      // rejects.
       if (!expired) {
         included = await Promise.race([
           new Promise<unknown>((resolve) => resolve(audiences[name](who, ...params))),
@@ -233,8 +187,7 @@ export async function evaluateAudiences(
     }
     return null
   }
-  // By name, whatever order the database listed them in: past the read's
-  // budget the same tail is hidden on every read (Final re-review 2, m-3).
+  // Sorted by name: past the read's budget the same tail is hidden on every read.
   const queue = [...new Set(stored)].sort()
   const results: Array<string | null> = new Array(queue.length).fill(null)
   let next = 0

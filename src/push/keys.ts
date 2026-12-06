@@ -2,18 +2,11 @@
 // (`src/WebPush/KeyPair.php`, `src/WebPush/Base64Url.php`), on `node:crypto` alone.
 import { createECDH, createPrivateKey, createPublicKey, type KeyObject } from 'node:crypto'
 
-/** The curve of VAPID and of the browsers' `p256dh` keys (RFC 8291, RFC 8292). */
 const CURVE = 'prime256v1'
 
-/** How the problems of a pair end: the fix, never the keys. */
 const FIX = 'generate a new pair with "node ace inbox:push:vapid"'
 
-/**
- * Bytes from URL-safe base64, read loosely as browsers and `.env` files
- * write it: whitespace and `=` padding are dropped, and the standard
- * alphabet (`+`, `/`) is read too. `null` for anything else, including an
- * empty value or a length no base64 has.
- */
+/** Bytes from URL-safe base64, read loosely as browsers and `.env` files write it: whitespace and padding dropped, the standard alphabet accepted. `null` for anything else. */
 export function decodeBase64Url(value: string): Buffer | null {
   const text = value
     .replace(/\s+/g, '')
@@ -24,7 +17,6 @@ export function decodeBase64Url(value: string): Buffer | null {
   return Buffer.from(text, 'base64url')
 }
 
-/** The x and y of an uncompressed point, as a JWK holds them. */
 function jwkOf(point: Buffer) {
   return {
     kty: 'EC',
@@ -34,7 +26,6 @@ function jwkOf(point: Buffer) {
   }
 }
 
-/** Whether the bytes are an uncompressed point of 65 bytes on P-256. */
 export function isP256Point(point: Buffer): boolean {
   if (point.length !== 65 || point[0] !== 0x04) return false
   try {
@@ -46,12 +37,7 @@ export function isP256Point(point: Buffer): boolean {
   }
 }
 
-/**
- * What is wrong with a VAPID pair, with the fix, or `null` when the keys
- * are one P-256 pair: a public point of 65 bytes and a private scalar of
- * 32 bytes whose public point it is, both as URL-safe base64. The message
- * names the environment variables, never the keys.
- */
+/** What is wrong with a VAPID pair, with the fix, or `null` when the keys are one P-256 pair (a 65-byte public point and a 32-byte private scalar, URL-safe base64). Never quotes the keys. */
 export function vapidKeyProblem(publicKey: unknown, privateKey: unknown): string | null {
   const pub = typeof publicKey === 'string' ? decodeBase64Url(publicKey) : null
   if (pub === null || pub.length !== 65 || pub[0] !== 0x04) {
@@ -74,10 +60,6 @@ export function vapidKeyProblem(publicKey: unknown, privateKey: unknown): string
   return null
 }
 
-/**
- * The private key that signs the VAPID tokens (ES256), from a pair
- * `vapidKeyProblem` accepts; throws its message otherwise.
- */
 export function vapidPrivateKey(publicKey: string, privateKey: string): KeyObject {
   const problem = vapidKeyProblem(publicKey, privateKey)
   if (problem !== null) throw new Error(problem)
@@ -89,7 +71,6 @@ export function vapidPrivateKey(publicKey: string, privateKey: string): KeyObjec
   })
 }
 
-/** A new VAPID pair, as URL-safe base64 without padding. */
 export function generateVapidKeys(): { publicKey: string; privateKey: string } {
   const ecdh = createECDH(CURVE)
   ecdh.generateKeys()

@@ -12,32 +12,22 @@ import type {
 } from '../types.js'
 import type { InboxData } from '../wire.js'
 
-/**
- * One notification of a digest before it is rendered: the inbox row it
- * links to (its data as the inbox has it now), or, without one, the data
- * held with the item (a row that was never stored).
- */
+/** One notification of a digest before it is rendered: the inbox row it links to, or, without one, the data held with the item. */
 export type DigestSource = {
-  /** The row's id, or the send's id without a row. */
   id: string
   category: string | null
-  /** The data held with the item: used without a row. */
   data: InboxData
   row: InboxNotification | null
-  /** The item's group, without a row. */
   group: string | null
-  /** When the newest send of it was held. */
   at: Date
 }
 
-/** What the digest's links start from: `digests.url`, `inboxUrl`, `preferencesUrl`. */
 export type DigestLinks = {
   url: string
   inboxUrl: string | null
   preferencesUrl: string | null
 }
 
-/** A row-shaped object for `serializeItem`, from a held item's own data. */
 function heldRow(source: DigestSource): InboxNotification {
   return {
     id: source.id,
@@ -56,11 +46,7 @@ function heldRow(source: DigestSource): InboxNotification {
   } as unknown as InboxNotification
 }
 
-/**
- * `value` as an absolute URL: kept when it has a scheme (it went through
- * the inbox's `sanitizeUrl` already), else joined to `base` keeping the
- * base's path (`https://app.test/sub` + `/x` = `https://app.test/sub/x`).
- */
+/** `value` as an absolute URL: kept when it has a scheme, else joined to `base` keeping the base's path. */
 export function absoluteUrl(value: string | null | undefined, base: string): string | null {
   if (typeof value !== 'string' || value.trim() === '') return null
   if (/^[a-z][a-z\d+.-]*:/i.test(value)) return value
@@ -68,13 +54,11 @@ export function absoluteUrl(value: string | null | undefined, base: string): str
   return `${base.replace(/\/+$/, '')}/${value.replace(/^\/+/, '')}`
 }
 
-/** An avatar the mail may load: an absolute `http(s)` URL, else `null`. */
 function avatarUrl(value: string | null | undefined, base: string): string | null {
   const url = absoluteUrl(value, base)
   return url !== null && /^https?:\/\//i.test(url) ? url : null
 }
 
-/** "Sophie van Dijk" → "SV": the first letters of the first two words. */
 export function initialsOf(name: string | null | undefined): string | null {
   if (typeof name !== 'string' || name.trim() === '') return null
   return name
@@ -85,7 +69,6 @@ export function initialsOf(name: string | null | undefined): string | null {
     .join('')
 }
 
-/** A `DateTimeFormat` in `locale`, or in English when the locale is unusable. */
 function formatter(locale: string, options: Intl.DateTimeFormatOptions) {
   try {
     return new Intl.DateTimeFormat(locale, options)
@@ -94,7 +77,6 @@ function formatter(locale: string, options: Intl.DateTimeFormatOptions) {
   }
 }
 
-/** The calendar day of `date` in `zone`, as days since the epoch. */
 function dayIn(date: Date, zone: string): number {
   const parts = formatter('en', {
     timeZone: zone,
@@ -106,12 +88,7 @@ function dayIn(date: Date, zone: string): number {
   return Date.UTC(part('year'), part('month') - 1, part('day')) / 86_400_000
 }
 
-/**
- * When a notification was sent, as the mail shows it (REF
- * `NotificationDigest::time`): the time alone today, the weekday and time
- * within the past six days, the date before that; in the owner's zone and
- * locale.
- */
+/** When a notification was sent, as the mail shows it: the time today, the weekday within the past six days, the date before that. */
 export function digestTime(at: Date, now: Date, zone: string, locale: string): string {
   const days = dayIn(now, zone) - dayIn(at, zone)
   const options: Intl.DateTimeFormatOptions =
@@ -123,14 +100,7 @@ export function digestTime(at: Date, now: Date, zone: string, locale: string): s
   return formatter(locale, { ...options, timeZone: zone }).format(at)
 }
 
-/**
- * The digest of one owner through one channel (REF `NotificationDigest`):
- * each notification as the inbox shows it (translated, the actors of a
- * collapsed row named), its links absolute, its time in the owner's zone
- * and locale; sections in the order of the config's categories (an
- * unknown one after them, none last), newest first; the subject, the lead
- * and the texts in the translator's language.
- */
+/** The digest of one owner through one channel: each notification as the inbox shows it, links absolute, times in the owner's zone and locale; sections in the config's category order, newest first. */
 export function buildDigest(input: {
   owner: InboxDigestOwner
   channel: string
@@ -225,7 +195,6 @@ export function buildDigest(input: {
   }
 }
 
-/** "a, b, and c" as the locale lists things. */
 function listOf(parts: string[], locale: string): string {
   try {
     return new Intl.ListFormat(locale, { type: 'conjunction' }).format(parts)
@@ -234,7 +203,6 @@ function listOf(parts: string[], locale: string): string {
   }
 }
 
-/** Every value that reaches the HTML goes through it. */
 function escape(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -276,8 +244,7 @@ function entryHtml(entry: InboxDigestEntry, media: boolean, first: boolean): str
     entry.url !== null
       ? `<a href="${escape(entry.url)}" class="digest-strong" style="color: #18181b; text-decoration: none;">${escape(entry.title)}</a>`
       : escape(entry.title)
-  // Who it is about, as the inbox's actors line: a collapsed row's title
-  // ("New invitations to the team") names nobody by itself.
+  // A collapsed row's title ("New invitations to the team") names nobody.
   const actors =
     entry.actors === null
       ? ''
@@ -303,12 +270,7 @@ ${section.items.map((entry, index) => entryHtml(entry, media, index === 0)).join
 </table>`
 }
 
-/**
- * The package's digest mail (decision 24): an HTML part (every value
- * escaped, a dark mode by `prefers-color-scheme`, no image but the
- * notifications' own avatars) and a plain text part (REF
- * `digest.blade.php`, `digest-text.blade.php`).
- */
+/** The package's digest mail: an HTML part (every value escaped, dark mode by `prefers-color-scheme`) and a plain text part. */
 export function renderDigestMail(digest: InboxDigest): {
   subject: string
   html: string

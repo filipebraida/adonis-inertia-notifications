@@ -4,28 +4,16 @@ import { createCipheriv, createECDH, hkdfSync, randomBytes } from 'node:crypto'
 
 import { decodeBase64Url, isP256Point } from './keys.js'
 
-/** The record size the header announces: a push is one record of at most 4096 bytes. */
 const RECORD_SIZE = 4096
 
-/**
- * The longest payload every push service accepts: 4096 bytes less the
- * header (86), the padding delimiter (1) and the authentication tag (16).
- */
+/** The longest payload every push service accepts: 4096 bytes less the header (86), the padding delimiter (1) and the authentication tag (16). */
 export const MAX_PAYLOAD_LENGTH = 3993
 
-/** A browser's keys, as stored (URL-safe base64) or as bytes. */
 export type PushKeys = { p256dh: string | Buffer; auth: string | Buffer }
 
-/** The application server's side of one message: its private key and salt. */
 export type SenderSecrets = { privateKey: Buffer; salt: Buffer }
 
-/**
- * Encrypts a push for one browser with the `aes128gcm` content coding of
- * RFC 8291 (one record of RFC 8188), as every push service requires: a
- * new key pair and salt for each message. Throws for a payload over
- * {@link MAX_PAYLOAD_LENGTH} bytes, or keys that are not a P-256 point and
- * a 16-byte secret; no message quotes a key.
- */
+/** Encrypts a push for one browser with the `aes128gcm` content coding of RFC 8291, with a new key pair and salt for each message. Throws for an oversized payload or invalid keys; no message quotes a key. */
 export function encrypt(payload: Buffer, keys: PushKeys): Buffer {
   const ecdh = createECDH('prime256v1')
   ecdh.generateKeys()
@@ -33,8 +21,8 @@ export function encrypt(payload: Buffer, keys: PushKeys): Buffer {
 }
 
 /**
- * {@link encrypt} with a given key pair and salt: the RFC's example is
- * checked with its own. Never reuse either for two messages.
+ * {@link encrypt} with a given key pair and salt, for the RFC's test vector. Never reuse either for
+ * two messages.
  *
  * @internal
  */
