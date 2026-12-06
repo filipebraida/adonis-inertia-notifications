@@ -8,6 +8,8 @@ already do for mail. The package stores it in your database, shows it in a
 bell and on a notifications page, and keeps the counts current on every page.
 It also shows toasts sent from your controllers, even across a redirect.
 
+![A notification arrives live with a toast and a count on the bell; the panel marks it read and archives it; then the notifications page.](docs/images/demo.gif)
+
 ## A first look
 
 A notification declares its inbox message next to its other channels:
