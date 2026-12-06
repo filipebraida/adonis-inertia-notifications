@@ -149,6 +149,15 @@ const LEGACY_CREATE = readFile(
   'utf8'
 )
 
+/**
+ * The single create migration of 0.1.0 and 0.2.0: all seven tables in one
+ * file. Apps that ran it get no other migration.
+ */
+const ALL_IN_ONE_CREATE = readFile(
+  new URL('tests/fixtures/migrations/create_inbox_notifications_0_2.ts', BASE_URL),
+  'utf8'
+)
+
 async function published(suffix: string, dir = 'database/migrations') {
   const files = await readdir(new URL(`${dir}/`, APP_DIR)).catch(() => [] as string[])
   return files.filter((file) => file.endsWith(suffix))
@@ -246,26 +255,25 @@ test.group('configure', (group) => {
 
   // Fails if a new app gets the alter migration on top of a create one that
   // already has the lifecycle schema (its migrate would fail).
-  test('a new app gets only the create migration, however often it runs', async ({ assert }) => {
+  test('a new app gets no lifecycle migration, however often it runs', async ({ assert }) => {
     await runConfigure(2)
 
     assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
     assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
   })
 
-  // Fails if configure only recognizes the lifecycle schema written with
-  // single quotes: a create migration a formatter rewrote would get a
-  // duplicate alter, and its migrate would fail.
-  for (const quote of ['"', '`']) {
-    test(`a create migration with the schema in ${quote} quotes gets no alter`, async ({
+  // Fails if configure only recognizes the tables written with single
+  // quotes: a create migration a formatter rewrote would get duplicates, and
+  // its migrate would fail.
+  for (const quote of ["'", '"', '`']) {
+    test(`an app with the 0.2.0 create migration in ${quote} quotes gets nothing more`, async ({
       assert,
     }) => {
-      await runConfigure()
-      const [name] = await published('_create_inbox_notifications_table.ts')
-      const current = await read(`database/migrations/${name}`)
-      assert.include(current, "'throttled'")
-
-      await runConfigure(1, { [name]: current.replaceAll("'", quote) })
+      const create = await ALL_IN_ONE_CREATE
+      await runConfigure(2, {
+        '1700000000000_create_inbox_notifications_table.ts': create.replaceAll("'", quote),
+      })
+      assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
       assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
       assert.lengthOf(await published('_inbox_preferences.ts'), 0)
       assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
@@ -372,22 +380,60 @@ test.group('configure', (group) => {
     assert.include(contents, "'inbox_announcement_states'")
   })
 
-  // Fails if a new app gets the preferences migration on top of a create one
-  // that already makes the table (its migrate would fail).
-  test('a new app gets no preferences migration, the create one has the table', async ({
-    assert,
-  }) => {
+  // Fails if a new app's tables are not one migration per feature, in an
+  // order that runs, or if a second run adds any.
+  test('a new app gets one migration per feature, in order, once', async ({ assert }) => {
     await runConfigure(2)
-    const [create] = await published('_create_inbox_notifications_table.ts')
-    assert.include(await read(`database/migrations/${create}`), "'inbox_preferences'")
-    assert.include(await read(`database/migrations/${create}`), "'inbox_push_subscriptions'")
-    assert.include(await read(`database/migrations/${create}`), "'inbox_digest_items'")
-    assert.include(await read(`database/migrations/${create}`), "'inbox_announcements'")
-    assert.include(await read(`database/migrations/${create}`), "'inbox_announcement_states'")
-    assert.lengthOf(await published('_inbox_announcements.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
-    assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
-    assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
+    const order = [
+      '_create_inbox_notifications_table.ts',
+      '_inbox_preferences.ts',
+      '_inbox_push_subscriptions.ts',
+      '_inbox_digest_items.ts',
+      '_inbox_announcements.ts',
+    ]
+    const files = []
+    for (const suffix of order) {
+      const found = await published(suffix)
+      assert.lengthOf(found, 1, suffix)
+      files.push(found[0])
+    }
+    assert.deepEqual([...files].sort(), files)
+    const create = await read(`database/migrations/${files[0]}`)
+    assert.include(create, "'inbox_notifications'")
+    assert.include(create, "'inbox_mutes'")
+    assert.notInclude(create, "'inbox_preferences'")
+    const announcements = await read(`database/migrations/${files[4]}`)
+    assert.include(announcements, "'inbox_announcement_states'")
+  })
+
+  // Fails if the migrations ignore the app's database: a Postgres app would
+  // read MySQL's collation, a MySQL app would compare keys loosely.
+  test('the migrations are written for the database the app uses', async ({ assert }) => {
+    const database = (client: string) => ({
+      connection: 'main',
+      connections: { main: { client, migrations: { paths: ['database/migrations'] } } },
+    })
+
+    await runConfigure(1, {}, { database: database('pg') })
+    for (const file of await published('.ts')) {
+      const source = await read(`database/migrations/${file}`)
+      assert.notInclude(source, 'utf8mb4', file)
+      assert.notInclude(source, 'exact(', file)
+    }
+
+    await runConfigure(1, {}, { database: database('mysql2') })
+    for (const file of await published('.ts')) {
+      const source = await read(`database/migrations/${file}`)
+      assert.include(source, "table.collate('utf8mb4_0900_bin')", file)
+      assert.notInclude(source, 'exact(', file)
+    }
+
+    // No config/database.ts: the migrations check the database when they run.
+    await runConfigure(1, {}, { asAce: true })
+    for (const file of await published('.ts')) {
+      const source = await read(`database/migrations/${file}`)
+      assert.include(source, 'exact(table)', file)
+    }
   })
 
   // Fails if configure only looks in database/migrations: an app whose

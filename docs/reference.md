@@ -1227,27 +1227,26 @@ runs.
 
 ## Database tables
 
-`node ace configure adonis-inertia-notifications` publishes one migration,
-`<time>_create_inbox_notifications_table.ts` (from the stub
-`stubs/make/migration/inbox_notifications.stub`). It creates every table
-below, whatever features you turn on. A table is only read when its feature
-is configured.
+`node ace configure adonis-inertia-notifications` publishes one migration
+per feature, written for the database of `config/database.ts` (see
+[Where the migration goes](./getting-started.md#where-the-migration-goes)).
+A table is only read when its feature is configured.
 
-`configure` publishes that file once: it looks in every migrations folder of
-the default connection first. When the file is already there but does not
-create one of the tables, `configure` publishes the stub of that table next
-to it, once. Where the file goes is explained in
-[Where the migration goes](./getting-started.md#where-the-migration-goes).
+`configure` publishes each file once: it looks in every migrations folder of
+the default connection first. An app whose create migration already makes
+every table (installs of 0.1.0 and 0.2.0) gets no other. One whose create
+migration predates the lifecycle schema gets `<time>_inbox_lifecycle.ts`,
+which adds it.
 
-| Table                       | Config key                | Needed for                                    | Stub of its own                   |
-| --------------------------- | ------------------------- | --------------------------------------------- | --------------------------------- |
-| `inbox_notifications`       | `table`                   | Every inbox item                              | (only the create stub)            |
-| `inbox_mutes`               | `mutesTable`              | Muted threads (`actions.mute`, `.group()`)    | `inbox_lifecycle.stub`            |
-| `inbox_preferences`         | `preferencesTable`        | `preferences` and `pause`                     | `inbox_preferences.stub`          |
-| `inbox_push_subscriptions`  | `pushTable`               | `push`                                        | `inbox_push_subscriptions.stub`   |
-| `inbox_digest_items`        | `digestTable`             | `digests` (also the pause, the hours and `unlessReadWithin`) | `inbox_digest_items.stub` |
-| `inbox_announcements`       | `announcementsTable`      | `announcements`                               | `inbox_announcements.stub`        |
-| `inbox_announcement_states` | `announcementStatesTable` | `announcements`                               | `inbox_announcements.stub`        |
+| Table                       | Config key                | Needed for                                    | Migration                             |
+| --------------------------- | ------------------------- | --------------------------------------------- | ------------------------------------- |
+| `inbox_notifications`       | `table`                   | Every inbox item                              | `<time>_create_inbox_notifications_table.ts` |
+| `inbox_mutes`               | `mutesTable`              | Muted threads (`actions.mute`, `.group()`)    | `<time>_create_inbox_notifications_table.ts` |
+| `inbox_preferences`         | `preferencesTable`        | `preferences` and `pause`                     | `<time>_inbox_preferences.ts`         |
+| `inbox_push_subscriptions`  | `pushTable`               | `push`                                        | `<time>_inbox_push_subscriptions.ts`  |
+| `inbox_digest_items`        | `digestTable`             | `digests` (also the pause, the hours and `unlessReadWithin`) | `<time>_inbox_digest_items.ts` |
+| `inbox_announcements`       | `announcementsTable`      | `announcements`                               | `<time>_inbox_announcements.ts`       |
+| `inbox_announcement_states` | `announcementStatesTable` | `announcements`                               | `<time>_inbox_announcements.ts`       |
 
 The migrations create these names. To use another name, set the config key
 and edit the migration before you run it.

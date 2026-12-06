@@ -8,23 +8,35 @@ import { stubsRoot } from './stubs/main.js'
 
 type Codemods = Awaited<ReturnType<Configure['createCodemods']>>
 
+/** The dialect the migrations are written for: `any` checks it when they run. */
+type Dialect = 'mysql' | 'other' | 'any'
+
 /**
- * The migration folders the app's migrate reads, as Lucid finds them: the
- * `migrations.paths` of the default connection in `config/database.ts`
- * (an app may keep them in modules, as the starter kit does), else the
- * app's migrations directory. Relative to the app root.
+ * Where and for which database the app's migrations go, from the default
+ * connection in `config/database.ts`: its `migrations.paths` (an app may
+ * keep them in modules, as the starter kit does), else the app's
+ * migrations directory, relative to the app root; and its `client`.
  */
-async function migrationFolders(command: Configure): Promise<string[]> {
+async function migrationTarget(
+  command: Configure
+): Promise<{ folders: string[]; dialect: Dialect }> {
   const app = command.app
   const database = await databaseConfig(command)
-  const paths = database?.connections?.[database?.connection]?.migrations?.paths
+  const connection = database?.connections?.[database?.connection]
+  const client = connection?.client
+  const dialect: Dialect =
+    typeof client !== 'string' ? 'any' : /^mysql2?$/.test(client) ? 'mysql' : 'other'
+  const paths = connection?.migrations?.paths
   const folders = Array.isArray(paths)
     ? paths.filter((path): path is string => typeof path === 'string' && path !== '')
     : []
   if (folders.length > 0) {
-    return folders.map((folder) => (isAbsolute(folder) ? app.relativePath(folder) : folder))
+    return {
+      folders: folders.map((folder) => (isAbsolute(folder) ? app.relativePath(folder) : folder)),
+      dialect,
+    }
   }
-  return [app.relativePath(app.migrationsPath()) || 'database/migrations']
+  return { folders: [app.relativePath(app.migrationsPath()) || 'database/migrations'], dialect }
 }
 
 /**
@@ -65,134 +77,41 @@ async function publishedMigrations(command: Configure, folders: string[]) {
 const names = (contents: string, word: string) => new RegExp(`(['"\`])${word}\\1`).test(contents)
 
 /**
- * An app that ran the first create migration lacks the lifecycle schema
- * (snooze, mute, collapse, throttle): it gets the alter migration, once. A
- * create migration published since already has that schema (its
- * `throttled` column tells), and gets nothing.
+ * The tables of each feature, one migration each, after the create one.
+ * An app whose create migration already makes a feature's table (the
+ * single migration of 0.1.0 and 0.2.0) does not get it again.
  */
-async function publishLifecycle(
-  command: Configure,
-  codemods: Codemods,
-  folder: string,
-  create: string,
-  published: string[]
-) {
-  const action = `create ${folder}/*_inbox_lifecycle.ts`
-  if (published.some((file) => file.endsWith('_inbox_lifecycle.ts'))) {
-    command.logger.action(action).skipped('already exists')
-    return
-  }
-  if (names(create, 'throttled')) {
-    command.logger.action(action).skipped('the create migration already has it')
-    return
-  }
-  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_lifecycle.stub', {
-    folder,
-    time: Date.now(),
-  })
-}
+const FEATURES = [
+  { stub: 'inbox_preferences', table: 'inbox_preferences' },
+  { stub: 'inbox_push_subscriptions', table: 'inbox_push_subscriptions' },
+  { stub: 'inbox_digest_items', table: 'inbox_digest_items' },
+  { stub: 'inbox_announcements', table: 'inbox_announcements' },
+]
 
 /**
- * Same for the preferences table: an app whose create migration predates it
- * gets the migration that creates it, once, next to the create one.
+ * Publishes a migration once: skipped when the app has it already, or
+ * when `has` says its tables are made elsewhere.
  */
-async function publishPreferences(
+async function publish(
   command: Configure,
   codemods: Codemods,
-  folder: string,
-  create: string,
-  published: string[]
+  migration: { stub: string; file: string; folder: string; dialect: Dialect; time: number },
+  published: string[],
+  has: string | null
 ) {
-  const action = `create ${folder}/*_inbox_preferences.ts`
-  if (published.some((file) => file.endsWith('_inbox_preferences.ts'))) {
+  const action = `create ${migration.folder}/*_${migration.file}.ts`
+  if (published.some((file) => file.endsWith(`_${migration.file}.ts`))) {
     command.logger.action(action).skipped('already exists')
     return
   }
-  if (names(create, 'inbox_preferences')) {
-    command.logger.action(action).skipped('the create migration already has it')
+  if (has) {
+    command.logger.action(action).skipped(has)
     return
   }
-  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_preferences.stub', {
-    folder,
-    time: Date.now(),
-  })
-}
-
-/**
- * Same for the push subscriptions table: an app whose create migration
- * predates web push gets the migration that creates it, once.
- */
-async function publishPush(
-  command: Configure,
-  codemods: Codemods,
-  folder: string,
-  create: string,
-  published: string[]
-) {
-  const action = `create ${folder}/*_inbox_push_subscriptions.ts`
-  if (published.some((file) => file.endsWith('_inbox_push_subscriptions.ts'))) {
-    command.logger.action(action).skipped('already exists')
-    return
-  }
-  if (names(create, 'inbox_push_subscriptions')) {
-    command.logger.action(action).skipped('the create migration already has it')
-    return
-  }
-  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_push_subscriptions.stub', {
-    folder,
-    time: Date.now(),
-  })
-}
-
-/**
- * Same for the table of held messages (digests): an app whose create
- * migration predates it gets the migration that creates it, once.
- */
-async function publishDigests(
-  command: Configure,
-  codemods: Codemods,
-  folder: string,
-  create: string,
-  published: string[]
-) {
-  const action = `create ${folder}/*_inbox_digest_items.ts`
-  if (published.some((file) => file.endsWith('_inbox_digest_items.ts'))) {
-    command.logger.action(action).skipped('already exists')
-    return
-  }
-  if (names(create, 'inbox_digest_items')) {
-    command.logger.action(action).skipped('the create migration already has it')
-    return
-  }
-  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_digest_items.stub', {
-    folder,
-    time: Date.now(),
-  })
-}
-
-/**
- * Same for the announcements tables (both in one migration): an app whose
- * create migration predates them gets the migration that creates them, once.
- */
-async function publishAnnouncements(
-  command: Configure,
-  codemods: Codemods,
-  folder: string,
-  create: string,
-  published: string[]
-) {
-  const action = `create ${folder}/*_inbox_announcements.ts`
-  if (published.some((file) => file.endsWith('_inbox_announcements.ts'))) {
-    command.logger.action(action).skipped('already exists')
-    return
-  }
-  if (names(create, 'inbox_announcements')) {
-    command.logger.action(action).skipped('the create migration already has it')
-    return
-  }
-  await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_announcements.stub', {
-    folder,
-    time: Date.now(),
+  await codemods.makeUsingStub(stubsRoot, `make/migration/${migration.stub}.stub`, {
+    folder: migration.folder,
+    dialect: migration.dialect,
+    time: migration.time,
   })
 }
 
@@ -201,9 +120,9 @@ export async function configure(command: Configure) {
 
   // Read before anything is written: without the app's migration folders,
   // configure would publish into the wrong one.
-  let folders: string[]
+  let target: Awaited<ReturnType<typeof migrationTarget>>
   try {
-    folders = await migrationFolders(command)
+    target = await migrationTarget(command)
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error)
     command.logger.error(
@@ -213,38 +132,44 @@ export async function configure(command: Configure) {
     command.exitCode = 1
     return
   }
+  const { folders, dialect } = target
 
   await codemods.makeUsingStub(stubsRoot, 'config/inbox.stub', {})
   /**
-   * The migration file name carries a timestamp, so running configure again
+   * A migration's file name carries a timestamp, so running configure again
    * would publish a second copy and the next migrate would fail with "table
-   * already exists". Publish it only once, looking in every folder the
-   * app's migrate reads; the migrations that bring an older table up to
-   * date go next to it.
+   * already exists". Each one is published once, looking in every folder
+   * the app's migrate reads; the others go next to the create one. The
+   * timestamps follow each other, so they run in order.
    */
   const migrations = await publishedMigrations(command, folders)
   const published = migrations.map(({ file }) => file)
   const create = migrations.find(({ file }) =>
     file.endsWith('_create_inbox_notifications_table.ts')
   )
+  const folder = create?.folder ?? folders[0]
+  const contents = create
+    ? await readFile(join(command.app.makePath(create.folder), create.file), 'utf8').catch(() => '')
+    : ''
+  let time = Date.now()
+  const next = (stub: string, file = stub) => ({ stub, file, folder, dialect, time: time++ })
+
+  await publish(
+    command,
+    codemods,
+    next('inbox_notifications', 'create_inbox_notifications_table'),
+    published,
+    null
+  )
   if (create) {
-    command.logger
-      .action(`create ${create.folder}/*_create_inbox_notifications_table.ts`)
-      .skipped('already exists')
-    const contents = await readFile(
-      join(command.app.makePath(create.folder), create.file),
-      'utf8'
-    ).catch(() => '')
-    await publishLifecycle(command, codemods, create.folder, contents, published)
-    await publishPreferences(command, codemods, create.folder, contents, published)
-    await publishPush(command, codemods, create.folder, contents, published)
-    await publishDigests(command, codemods, create.folder, contents, published)
-    await publishAnnouncements(command, codemods, create.folder, contents, published)
-  } else {
-    await codemods.makeUsingStub(stubsRoot, 'make/migration/inbox_notifications.stub', {
-      folder: folders[0],
-      time: Date.now(),
-    })
+    // A create migration from before the lifecycle schema (its `throttled`
+    // column tells) gets the alter migration that brings it up to date.
+    const hasLifecycle = names(contents, 'throttled') ? 'the create migration already has it' : null
+    await publish(command, codemods, next('inbox_lifecycle'), published, hasLifecycle)
+  }
+  for (const feature of FEATURES) {
+    const has = names(contents, feature.table) ? 'the create migration already has it' : null
+    await publish(command, codemods, next(feature.stub), published, has)
   }
 
   await codemods.updateRcFile((rcFile) => {

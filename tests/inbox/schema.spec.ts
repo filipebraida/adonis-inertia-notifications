@@ -25,13 +25,21 @@ const TABLES = [
   'inbox_announcement_states',
 ]
 
-/** The body of a migration stub as `make` publishes it, without its export header. */
-async function renderStub(name: string): Promise<string> {
+/**
+ * The body of a migration stub as `make` publishes it, without its export
+ * header, for a dialect: `any` (the suite's migrations, which run on every
+ * database) by default.
+ */
+async function renderStub(
+  name: string,
+  dialect: 'mysql' | 'other' | 'any' = 'any'
+): Promise<string> {
   const source = await readFile(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
   const data = {
     app: { makePath: (...parts: string[]) => parts.join('/') },
     folder: 'database/migrations',
     time: 1700000000000,
+    dialect,
     exports: () => '',
   }
   return `${compile(source, { props: Object.keys(data) })(data).trim()}\n`
@@ -118,7 +126,7 @@ async function describeTable(db: Db, table: string) {
 
   const info = await raw(
     `select column_name as name, column_type as type, is_nullable as nullable,
-            column_default as dflt
+            column_default as dflt, collation_name as collation
        from information_schema.columns
       where table_schema = database() and table_name = ?`,
     [table]
@@ -128,6 +136,8 @@ async function describeTable(db: Db, table: string) {
     type: c.type,
     nullable: c.nullable === 'YES',
     default: c.dflt,
+    // Every string column compares exactly (utf8mb4_0900_bin).
+    collation: c.collation,
   }))
   const parts = await raw(
     `select index_name as name, non_unique as nonUnique, seq_in_index as seq,
@@ -214,16 +224,21 @@ test.group('lifecycle migration', (group) => {
     assert.equal(suite, await renderStub('inbox_announcements'))
   })
 
-  // Fails if the alter stub and the create stub disagree on any column,
-  // default or index: an upgraded app would run on another schema than a
-  // new one.
-  test('the old table plus the alter ones is the new create stub, column by column', async ({
+  // Fails if a new app's migrations, written for its database, disagree
+  // with the upgraded schema on any column, default, index or (on MySQL)
+  // collation: an upgraded app would run on another schema than a new one.
+  test('the old table plus the alter ones is what a new app gets, column by column', async ({
     assert,
   }) => {
+    const dialect = DIALECT === 'mysql' ? 'mysql' : 'other'
     const upgraded = await schemaOf('tests/migrations')
     const fresh = await schemaOf(
       await migrationsDir('schema-fresh', {
-        '1_create_inbox_notifications_table.ts': await renderStub('inbox_notifications'),
+        '1_create_inbox_notifications_table.ts': await renderStub('inbox_notifications', dialect),
+        '2_inbox_preferences.ts': await renderStub('inbox_preferences', dialect),
+        '3_inbox_push_subscriptions.ts': await renderStub('inbox_push_subscriptions', dialect),
+        '4_inbox_digest_items.ts': await renderStub('inbox_digest_items', dialect),
+        '5_inbox_announcements.ts': await renderStub('inbox_announcements', dialect),
       })
     )
     assert.deepEqual(upgraded, fresh)

@@ -10,7 +10,7 @@ import string from '@adonisjs/core/helpers/string'
 import { stubsRoot } from '../stubs/main.js'
 
 /** Mirrors how AdonisJS renders a stub: data keys become template props. */
-function render(source: string): string {
+function render(source: string, dialect: 'mysql' | 'other' | 'any' = 'other'): string {
   const data = {
     app: {
       migrationsPath: (name: string) => `database/migrations/${name}`,
@@ -21,6 +21,7 @@ function render(source: string): string {
     folder: 'database/migrations',
     name: 'InvoicePaid',
     time: 1700000000000,
+    dialect,
     exports: (value: unknown) => `<!--EXPORT_START-->${JSON.stringify(value)}<!--EXPORT_END-->`,
   }
   return compile(source, { props: Object.keys(data) })(data).trim()
@@ -43,26 +44,50 @@ test.group('stubs', () => {
     // for); knex maps it to json or text elsewhere.
     assert.include(output, "table.jsonb('data')")
     assert.notInclude(output, 'table.json(')
-    // A new app gets the preferences table with the rest.
-    assert.include(output, "preferencesTableName = 'inbox_preferences'")
-    assert.include(output, 'createTable(this.preferencesTableName')
-    assert.include(output, 'dropTable(this.preferencesTableName)')
-    // And the held items of digests (Stage 6).
-    assert.include(output, "digestTableName = 'inbox_digest_items'")
-    assert.include(output, 'createTable(this.digestTableName')
-    assert.include(output, 'dropTable(this.digestTableName)')
-    // And announcements with each person's state (Stage 7).
-    assert.include(output, "announcementsTableName = 'inbox_announcements'")
-    assert.include(output, "announcementStatesTableName = 'inbox_announcement_states'")
-    assert.include(output, 'createTable(this.announcementsTableName')
-    assert.include(output, 'createTable(this.announcementStatesTableName')
-    assert.include(output, 'dropTable(this.announcementsTableName)')
-    assert.include(output, 'dropTable(this.announcementStatesTableName)')
-    // The states reference the announcements: dropped first.
+    // The inbox and its mutes only: each feature has a migration of its own.
+    assert.include(output, "mutesTableName = 'inbox_mutes'")
     assert.isBelow(
-      output.indexOf('dropTable(this.announcementStatesTableName)'),
-      output.indexOf('dropTable(this.announcementsTableName)')
+      output.indexOf('dropTable(this.mutesTableName)'),
+      output.indexOf('dropTable(this.tableName)')
     )
+    for (const table of [
+      'inbox_preferences',
+      'inbox_push_subscriptions',
+      'inbox_digest_items',
+      'inbox_announcements',
+    ]) {
+      assert.notInclude(output, table)
+    }
+  })
+
+  // Fails if a migration carries another database's code: a Postgres app
+  // would read MySQL's collation, a MySQL app would lose it, and an app
+  // whose database configure could not read would get neither.
+  test('migration stubs carry only the code of the app database', ({ assert }) => {
+    for (const name of [
+      'inbox_notifications',
+      'inbox_lifecycle',
+      'inbox_preferences',
+      'inbox_push_subscriptions',
+      'inbox_digest_items',
+      'inbox_announcements',
+    ]) {
+      const source = readFileSync(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
+      const other = render(source, 'other')
+      assert.notInclude(other, 'utf8mb4', name)
+      assert.notInclude(other, 'exact(', name)
+      assert.notMatch(other, /mysql/i, name)
+
+      const mysql = render(source, 'mysql')
+      const creates = mysql.match(/createTable\(/g)!.length
+      assert.equal(mysql.match(/table\.collate\('utf8mb4_0900_bin'\)/g)?.length, creates, name)
+      assert.notInclude(mysql, 'exact(', name)
+      assert.notInclude(mysql, 'dialect.name', name)
+
+      const any = render(source, 'any')
+      assert.equal(any.match(/ {6}exact\(table\)/g)?.length, creates, name)
+      assert.include(any, "this.db.dialect.name !== 'mysql'", name)
+    }
   })
 
   // Fails if a migration stub ignores the folder configure picks: an app whose
@@ -72,6 +97,7 @@ test.group('stubs', () => {
       app: { makePath: (...parts: string[]) => parts.join('/') },
       folder: 'app/notifications/database/migrations',
       time: 1700000000000,
+      dialect: 'other',
       exports: (value: unknown) => `<!--EXPORT_START-->${JSON.stringify(value)}<!--EXPORT_END-->`,
     }
     for (const [name, file] of [
@@ -92,8 +118,7 @@ test.group('stubs', () => {
     }
   })
 
-  // Fails if the preferences stub stops rendering or loses its table: apps
-  // installed before preferences get the table from it.
+  // Fails if the preferences stub stops rendering or loses its table.
   test('preferences migration stub renders its destination and creates only its table', async ({
     assert,
   }) => {
@@ -107,8 +132,7 @@ test.group('stubs', () => {
     assert.notInclude(output, 'table.json(')
   })
 
-  // Fails if the digest items stub stops rendering or loses its table: apps
-  // installed before digests get the table from it.
+  // Fails if the digest items stub stops rendering or loses its table.
   test('digest items migration stub renders its destination and creates only its table', async ({
     assert,
   }) => {
@@ -122,8 +146,7 @@ test.group('stubs', () => {
     assert.notInclude(output, 'table.json(')
   })
 
-  // Fails if the announcements stub stops rendering or loses a table: apps
-  // installed before announcements get both tables from it.
+  // Fails if the announcements stub stops rendering or loses a table.
   test('announcements migration stub renders its destination and creates only its tables', async ({
     assert,
   }) => {
@@ -152,7 +175,7 @@ test.group('stubs', () => {
   test('lifecycle migration stub renders its destination and alters the table', async ({
     assert,
   }) => {
-    for (const name of ['inbox_notifications', 'inbox_lifecycle']) {
+    for (const name of ['inbox_notifications', 'inbox_lifecycle', 'inbox_push_subscriptions']) {
       const source = await readFile(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
       assert.notInclude(source, '`', name)
     }

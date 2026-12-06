@@ -83,8 +83,7 @@ every person's state. See [Announcements](./announcements.md).
 
 ## Modular apps: where migrations go
 
-`configure` publishes the create migration to the first path in
+`configure` publishes the migrations to the first path in
 `migrations.paths` of the default connection in `config/database.ts`
 (`database/migrations` when there is none). When the create migration is
-already in the app but lacks a table of the package, `configure` publishes the
-migration for that table next to the create migration, wherever that is.
+already in the app, the others go next to it, wherever that is.

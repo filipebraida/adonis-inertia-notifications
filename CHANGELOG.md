@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- `configure` publishes one migration per feature instead of one with every
+  table: the inbox and its mutes, preferences, push, digests, announcements.
+  Each is written for the database of `config/database.ts`: only MySQL gets
+  the collation code. Apps that ran the single migration of 0.1.0 or 0.2.0
+  get nothing new. See [Database tables](docs/reference.md#database-tables).
+
 ## 0.2.0
 
 - `node ace inbox:send [notification] [user]` sends one of the app's

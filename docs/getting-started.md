@@ -53,8 +53,8 @@ node ace add adonis-inertia-notifications
 
 `add` installs the package and runs its `configure` hook. The hook:
 
-- publishes `config/inbox.ts` and the `create_inbox_notifications_table`
-  migration;
+- publishes `config/inbox.ts` and the migrations, one per feature, written
+  for your database (see [Database tables](./reference.md#database-tables));
 - registers the provider and the commands in `adonisrc.ts`;
 - adds the toast middleware to the **router** stack in `start/kernel.ts`;
 - prints the wiring steps of [Set up the server](#set-up-the-server).
@@ -75,21 +75,21 @@ npm i adonis-inertia-notifications   # or: npm i ./adonis-inertia-notifications-
 node ace configure adonis-inertia-notifications
 ```
 
-Then run the migration:
+Then run the migrations:
 
 ```sh
 node ace migration:run
 ```
 
-The migration creates these tables, with their default names:
+They create these tables, with their default names:
 `inbox_notifications`, `inbox_mutes`, `inbox_preferences`,
 `inbox_push_subscriptions`, `inbox_digest_items`, `inbox_announcements` and
 `inbox_announcement_states`. To use other names, set `table`, `mutesTable`,
 `preferencesTable`, `pushTable`, `digestTable`, `announcementsTable` or
 `announcementStatesTable` in `config/inbox.ts`, and edit the published
-migration to match **before** you run it.
+migrations to match **before** you run them.
 
-On MySQL, read [MySQL](#mysql) before you run it.
+On MySQL, read [MySQL](#mysql) before you run them.
 
 ## Set up the server
 
@@ -524,7 +524,7 @@ SQLite, Transmit).
 
 ### Where the migration goes
 
-The migration goes into the folder that `config/database.ts` names for the
+The migrations go into the folder that `config/database.ts` names for the
 default connection (`migrations.paths`). So `configure` imports that file,
 and the import needs the app's environment (its `.env`) to validate. When
 the file exists but cannot be imported (a failed env validation, for
@@ -532,8 +532,13 @@ example), `configure` stops with exit code 1, writes nothing, and says why.
 Run it again where the app starts. Only an app without `config/database.ts`
 gets `database/migrations`.
 
-`configure` publishes the create migration only once: it looks in every
-migrations folder first, and skips the file if it is already there.
+`configure` publishes each migration only once: it looks in every
+migrations folder first, and skips a file that is already there.
+
+The same file tells `configure` your database (the default connection's
+`client`). On MySQL the migrations set the collation of every table; on
+other databases they carry no MySQL code. Without `config/database.ts`
+they check the database when they run.
 
 ### MySQL
 
@@ -542,7 +547,10 @@ characters wide. Together with `unique_key` they form one unique index, and
 MySQL refuses an index key over 3072 bytes.
 
 **On MySQL every table is binary** (`utf8mb4_0900_bin`, MySQL 8.0.17 or
-newer). MariaDB is not supported for this. With a binary collation, tenants,
+newer): `configure` writes it into the migrations when `config/database.ts`
+uses `mysql2`. If you move an app to MySQL later, add
+`table.charset('utf8mb4')` and `table.collate('utf8mb4_0900_bin')` to each
+`createTable` before you run them there. MariaDB is not supported for this. With a binary collation, tenants,
 owners, keys, groups, categories and audiences compare exactly, as on
 PostgreSQL and SQLite. MySQL's default collation (`utf8mb4_0900_ai_ci`)
 ignores case and accents. An older `PAD SPACE` collation

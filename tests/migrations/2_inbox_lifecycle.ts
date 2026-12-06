@@ -11,12 +11,7 @@ export default class extends BaseSchema {
   protected mutesTableName = 'inbox_mutes'
 
   async up() {
-    // MySQL compares strings without regard to case and accents by default
-    // (and trailing spaces, under an older PAD SPACE collation): every
-    // table is binary there, so tenants, owners, keys, groups and audiences
-    // match exactly, as on the other databases (tenant "Acme" must never
-    // read tenant "acme"'s notifications). MySQL 8's binary collation pads
-    // nothing (utf8mb4_bin would take "x" for "x ").
+    // On MySQL, strings compare exactly (case, accents), as on other databases.
     const exact = (table: { charset(name: string): unknown; collate(name: string): unknown }) => {
       if (this.db.dialect.name !== 'mysql') return
       table.charset('utf8mb4')
@@ -37,13 +32,11 @@ export default class extends BaseSchema {
         ['notifiable_type', 'notifiable_id', 'tenant_id', 'group_key', 'collapses_until'],
         'inbox_notifications_collapse'
       )
-      // The by-key actions for every recipient (updateAll, retractAll...):
-      // every row with a key, in id order. 255 + 255 characters, at most
-      // 2040 bytes on MySQL's utf8mb4.
+      // The by-key actions for every recipient (updateAll, retractAll...).
       table.index(['unique_key', 'id'], 'inbox_notifications_key')
     })
 
-    // The groups each notifiable muted, per tenant like every inbox read.
+    // The groups each person muted.
     this.schema.createTable(this.mutesTableName, (table) => {
       exact(table)
       table.increments('id')
