@@ -1264,7 +1264,7 @@ test.group('Inbox store | replayed messages and optimistic guesses', () => {
   })
 })
 
-test.group('Inbox store | items from a server before stage 3', () => {
+test.group('Inbox store | items from an older server', () => {
   /** An item as a server before snooze, mute and collapse sends it. */
   const stage2 = (id: string, over: Partial<InboxItem> = {}) => {
     const old: Partial<InboxItem> = { ...item(id), ...over }
@@ -1275,7 +1275,7 @@ test.group('Inbox store | items from a server before stage 3', () => {
   }
   const NEUTRAL = { actorCount: 1, total: 1, muted: false, snoozedUntil: null, tabs: [] }
 
-  // Fails if a page, a primed page or a fetched item keeps an item without the stage 3
+  // Fails if a page, a primed page or a fetched item keeps an item without the newer
   // fields: the rows read `item.actors` and the like as they render.
   test('pages, primed rows and fetched items get neutral values', async ({ assert }) => {
     const { api, state } = setup({

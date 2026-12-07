@@ -212,7 +212,7 @@ test.group('stubs', () => {
     assert.include(output, "// routePrefix: '/_notifications'")
     assert.include(output, '// pruneAfterDays: 90')
     assert.include(output, "// realtime: 'auto'")
-    // Fails if the stage 3 options are missing from the stub: the actions
+    // Fails if the snooze and mute options are missing from the stub: the actions
     // and the tabs comment must know snooze and mute, and the mutes table and
     // the throttle must be there to uncomment.
     assert.include(output, 'snooze: true, mute: true')

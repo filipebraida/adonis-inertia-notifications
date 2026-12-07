@@ -266,7 +266,7 @@ test.group('InboxHeader', (group) => {
     })
     assert.equal(posts().at(-1)!.url, `${BASE}/archive`)
     assert.isNull(menu())
-    // The pause group (stage 4) is not there.
+    // The pause group is not there.
     assert.isNull(document.querySelector('[data-inbox-pause-option]'))
   })
 

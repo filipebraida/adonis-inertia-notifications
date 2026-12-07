@@ -767,9 +767,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.lengthOf(client.toast.store.getSnapshot().toasts, 1)
   })
 
-  test(`${fw.name}: rows from a server before stage 3 render, primed or fetched`, async ({
-    assert,
-  }) => {
+  test(`${fw.name}: rows from an older server render, primed or fetched`, async ({ assert }) => {
     later(visitUrl('/notifications'))
     const stage2 = (id: string, title: string) => {
       const old: Partial<InboxItem> = row(id, { title })

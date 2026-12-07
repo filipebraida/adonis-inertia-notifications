@@ -666,10 +666,10 @@ test.group('NotificationList', (group) => {
     assert.lengthOf(client.toast.store.getSnapshot().toasts, 1)
   })
 
-  // Fails if an item from a server before stage 3 (no `actors`, `actorCount`, `total`,
+  // Fails if an item from an older server (no `actors`, `actorCount`, `total`,
   // `muted`, `snoozedUntil`) reaches the rows as it is: rendering it threw, and took every
   // row down (a history entry from before a deploy, a mixed-version deploy).
-  test('rows from a server before stage 3 render, primed or fetched', async ({ assert }) => {
+  test('rows from an older server render, primed or fetched', async ({ assert }) => {
     const stage2 = (id: string, title: string) => {
       const old: Partial<InboxItem> = row(id, { title })
       for (const field of ['actors', 'actorCount', 'total', 'muted', 'snoozedUntil'] as const) {
