@@ -1,7 +1,7 @@
 {
   "name": "adonis-inertia-notifications",
   "description": "In-app notifications inbox and toasts for AdonisJS and Inertia.js, delivered through Facteur",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "engines": {
     "node": ">=24.0.0"
   },

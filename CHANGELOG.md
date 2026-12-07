@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.2
 
 - A relative time never rounds up to a whole next unit: "1 hour ago", not
   "60 minutes ago".
