@@ -23,7 +23,10 @@ export interface RealtimeAdapter {
   ): () => void
   /** This client's id, sent along with actions so the server skips the echo. */
   uid(): string | null
-  /** Called after the connection came back, when messages may have been lost. */
+  /**
+   * Called after the connection came back, when messages may have been
+   * lost, once the channels are subscribed again.
+   */
   onReconnect?(listener: () => void): () => void
   /**
    * Called with `false` when the connection drops and `true` when it is
@@ -37,6 +40,8 @@ export interface TransmitSubscriptionLike {
   /** Transmit's `create()` resolves even when refused or failed; only this flag tells. */
   readonly isCreated?: boolean
   create(): Promise<void>
+  /** Sends the subscription again; Transmit does it on reconnect without telling when it is done. */
+  forceCreate?(): Promise<void>
   delete(): Promise<void>
   onMessage<T>(cb: (m: T) => void): () => void
 }
@@ -176,6 +181,8 @@ export function transmitAdapter(
   let loading: Promise<TransmitLike | null> | null = null
   // Reconnect listeners registered before anything loaded the client.
   const awaiting = new Set<(t: TransmitLike) => void>()
+  // Settles once the live channels are subscribed again after a reconnect.
+  let resubscribed: Promise<void> = Promise.resolve()
 
   // Starts optimistic so the first `connected` is not taken for a recovery.
   let up = true
@@ -190,9 +197,8 @@ export function transmitAdapter(
   function adopt(instance: TransmitLike) {
     transmit = instance
     instance.on('reconnecting', () => reportStatus(false))
-    for (const attach of awaiting) attach(instance)
-    awaiting.clear()
     instance.on('connected', () => {
+      if (!up) resubscribed = resubscribe()
       reportStatus(true)
       for (const [channel, entry] of entries) {
         if (entry.handlers.size > 0 && entry.sub !== null && !entry.live) {
@@ -200,7 +206,25 @@ export function transmitAdapter(
         }
       }
     })
+    // After our `connected` listener, so theirs sees `resubscribed` set.
+    for (const attach of awaiting) attach(instance)
+    awaiting.clear()
     return instance
+  }
+
+  /**
+   * Transmit re-sends each subscription after `connected`, with no way to
+   * know when it is done; a refresh before that can miss a message. So the
+   * adapter sends them again itself and waits.
+   */
+  function resubscribe(): Promise<void> {
+    const runs: Promise<void>[] = []
+    for (const [channel, entry] of entries) {
+      const sub = entry.sub
+      if (entry.handlers.size === 0 || !entry.live || !sub?.forceCreate) continue
+      runs.push(schedule(channel, entry, () => sub.forceCreate!()))
+    }
+    return Promise.all(runs).then(() => {})
   }
 
   function load(): Promise<TransmitLike | null> {
@@ -240,7 +264,7 @@ export function transmitAdapter(
   // Handle a promise's rejection here, or it surfaces unhandled on a page that never subscribes.
   else if (typeof source === 'object') void load()
 
-  function schedule(channel: string, entry: ChannelEntry, op: () => Promise<void>) {
+  function schedule(channel: string, entry: ChannelEntry, op: () => Promise<void>): Promise<void> {
     // Log an error and keep the queue running.
     const run = entry.tail.then(op).catch((error) => {
       console.error(`${LOG_PREFIX} realtime operation failed on "${channel}"`, error)
@@ -252,6 +276,7 @@ export function transmitAdapter(
         entries.delete(channel)
       }
     })
+    return run
   }
 
   function flush(entry: ChannelEntry) {
@@ -377,7 +402,9 @@ export function transmitAdapter(
       const onConnected = () => {
         if (!active || !lost) return
         lost = false
-        listener()
+        void resubscribed.then(() => {
+          if (active) listener()
+        })
       }
       let attached: TransmitLike | null = null
       const attach = (t: TransmitLike | null) => {

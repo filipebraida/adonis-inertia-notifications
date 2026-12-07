@@ -39,8 +39,9 @@ another node.
 `maxReconnectAttempts: Number.POSITIVE_INFINITY`, and it keeps retrying (see
 [Realtime](./realtime.md)).
 
-After it reconnects, the inbox refreshes its counts and its loaded list, so
-whatever was sent meanwhile shows up.
+After it reconnects, and once its channels are subscribed again, the inbox
+refreshes its counts and its loaded list, so whatever was sent meanwhile
+shows up.
 
 While the connection is down, the counts are polled every 30 s
 (`fallbackPoll`). This also covers a case the browser does not recover from:

@@ -405,7 +405,9 @@ function silenceErrors() {
 }
 
 /** Shaped like `Transmit` from @adonisjs/transmit-client 1.1. */
-function fakeTransmit(opts: { failCreate?: boolean; refuse?: boolean } = {}) {
+function fakeTransmit(
+  opts: { failCreate?: boolean; refuse?: boolean; holdForce?: Promise<void> } = {}
+) {
   const events = new Map<string, Set<() => void>>()
   const calls: string[] = []
   const subs = new Map<string, { handlers: Set<(m: unknown) => void>; created: boolean }>()
@@ -428,6 +430,10 @@ function fakeTransmit(opts: { failCreate?: boolean; refuse?: boolean } = {}) {
           // Like Transmit 1.1, a refused or failed request resolves anyway.
           if (opts.refuse) return
           s.created = true
+        },
+        async forceCreate() {
+          calls.push(`force ${channel}`)
+          await (opts.holdForce ?? tick())
         },
         get isCreated() {
           return s.created
@@ -514,6 +520,7 @@ test.group('transmitAdapter', () => {
     transmit.fire('connected')
     transmit.fire('reconnecting')
     transmit.fire('connected')
+    await tick(10)
     assert.equal(fired, 1)
   })
 
@@ -679,11 +686,13 @@ test.group('transmitAdapter', () => {
     assert.equal(calls, 1)
     transmit.fire('reconnecting')
     transmit.fire('connected')
+    await tick(10)
     assert.equal(fired, 1)
 
     off()
     transmit.fire('reconnecting')
     transmit.fire('connected')
+    await tick(10)
     assert.equal(fired, 1)
   })
 
@@ -903,7 +912,7 @@ test.group('transmitAdapter', () => {
     }
   })
 
-  test('onReconnect fires on connected after reconnecting, not on the first connect', ({
+  test('onReconnect fires on connected after reconnecting, not on the first connect', async ({
     assert,
   }) => {
     const transmit = fakeTransmit()
@@ -916,14 +925,42 @@ test.group('transmitAdapter', () => {
     transmit.fire('reconnecting')
     transmit.fire('reconnecting')
     transmit.fire('connected')
+    await tick()
     assert.equal(fired, 1)
     transmit.fire('connected')
+    await tick()
     assert.equal(fired, 1)
 
     off()
     off()
     transmit.fire('reconnecting')
     transmit.fire('connected')
+    await tick()
+    assert.equal(fired, 1)
+  })
+
+  test('onReconnect waits until the live channels are subscribed again', async ({ assert }) => {
+    let release!: () => void
+    const holdForce = new Promise<void>((resolve) => (release = resolve))
+    const transmit = fakeTransmit({ holdForce })
+    const adapter = transmitAdapter(transmit)
+    adapter.subscribe('user/1', () => {})
+    await tick()
+    await tick()
+    let fired = 0
+    adapter.onReconnect!(() => fired++)
+
+    transmit.fire('reconnecting')
+    transmit.fire('connected')
+    await tick()
+    // A message sent before the server has the subscription again is lost:
+    // a refresh now could miss it.
+    assert.include(transmit.calls, 'force user/1')
+    assert.equal(fired, 0)
+
+    release()
+    await tick()
+    await tick()
     assert.equal(fired, 1)
   })
 })
