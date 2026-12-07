@@ -675,6 +675,28 @@ test.group('toaster: keyboard and focus', (group) => {
     assert.equal(document.activeElement, t.item(id))
   })
 
+  // Fails if a modifier the shortcut does not name still triggers it: AltGr
+  // is Ctrl+Alt on Windows, so typing AltGr+T would jump to the toasts.
+  test('a shortcut ignores a press with other modifiers', ({ assert }) => {
+    t = setup({ hotkey: ['altKey', 'KeyT'] })
+    dispose = t.controller.mount()
+    const id = t.show('Saved')
+    button()
+    const event = new KeyboardEvent('keydown', {
+      code: 'KeyT',
+      key: 't',
+      altKey: true,
+      ctrlKey: true,
+      cancelable: true,
+    })
+    document.dispatchEvent(event)
+    assert.isFalse(event.defaultPrevented)
+    assert.notEqual(document.activeElement, t.item(id))
+    t.set({ hotkey: 'F8' })
+    press(document, { code: 'F8', key: 'F8', shiftKey: true })
+    assert.notEqual(document.activeElement, t.item(id))
+  })
+
   test('Escape leaves a toast that cannot be dismissed open', ({ assert }) => {
     t = setup()
     dispose = t.controller.mount()

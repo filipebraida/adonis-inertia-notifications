@@ -116,6 +116,7 @@
     "luxon": "^3.0.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "tailwindcss": "^4.1.0",
     "vue": "^3.5.0"
   },
   "peerDependenciesMeta": {
@@ -150,6 +151,9 @@
       "optional": true
     },
     "react-dom": {
+      "optional": true
+    },
+    "tailwindcss": {
       "optional": true
     },
     "vue": {

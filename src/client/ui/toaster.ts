@@ -651,7 +651,9 @@ function mountController(
       hotkey.length > 0 &&
       hotkey.every((key) =>
         modifiers.includes(key as Modifier) ? event[key as Modifier] : event.code === key
-      )
+      ) &&
+      // No other modifier: AltGr is Ctrl+Alt on Windows, and types a character.
+      modifiers.every((key) => hotkey.includes(key) || !event[key])
     const newest = items()[0]
     if (!pressed || !newest) return
 

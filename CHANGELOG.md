@@ -6,6 +6,9 @@
   "60 minutes ago".
 - A locale `Intl` rejects (such as `pt_BR`) no longer throws in the bell's
   badge: the default locale is used.
+- The toaster's shortcut ignores a press with a modifier it does not name,
+  so AltGr (Ctrl+Alt on Windows) no longer triggers an Alt shortcut.
+- `tailwindcss` ^4.1 is declared as an optional peer dependency.
 
 ## 0.3.1
 
