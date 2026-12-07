@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.1
 
 - The migrations follow AdonisJS's naming: `create_inbox_preferences_table`,
   `create_inbox_push_subscriptions_table`, `create_inbox_digest_items_table`
