@@ -334,6 +334,12 @@ test.group('notification center: bell label', (group) => {
     assert.equal(badgeText(100, 99), '99+')
     assert.equal(badgeText(1500, 9999, 'en'), '1,500')
   })
+
+  // Fails if a locale `Intl` rejects (`pt_BR`) throws and takes the bell down.
+  test('a bad locale falls back in the badge text', ({ assert }) => {
+    assert.equal(badgeText(3, 99, 'pt_BR'), '3')
+    assert.equal(badgeText(100, 99, 'not a locale!'), '99+')
+  })
 })
 
 test.group('notification center: list keys', (group) => {

@@ -86,6 +86,18 @@ test.group('inbox item helpers', () => {
     assert.include(absoluteTime('2026-11-15T12:00:00Z', 'en'), '2026')
   })
 
+  // Fails if a count rounds up to a whole next unit ("60 minutes ago").
+  test('a time that rounds up to the next unit reads in that unit', ({ assert }) => {
+    const now = Date.parse('2026-11-15T12:00:00Z')
+    const ago = (seconds: number) =>
+      relativeTime(new Date(now - seconds * 1000).toISOString(), now, 'en', 'Just now')
+    assert.equal(ago(3580), '1 hour ago')
+    assert.equal(ago(3500), '58 minutes ago')
+    assert.equal(ago(23.6 * 3600), 'yesterday')
+    assert.equal(ago(6.6 * 86_400), 'last week')
+    assert.equal(ago(90 * 60), '2 hours ago')
+  })
+
   test('a time ahead of the clock reads as just now; a bad locale falls back', ({ assert }) => {
     const now = Date.parse('2026-11-15T12:00:00Z')
     // The server's clock may run ahead of the browser's.
@@ -548,7 +560,7 @@ test.group('snooze times, in the local time of the browser', (group) => {
   })
 })
 
-test.group('inbox item helpers | an item from a server before stage 3', () => {
+test.group('inbox item helpers | an item from an older server', () => {
   // Fails if `actorsText` or `stackedActors` read `actors` without a default: an item from
   // an older server (no `actors`, no `actorCount`) would throw while every row renders.
   test('the actor helpers do not throw on an item without actors', ({ assert }) => {

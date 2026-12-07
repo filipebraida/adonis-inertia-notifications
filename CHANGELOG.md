@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A relative time never rounds up to a whole next unit: "1 hour ago", not
+  "60 minutes ago".
+- A locale `Intl` rejects (such as `pt_BR`) no longer throws in the bell's
+  badge: the default locale is used.
+
 ## 0.3.1
 
 - The migrations follow AdonisJS's naming: `create_inbox_preferences_table`,

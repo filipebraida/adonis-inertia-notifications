@@ -188,8 +188,13 @@ export function relativeTime(
     locale,
     (tag) => new Intl.RelativeTimeFormat(tag, { numeric: 'auto' })
   )
-  for (const [unit, size] of UNITS) {
-    if (-seconds >= size) return format.format(Math.round(seconds / size), unit)
+  for (const [index, [unit, size]] of UNITS.entries()) {
+    if (-seconds < size) continue
+    const count = Math.round(-seconds / size)
+    // 59.7 minutes round to 60: read as the next unit, "1 hour ago".
+    const larger = UNITS[index - 1]
+    if (larger && count * size >= larger[1]) return format.format(-1, larger[0])
+    return format.format(-count, unit)
   }
   return justNow
 }
