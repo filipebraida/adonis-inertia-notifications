@@ -1003,6 +1003,18 @@ test.group('initNotifications | preferences', (group) => {
     assert.deepEqual(toasts(), [{ type: 'error', title: 'Your preferences could not be saved.' }])
   })
 
+  test('a save answered 401 signs the inbox out, with no toast', async ({ assert }) => {
+    const { bindings, notifications, toasts } = client()
+    bindings.emitPage({ inbox: prop({ url: '/inbox' }) })
+    await notifications.preferences.load()
+    bindings.respond(() => ({ status: 401, headers: {}, data: {} }))
+
+    await notifications.preferences.setPreference('billing', 'mail', false)
+
+    assert.isTrue(notifications.inbox.store.getSnapshot().signedOut)
+    assert.deepEqual(toasts(), [])
+  })
+
   test('the text is the translation at the time of the failure', async ({ assert }) => {
     const { bindings, notifications, toasts } = client()
     bindings.emitPage({ inbox: prop({ url: '/inbox' }) })

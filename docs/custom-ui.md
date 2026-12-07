@@ -198,7 +198,7 @@ The same in every view:
 | `identity`                                     | `string \| null`                                                              | The shared prop's opaque key of whose inbox this is. A change of it (or of `channel` / `url`) means another inbox: every list and count is dropped.                                                    |
 | `categoryFilter`, `filterCategories`           | `boolean`, `InboxCategory[]`                                                  | Whether there are category chips, and the chips in order (every category, or the config's subset with its labels).                                                                                     |
 | `inboxAbsent`                                  | `boolean`                                                                     | The page has no inbox: its prop was missing before any page shared it (a guest page, `shareInbox` not wired), or the user logged out. A list shows its empty state instead of loading.                 |
-| `signedOut`                                    | `boolean`                                                                     | The page's inbox prop is `null`: nobody is signed in (as opposed to a missing prop).                                                                                                                   |
+| `signedOut`                                    | `boolean`                                                                     | The page's inbox prop is `null`, or an inbox request answered 401: nobody is signed in (as opposed to a missing prop).                                                                                                                   |
 
 ### View state
 

@@ -1358,6 +1358,71 @@ test.group('initNotifications | a failed inbox action with no list on screen', (
   })
 })
 
+test.group('initNotifications | an expired session (401)', (group) => {
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+  })
+
+  /** A signed-in page whose inbox routes now answer 401. */
+  function expired() {
+    const bindings = fakeBindings()
+    let status = 200
+    bindings.respond((req) => {
+      if (status === 401) return { status: 401, headers: {}, data: {} }
+      if (req.method === 'get') return ok({ counts: counts(1, 1) })
+      return { status: 500, headers: {}, data: {} }
+    })
+    const client = init(bindings)
+    bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) })
+    const toasts = () => client.toast.store.getSnapshot().toasts
+    return { bindings, client, toasts, expire: () => (status = 401) }
+  }
+
+  test('an action answered 401 signs the inbox out, with no toast', async ({ assert }) => {
+    const { client, toasts, expire } = expired()
+    expire()
+    await client.inbox.read(ID1)
+    const s = client.inbox.store.getSnapshot()
+    assert.isTrue(s.signedOut)
+    assert.isNull(s.channel)
+    assert.isNull(s.actionError)
+    assert.equal(s.counts.unread, 0)
+    assert.deepEqual(toasts(), [])
+  })
+
+  test('a refresh answered 401 signs it out, and the next ones send nothing', async ({
+    assert,
+  }) => {
+    const { bindings, client, expire } = expired()
+    expire()
+    await client.inbox.refresh({ list: false })
+    assert.isTrue(client.inbox.store.getSnapshot().signedOut)
+    const sent = bindings.requests.length
+    await client.inbox.refresh({ list: false })
+    assert.equal(bindings.requests.length, sent)
+  })
+
+  test('the next page with the prop signs it back in', async ({ assert }) => {
+    const { bindings, client, expire } = expired()
+    expire()
+    await client.inbox.refresh({ list: false })
+    bindings.emitPage({ inbox: prop({ counts: counts(3, 3) }) })
+    const s = client.inbox.store.getSnapshot()
+    assert.isFalse(s.signedOut)
+    assert.equal(s.counts.unread, 3)
+  })
+
+  test('a 403 is not taken for a logout', async ({ assert }) => {
+    const bindings = fakeBindings()
+    bindings.respond(() => ({ status: 403, headers: {}, data: {} }))
+    const client = init(bindings)
+    bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) })
+    await client.inbox.read(ID1)
+    assert.isFalse(client.inbox.store.getSnapshot().signedOut)
+    assert.isNotNull(client.inbox.store.getSnapshot().actionError)
+  })
+})
+
 test.group('initNotifications | browser alerts', (group) => {
   group.each.teardown(() => {
     getNotificationsClient()?.destroy()

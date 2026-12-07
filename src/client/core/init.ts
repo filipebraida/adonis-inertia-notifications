@@ -230,11 +230,17 @@ export function initNotifications(
     settings: { ...opts.toasts, limit: opts.toasts?.limit ?? opts.maxToasts },
     bindings,
   })
+  // A 401 means the session expired: the inbox is shown signed out, as on a
+  // page without the prop, until a page brings it back.
+  const signOut = () => {
+    if (!inbox.store.getSnapshot().signedOut) inbox.hydrate(null)
+  }
   // The url is read lazily, so `inbox` is only used once a request is made.
   const http = new InboxHttp(bindings, {
     baseUrl: () => inbox.store.getSnapshot().url,
     uid: () => adapter?.uid() ?? null,
     timeout: requestTimeout,
+    onUnauthorized: signOut,
   })
   const inbox = createInboxApi(http, { bindings })
   const preferences = createPreferencesStore(http, {
@@ -248,6 +254,7 @@ export function initNotifications(
     baseUrl: () => inbox.store.getSnapshot().url,
     uid: () => adapter?.uid() ?? null,
     timeout: requestTimeout,
+    onUnauthorized: signOut,
   })
   const push = createPushStore({
     http: pushHttp,

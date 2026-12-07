@@ -101,6 +101,8 @@ export class InboxHttp {
       /** Ms before a request without an answer fails ({@link DEFAULT_REQUEST_TIMEOUT}). */
       timeout?: number
       timers?: HttpTimers
+      /** Called on a 401, before the request rejects: the session is gone. */
+      onUnauthorized?: () => void
     }
   ) {}
 
@@ -280,6 +282,7 @@ export class InboxHttp {
       this.#inflight.delete(abort)
       if (timer !== null) timers.clearTimer(timer)
     }
+    if (res.status === 401) this.opts.onUnauthorized?.()
     if (res.status < 200 || res.status >= 300) throw new InboxHttpError(res.status, res.data)
     return res.data as T
   }

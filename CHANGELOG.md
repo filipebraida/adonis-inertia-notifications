@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- After a reconnect, the inbox refreshes once its channels are subscribed
+  again, so a message sent in between is no longer missed.
+- An inbox request answered 401 signs the inbox out (`signedOut`), as a
+  `null` prop does: no error toast, polling and realtime stop, and the next
+  page with the prop brings it back.
+
 ## 0.3.2
 
 - A relative time never rounds up to a whole next unit: "1 hour ago", not

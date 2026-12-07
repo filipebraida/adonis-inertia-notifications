@@ -787,6 +787,10 @@ shareInbox(ctx) or check auth". A `null` prop is the server saying nobody is
 signed in, not a wiring mistake. `inboxAbsent` is true in both cases;
 `signedOut` only for `null`.
 
+An inbox request answered 401 (the session expired) counts as a `null`
+prop: the inbox is signed out, with no error toast, and polling and the
+realtime channel stop. The next page that shares the prop brings it back.
+
 ### Find the page's parts in tests
 
 The page's parts are `[data-inbox-page]`, `[data-inbox-day]`,
