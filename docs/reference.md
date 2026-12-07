@@ -1233,20 +1233,17 @@ per feature, written for the database of `config/database.ts` (see
 A table is only read when its feature is configured.
 
 `configure` publishes each file once: it looks in every migrations folder of
-the default connection first. An app whose create migration already makes
-every table (installs of 0.1.0 and 0.2.0) gets no other. One whose create
-migration predates the lifecycle schema gets `<time>_inbox_lifecycle.ts`,
-which adds it.
+the default connection first.
 
 | Table                       | Config key                | Needed for                                    | Migration                             |
 | --------------------------- | ------------------------- | --------------------------------------------- | ------------------------------------- |
 | `inbox_notifications`       | `table`                   | Every inbox item                              | `<time>_create_inbox_notifications_table.ts` |
 | `inbox_mutes`               | `mutesTable`              | Muted threads (`actions.mute`, `.group()`)    | `<time>_create_inbox_notifications_table.ts` |
-| `inbox_preferences`         | `preferencesTable`        | `preferences` and `pause`                     | `<time>_inbox_preferences.ts`         |
-| `inbox_push_subscriptions`  | `pushTable`               | `push`                                        | `<time>_inbox_push_subscriptions.ts`  |
-| `inbox_digest_items`        | `digestTable`             | `digests` (also the pause, the hours and `unlessReadWithin`) | `<time>_inbox_digest_items.ts` |
-| `inbox_announcements`       | `announcementsTable`      | `announcements`                               | `<time>_inbox_announcements.ts`       |
-| `inbox_announcement_states` | `announcementStatesTable` | `announcements`                               | `<time>_inbox_announcements.ts`       |
+| `inbox_preferences`         | `preferencesTable`        | `preferences` and `pause`                     | `<time>_create_inbox_preferences_table.ts`         |
+| `inbox_push_subscriptions`  | `pushTable`               | `push`                                        | `<time>_create_inbox_push_subscriptions_table.ts`  |
+| `inbox_digest_items`        | `digestTable`             | `digests` (also the pause, the hours and `unlessReadWithin`) | `<time>_create_inbox_digest_items_table.ts` |
+| `inbox_announcements`       | `announcementsTable`      | `announcements`                               | `<time>_create_inbox_announcements_table.ts`       |
+| `inbox_announcement_states` | `announcementStatesTable` | `announcements`                               | `<time>_create_inbox_announcements_table.ts`       |
 
 The migrations create these names. To use another name, set the config key
 and edit the migration before you run it.

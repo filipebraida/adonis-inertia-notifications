@@ -66,7 +66,6 @@ test.group('stubs', () => {
   test('migration stubs carry only the code of the app database', ({ assert }) => {
     for (const name of [
       'inbox_notifications',
-      'inbox_lifecycle',
       'inbox_preferences',
       'inbox_push_subscriptions',
       'inbox_digest_items',
@@ -102,11 +101,10 @@ test.group('stubs', () => {
     }
     for (const [name, file] of [
       ['inbox_notifications', 'create_inbox_notifications_table'],
-      ['inbox_lifecycle', 'inbox_lifecycle'],
-      ['inbox_preferences', 'inbox_preferences'],
-      ['inbox_push_subscriptions', 'inbox_push_subscriptions'],
-      ['inbox_digest_items', 'inbox_digest_items'],
-      ['inbox_announcements', 'inbox_announcements'],
+      ['inbox_preferences', 'create_inbox_preferences_table'],
+      ['inbox_push_subscriptions', 'create_inbox_push_subscriptions_table'],
+      ['inbox_digest_items', 'create_inbox_digest_items_table'],
+      ['inbox_announcements', 'create_inbox_announcements_table'],
     ]) {
       const source = readFileSync(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
       const output = compile(source, { props: Object.keys(data) })(data)
@@ -125,7 +123,10 @@ test.group('stubs', () => {
     const source = await readFile(join(stubsRoot, 'make/migration/inbox_preferences.stub'), 'utf8')
     assert.notInclude(source, '`')
     const output = render(source)
-    assert.include(output, '"to":"database/migrations/1700000000000_inbox_preferences.ts"')
+    assert.include(
+      output,
+      '"to":"database/migrations/1700000000000_create_inbox_preferences_table.ts"'
+    )
     assert.include(output, 'createTable(this.tableName')
     assert.include(output, "tableName = 'inbox_preferences'")
     assert.notInclude(output, 'inbox_notifications')
@@ -139,7 +140,10 @@ test.group('stubs', () => {
     const source = await readFile(join(stubsRoot, 'make/migration/inbox_digest_items.stub'), 'utf8')
     assert.notInclude(source, '`')
     const output = render(source)
-    assert.include(output, '"to":"database/migrations/1700000000000_inbox_digest_items.ts"')
+    assert.include(
+      output,
+      '"to":"database/migrations/1700000000000_create_inbox_digest_items_table.ts"'
+    )
     assert.include(output, 'createTable(this.tableName')
     assert.include(output, "tableName = 'inbox_digest_items'")
     assert.notInclude(output, 'inbox_notifications')
@@ -156,7 +160,10 @@ test.group('stubs', () => {
     )
     assert.notInclude(source, '`')
     const output = render(source)
-    assert.include(output, '"to":"database/migrations/1700000000000_inbox_announcements.ts"')
+    assert.include(
+      output,
+      '"to":"database/migrations/1700000000000_create_inbox_announcements_table.ts"'
+    )
     assert.include(output, "tableName = 'inbox_announcements'")
     assert.include(output, "statesTableName = 'inbox_announcement_states'")
     assert.include(output, 'createTable(this.tableName')
@@ -170,20 +177,18 @@ test.group('stubs', () => {
     assert.notInclude(output, 'table.json(')
   })
 
-  // Fails if the alter stub stops rendering (tempura chokes on a backtick
-  // in a comment) or loses its destination.
-  test('lifecycle migration stub renders its destination and alters the table', async ({
-    assert,
-  }) => {
-    for (const name of ['inbox_notifications', 'inbox_lifecycle', 'inbox_push_subscriptions']) {
+  // Fails if a migration stub has a backtick, on which tempura chokes.
+  test('migration stubs have no backtick', async ({ assert }) => {
+    for (const name of [
+      'inbox_notifications',
+      'inbox_preferences',
+      'inbox_push_subscriptions',
+      'inbox_digest_items',
+      'inbox_announcements',
+    ]) {
       const source = await readFile(join(stubsRoot, `make/migration/${name}.stub`), 'utf8')
       assert.notInclude(source, '`', name)
     }
-    const source = await readFile(join(stubsRoot, 'make/migration/inbox_lifecycle.stub'), 'utf8')
-    const output = render(source)
-    assert.include(output, '"to":"database/migrations/1700000000000_inbox_lifecycle.ts"')
-    assert.include(output, 'alterTable(this.tableName')
-    assert.include(output, 'createTable(this.mutesTableName')
   })
 
   test('notification stub renders an inbox-aware notification class', async ({ assert }) => {

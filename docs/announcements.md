@@ -33,10 +33,8 @@ shared prop, the counts or the items.
 
 ## Quick start
 
-1. Run the announcements migration (`<time>_inbox_announcements.ts`).
-   `node ace configure adonis-inertia-notifications` publishes it, once,
-   unless your create migration already makes the two tables (installs of
-   0.1.0 and 0.2.0).
+1. Run the announcements migration (`<time>_create_inbox_announcements_table.ts`).
+   `node ace configure adonis-inertia-notifications` publishes it.
 2. Add an `announcements` block to `config/inbox.ts`. An empty `{}` is enough
    for announcements to everyone:
 

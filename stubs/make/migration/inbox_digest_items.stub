@@ -1,5 +1,5 @@
 {{{
-  exports({ to: app.makePath(folder, time + '_inbox_digest_items.ts') })
+  exports({ to: app.makePath(folder, time + '_create_inbox_digest_items_table.ts') })
 }}}
 import { BaseSchema } from '@adonisjs/lucid/schema'
 

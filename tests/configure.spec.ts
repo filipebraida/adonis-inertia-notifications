@@ -140,39 +140,10 @@ async function runConfigure(
 
 const read = (path: string) => readFile(new URL(path, APP_DIR), 'utf8')
 
-/**
- * The create migration as the first release published it: no lifecycle
- * schema, which is what tells configure the app needs the alter one.
- */
-const LEGACY_CREATE = readFile(
-  new URL('tests/migrations/1_create_inbox_notifications_table.ts', BASE_URL),
-  'utf8'
-)
-
-/**
- * The single create migration of 0.1.0 and 0.2.0: all seven tables in one
- * file. Apps that ran it get no other migration.
- */
-const ALL_IN_ONE_CREATE = readFile(
-  new URL('tests/fixtures/migrations/create_inbox_notifications_0_2.ts', BASE_URL),
-  'utf8'
-)
-
 async function published(suffix: string, dir = 'database/migrations') {
   const files = await readdir(new URL(`${dir}/`, APP_DIR)).catch(() => [] as string[])
   return files.filter((file) => file.endsWith(suffix))
 }
-
-/**
- * A create migration published before preferences existed: it has the
- * lifecycle schema (the `throttled` column) and no preferences table.
- */
-const LIFECYCLE_CREATE = LEGACY_CREATE.then((source) =>
-  source.replace(
-    "table.boolean('quiet').notNullable().defaultTo(false)",
-    "table.boolean('quiet').notNullable().defaultTo(false)\n      table.boolean('throttled').notNullable().defaultTo(false)"
-  )
-)
 
 /** An app like the starter kit: its migrations live in modules. */
 const MODULE_DIR = 'app/notifications/database/migrations'
@@ -235,161 +206,16 @@ test.group('configure', (group) => {
     )
   })
 
-  // Fails if configure stops adding the alter migration to apps that ran the
-  // first create migration, or adds it on every run.
-  test('publishes the lifecycle migration once for an app with the old table', async ({
-    assert,
-  }) => {
-    await runConfigure(2, {
-      '1700000000000_create_inbox_notifications_table.ts': await LEGACY_CREATE,
-    })
-
-    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
-    const lifecycle = await published('_inbox_lifecycle.ts')
-    assert.lengthOf(lifecycle, 1)
-    assert.match(lifecycle[0], /^\d+_inbox_lifecycle\.ts$/)
-    // After the create one, so it runs on an existing table.
-    assert.isAbove(Number.parseInt(lifecycle[0]), 1700000000000)
-    assert.include(await read(`database/migrations/${lifecycle[0]}`), 'alterTable')
-  })
-
-  // Fails if a new app gets the alter migration on top of a create one that
-  // already has the lifecycle schema (its migrate would fail).
-  test('a new app gets no lifecycle migration, however often it runs', async ({ assert }) => {
-    await runConfigure(2)
-
-    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
-    assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
-  })
-
-  // Fails if configure only recognizes the tables written with single
-  // quotes: a create migration a formatter rewrote would get duplicates, and
-  // its migrate would fail.
-  for (const quote of ["'", '"', '`']) {
-    test(`an app with the 0.2.0 create migration in ${quote} quotes gets nothing more`, async ({
-      assert,
-    }) => {
-      const create = await ALL_IN_ONE_CREATE
-      await runConfigure(2, {
-        '1700000000000_create_inbox_notifications_table.ts': create.replaceAll("'", quote),
-      })
-      assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
-      assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
-      assert.lengthOf(await published('_inbox_preferences.ts'), 0)
-      assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
-      assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
-      assert.lengthOf(await published('_inbox_announcements.ts'), 0)
-    })
-  }
-
-  // Fails if configure stops adding the preferences table to an app whose
-  // create migration predates it, or adds it twice.
-  test('publishes the preferences migration once for an app without the table', async ({
-    assert,
-  }) => {
-    const create = await LIFECYCLE_CREATE
-    assert.include(create, "'throttled'")
-    await runConfigure(2, { '1700000000000_create_inbox_notifications_table.ts': create })
-
-    assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 1)
-    assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
-    const preferences = await published('_inbox_preferences.ts')
-    assert.lengthOf(preferences, 1)
-    assert.isAbove(Number.parseInt(preferences[0]), 1700000000000)
-    assert.include(await read(`database/migrations/${preferences[0]}`), "'inbox_preferences'")
-  })
-
-  // Fails if configure stops adding the push subscriptions table to an app
-  // whose create migration predates it, or adds it twice.
-  test('publishes the push subscriptions migration once for an app without the table', async ({
-    assert,
-  }) => {
-    // A create migration from before push: it makes the preferences table too.
-    const lifecycle = await LIFECYCLE_CREATE
-    const create = lifecycle.replace(
-      "protected tableName = 'inbox_notifications'",
-      "protected tableName = 'inbox_notifications'\n  protected preferencesTableName = 'inbox_preferences'"
-    )
-    assert.include(create, "'inbox_preferences'")
-    await runConfigure(2, { '1700000000000_create_inbox_notifications_table.ts': create })
-
-    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
-    const push = await published('_inbox_push_subscriptions.ts')
-    assert.lengthOf(push, 1)
-    assert.isAbove(Number.parseInt(push[0]), 1700000000000)
-    assert.include(await read(`database/migrations/${push[0]}`), "'inbox_push_subscriptions'")
-  })
-
-  // The first release's table needs both: the alter one and the preferences one.
-  test('an app with the first table gets the lifecycle and the preferences migrations', async ({
-    assert,
-  }) => {
-    await runConfigure(2, {
-      '1700000000000_create_inbox_notifications_table.ts': await LEGACY_CREATE,
-    })
-    assert.lengthOf(await published('_inbox_lifecycle.ts'), 1)
-    assert.lengthOf(await published('_inbox_preferences.ts'), 1)
-    assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 1)
-    assert.lengthOf(await published('_inbox_digest_items.ts'), 1)
-    assert.lengthOf(await published('_inbox_announcements.ts'), 1)
-  })
-
-  // an app installed before digests (its create migration
-  // has every other table) gets the held items table, once.
-  test('publishes the digest items migration once for an app that has the other tables', async ({
-    assert,
-  }) => {
-    const lifecycle = await LIFECYCLE_CREATE
-    const create = lifecycle.replace(
-      "protected tableName = 'inbox_notifications'",
-      "protected tableName = 'inbox_notifications'\n  protected preferencesTableName = 'inbox_preferences'\n  protected pushTableName = 'inbox_push_subscriptions'"
-    )
-    await runConfigure(2, { '1700000000000_create_inbox_notifications_table.ts': create })
-
-    assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
-    assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
-    const digests = await published('_inbox_digest_items.ts')
-    assert.lengthOf(digests, 1)
-    assert.isAbove(Number.parseInt(digests[0]), 1700000000000)
-    assert.include(await read(`database/migrations/${digests[0]}`), "'inbox_digest_items'")
-  })
-
-  // an app installed before announcements (its create
-  // migration has the other five tables) gets the two announcement tables
-  // from one migration, once.
-  test('publishes the announcements migration once for an app that has the other tables', async ({
-    assert,
-  }) => {
-    const lifecycle = await LIFECYCLE_CREATE
-    const create = lifecycle.replace(
-      "protected tableName = 'inbox_notifications'",
-      "protected tableName = 'inbox_notifications'\n  protected preferencesTableName = 'inbox_preferences'\n  protected pushTableName = 'inbox_push_subscriptions'\n  protected digestTableName = 'inbox_digest_items'"
-    )
-    await runConfigure(2, { '1700000000000_create_inbox_notifications_table.ts': create })
-
-    assert.lengthOf(await published('_inbox_lifecycle.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
-    assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
-    assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
-    const announcements = await published('_inbox_announcements.ts')
-    assert.lengthOf(announcements, 1)
-    assert.isAbove(Number.parseInt(announcements[0]), 1700000000000)
-    const contents = await read(`database/migrations/${announcements[0]}`)
-    assert.include(contents, "'inbox_announcements'")
-    assert.include(contents, "'inbox_announcement_states'")
-  })
-
   // Fails if a new app's tables are not one migration per feature, in an
   // order that runs, or if a second run adds any.
   test('a new app gets one migration per feature, in order, once', async ({ assert }) => {
     await runConfigure(2)
     const order = [
       '_create_inbox_notifications_table.ts',
-      '_inbox_preferences.ts',
-      '_inbox_push_subscriptions.ts',
-      '_inbox_digest_items.ts',
-      '_inbox_announcements.ts',
+      '_create_inbox_preferences_table.ts',
+      '_create_inbox_push_subscriptions_table.ts',
+      '_create_inbox_digest_items_table.ts',
+      '_create_inbox_announcements_table.ts',
     ]
     const files = []
     for (const suffix of order) {
@@ -443,22 +269,21 @@ test.group('configure', (group) => {
   test('finds the create migration in a module folder the app configured', async ({ assert }) => {
     await runConfigure(
       2,
-      { '1700000000000_create_inbox_notifications_table.ts': await LIFECYCLE_CREATE },
+      { '1700000000000_create_inbox_notifications_table.ts': '' },
       { dir: MODULE_DIR, database: MODULE_DATABASE }
     )
 
     assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
+    assert.lengthOf(await published('_create_inbox_preferences_table.ts'), 0)
     assert.lengthOf(await published('_create_inbox_notifications_table.ts', MODULE_DIR), 1)
-    assert.lengthOf(await published('_inbox_lifecycle.ts', MODULE_DIR), 0)
     // Next to the create one, where the app's migrate reads.
-    assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 1)
-    assert.lengthOf(await published('_inbox_push_subscriptions.ts'), 0)
-    assert.lengthOf(await published('_inbox_push_subscriptions.ts', MODULE_DIR), 1)
-    assert.lengthOf(await published('_inbox_digest_items.ts'), 0)
-    assert.lengthOf(await published('_inbox_digest_items.ts', MODULE_DIR), 1)
-    assert.lengthOf(await published('_inbox_announcements.ts'), 0)
-    assert.lengthOf(await published('_inbox_announcements.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_create_inbox_preferences_table.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_create_inbox_push_subscriptions_table.ts'), 0)
+    assert.lengthOf(await published('_create_inbox_push_subscriptions_table.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_create_inbox_digest_items_table.ts'), 0)
+    assert.lengthOf(await published('_create_inbox_digest_items_table.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_create_inbox_announcements_table.ts'), 0)
+    assert.lengthOf(await published('_create_inbox_announcements_table.ts', MODULE_DIR), 1)
   })
 
   // Fails if configure reads `app.config` as if the app were booted: `node ace
@@ -480,7 +305,7 @@ test.group('configure', (group) => {
   test('run by ace: reads a config/database.ts that imports another module', async ({ assert }) => {
     await runConfigure(
       1,
-      { '1700000000000_create_inbox_notifications_table.ts': await LIFECYCLE_CREATE },
+      { '1700000000000_create_inbox_notifications_table.ts': '' },
       {
         dir: MODULE_DIR,
         database: `import { paths } from './paths.js'
@@ -498,8 +323,8 @@ export default {
     )
 
     assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_create_inbox_preferences_table.ts'), 0)
+    assert.lengthOf(await published('_create_inbox_preferences_table.ts', MODULE_DIR), 1)
   })
 
   // Fails if a config/database.ts that throws (a failed env validation, in a
@@ -508,7 +333,7 @@ export default {
   test('run by ace: stops when config/database.ts throws', async ({ assert }) => {
     const { logs, command } = await runConfigure(
       1,
-      { '1700000000000_create_inbox_notifications_table.ts': await LIFECYCLE_CREATE },
+      { '1700000000000_create_inbox_notifications_table.ts': '' },
       {
         dir: MODULE_DIR,
         database: `throw new Error('Missing environment variable "DB_HOST"')\n`,
@@ -522,7 +347,7 @@ export default {
     assert.notInclude(output, 'Finish the wiring')
     assert.equal(command.exitCode, 1)
     assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 0)
+    assert.lengthOf(await published('_create_inbox_preferences_table.ts', MODULE_DIR), 0)
     assert.isFalse(
       await read('config/inbox.ts').then(
         () => true,
@@ -534,13 +359,13 @@ export default {
   test('run by ace: reads the migration folders from config/database.ts', async ({ assert }) => {
     await runConfigure(
       1,
-      { '1700000000000_create_inbox_notifications_table.ts': await LIFECYCLE_CREATE },
+      { '1700000000000_create_inbox_notifications_table.ts': '' },
       { dir: MODULE_DIR, database: MODULE_DATABASE, asAce: true }
     )
 
     assert.lengthOf(await published('_create_inbox_notifications_table.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts'), 0)
-    assert.lengthOf(await published('_inbox_preferences.ts', MODULE_DIR), 1)
+    assert.lengthOf(await published('_create_inbox_preferences_table.ts'), 0)
+    assert.lengthOf(await published('_create_inbox_preferences_table.ts', MODULE_DIR), 1)
   })
 
   // Fails if a run by ace reads the config of an earlier run: Node caches a

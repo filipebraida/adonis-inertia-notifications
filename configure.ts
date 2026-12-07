@@ -1,12 +1,10 @@
-import { access, readdir, readFile } from 'node:fs/promises'
-import { isAbsolute, join } from 'node:path'
+import { access, readdir } from 'node:fs/promises'
+import { isAbsolute } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import type Configure from '@adonisjs/core/commands/configure'
 
 import { stubsRoot } from './stubs/main.js'
-
-type Codemods = Awaited<ReturnType<Configure['createCodemods']>>
 
 /** The dialect the migrations are written for: `any` checks it when they run. */
 type Dialect = 'mysql' | 'other' | 'any'
@@ -69,46 +67,14 @@ async function publishedMigrations(command: Configure, folders: string[]) {
   return found
 }
 
-/** Whether a migration's source names a table, in any quote style (a formatter may rewrite them). */
-const names = (contents: string, word: string) => new RegExp(`(['"\`])${word}\\1`).test(contents)
-
-/**
- * The tables of each feature, one migration each, after the create one. An
- * app whose create migration already makes a table does not get it again.
- */
-const FEATURES = [
-  { stub: 'inbox_preferences', table: 'inbox_preferences' },
-  { stub: 'inbox_push_subscriptions', table: 'inbox_push_subscriptions' },
-  { stub: 'inbox_digest_items', table: 'inbox_digest_items' },
-  { stub: 'inbox_announcements', table: 'inbox_announcements' },
+/** The package's tables, one migration each, in the order they run. */
+const TABLES = [
+  'inbox_notifications',
+  'inbox_preferences',
+  'inbox_push_subscriptions',
+  'inbox_digest_items',
+  'inbox_announcements',
 ]
-
-/**
- * Publishes a migration once: skipped when the app has it already, or
- * when `has` says its tables are made elsewhere.
- */
-async function publish(
-  command: Configure,
-  codemods: Codemods,
-  migration: { stub: string; file: string; folder: string; dialect: Dialect; time: number },
-  published: string[],
-  has: string | null
-) {
-  const action = `create ${migration.folder}/*_${migration.file}.ts`
-  if (published.some((file) => file.endsWith(`_${migration.file}.ts`))) {
-    command.logger.action(action).skipped('already exists')
-    return
-  }
-  if (has) {
-    command.logger.action(action).skipped(has)
-    return
-  }
-  await codemods.makeUsingStub(stubsRoot, `make/migration/${migration.stub}.stub`, {
-    folder: migration.folder,
-    dialect: migration.dialect,
-    time: migration.time,
-  })
-}
 
 export async function configure(command: Configure) {
   const codemods = await command.createCodemods()
@@ -135,32 +101,23 @@ export async function configure(command: Configure) {
    * folder the app's migrate reads, with increasing timestamps.
    */
   const migrations = await publishedMigrations(command, folders)
-  const published = migrations.map(({ file }) => file)
   const create = migrations.find(({ file }) =>
     file.endsWith('_create_inbox_notifications_table.ts')
   )
   const folder = create?.folder ?? folders[0]
-  const contents = create
-    ? await readFile(join(command.app.makePath(create.folder), create.file), 'utf8').catch(() => '')
-    : ''
   let time = Date.now()
-  const next = (stub: string, file = stub) => ({ stub, file, folder, dialect, time: time++ })
-
-  await publish(
-    command,
-    codemods,
-    next('inbox_notifications', 'create_inbox_notifications_table'),
-    published,
-    null
-  )
-  if (create) {
-    // An older create migration (no `throttled` column) gets the alter migration.
-    const hasLifecycle = names(contents, 'throttled') ? 'the create migration already has it' : null
-    await publish(command, codemods, next('inbox_lifecycle'), published, hasLifecycle)
-  }
-  for (const feature of FEATURES) {
-    const has = names(contents, feature.table) ? 'the create migration already has it' : null
-    await publish(command, codemods, next(feature.stub), published, has)
+  for (const table of TABLES) {
+    const file = `create_${table}_table`
+    const action = `create ${folder}/*_${file}.ts`
+    if (migrations.some((migration) => migration.file.endsWith(`_${file}.ts`))) {
+      command.logger.action(action).skipped('already exists')
+      continue
+    }
+    await codemods.makeUsingStub(stubsRoot, `make/migration/${table}.stub`, {
+      folder,
+      dialect,
+      time: time++,
+    })
   }
 
   await codemods.updateRcFile((rcFile) => {

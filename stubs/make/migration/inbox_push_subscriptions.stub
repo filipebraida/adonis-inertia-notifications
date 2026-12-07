@@ -1,5 +1,5 @@
 {{{
-  exports({ to: app.makePath(folder, time + '_inbox_push_subscriptions.ts') })
+  exports({ to: app.makePath(folder, time + '_create_inbox_push_subscriptions_table.ts') })
 }}}
 import { BaseSchema } from '@adonisjs/lucid/schema'
 

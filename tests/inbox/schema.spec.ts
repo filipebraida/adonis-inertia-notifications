@@ -174,78 +174,52 @@ async function schemaOf(migrations: string) {
   }
 }
 
-test.group('lifecycle migration', (group) => {
+test.group('migrations', (group) => {
   group.each.timeout(30_000)
   group.teardown(async () => {
     for (const dir of scratch.splice(0)) await rm(dir, { recursive: true, force: true })
   })
 
-  // Fails if the suite's alter migration drifts from the stub apps get, so
-  // the tests below would prove the schema of a file nobody publishes.
-  test('the suite runs the published alter stub', async ({ assert }) => {
-    const suite = await readFile(new URL('tests/migrations/2_inbox_lifecycle.ts', BASE_URL), 'utf8')
-    assert.equal(suite, await renderStub('inbox_lifecycle'))
-  })
+  // Fails if a suite migration drifts from the stub apps get, so the tests
+  // would prove the schema of a file nobody publishes.
+  const SUITE = [
+    ['1_create_inbox_notifications_table.ts', 'inbox_notifications'],
+    ['2_create_inbox_preferences_table.ts', 'inbox_preferences'],
+    ['3_create_inbox_push_subscriptions_table.ts', 'inbox_push_subscriptions'],
+    ['4_create_inbox_digest_items_table.ts', 'inbox_digest_items'],
+    ['5_create_inbox_announcements_table.ts', 'inbox_announcements'],
+  ]
+  for (const [file, stub] of SUITE) {
+    test(`the suite runs the published ${stub} stub`, async ({ assert }) => {
+      const suite = await readFile(new URL(`tests/migrations/${file}`, BASE_URL), 'utf8')
+      assert.equal(suite, await renderStub(stub))
+    })
+  }
 
-  // Same, for the migration that brings the preferences table to an app
-  // that ran an older create migration.
-  test('the suite runs the published preferences stub', async ({ assert }) => {
-    const suite = await readFile(
-      new URL('tests/migrations/3_inbox_preferences.ts', BASE_URL),
-      'utf8'
-    )
-    assert.equal(suite, await renderStub('inbox_preferences'))
-  })
-
-  // Same, for the migration that brings the push subscriptions table.
-  test('the suite runs the published push subscriptions stub', async ({ assert }) => {
-    const suite = await readFile(
-      new URL('tests/migrations/4_inbox_push_subscriptions.ts', BASE_URL),
-      'utf8'
-    )
-    assert.equal(suite, await renderStub('inbox_push_subscriptions'))
-  })
-
-  // Same, for the migration that brings the held items of digests.
-  test('the suite runs the published digest items stub', async ({ assert }) => {
-    const suite = await readFile(
-      new URL('tests/migrations/5_inbox_digest_items.ts', BASE_URL),
-      'utf8'
-    )
-    assert.equal(suite, await renderStub('inbox_digest_items'))
-  })
-
-  // Same, for the migration that brings announcements.
-  test('the suite runs the published announcements stub', async ({ assert }) => {
-    const suite = await readFile(
-      new URL('tests/migrations/6_inbox_announcements.ts', BASE_URL),
-      'utf8'
-    )
-    assert.equal(suite, await renderStub('inbox_announcements'))
-  })
-
-  // Fails if a new app's migrations, written for its database, disagree
-  // with the upgraded schema on any column, default, index or (on MySQL)
-  // collation: an upgraded app would run on another schema than a new one.
-  test('the old table plus the alter ones is what a new app gets, column by column', async ({
-    assert,
-  }) => {
+  // Fails if the migrations written for the app's database disagree with
+  // the suite's (which check the dialect at runtime) on any column, default,
+  // index or (on MySQL) collation: the tests would run on another schema
+  // than apps get.
+  test('the suite has the schema a new app gets, column by column', async ({ assert }) => {
     const dialect = DIALECT === 'mysql' ? 'mysql' : 'other'
-    const upgraded = await schemaOf('tests/migrations')
+    const suite = await schemaOf('tests/migrations')
     const fresh = await schemaOf(
       await migrationsDir('schema-fresh', {
         '1_create_inbox_notifications_table.ts': await renderStub('inbox_notifications', dialect),
-        '2_inbox_preferences.ts': await renderStub('inbox_preferences', dialect),
-        '3_inbox_push_subscriptions.ts': await renderStub('inbox_push_subscriptions', dialect),
-        '4_inbox_digest_items.ts': await renderStub('inbox_digest_items', dialect),
-        '5_inbox_announcements.ts': await renderStub('inbox_announcements', dialect),
+        '2_create_inbox_preferences_table.ts': await renderStub('inbox_preferences', dialect),
+        '3_create_inbox_push_subscriptions_table.ts': await renderStub(
+          'inbox_push_subscriptions',
+          dialect
+        ),
+        '4_create_inbox_digest_items_table.ts': await renderStub('inbox_digest_items', dialect),
+        '5_create_inbox_announcements_table.ts': await renderStub('inbox_announcements', dialect),
       })
     )
-    assert.deepEqual(upgraded, fresh)
+    assert.deepEqual(suite, fresh)
 
     // And the schema has what the lifecycle needs, so two empty or equally
     // wrong descriptions cannot pass.
-    const notifications = upgraded.inbox_notifications
+    const notifications = suite.inbox_notifications
     const throttled = notifications.columns.find((c) => c.name === 'throttled')
     assert.isDefined(throttled)
     assert.isFalse(throttled!.nullable)
@@ -258,15 +232,15 @@ test.group('lifecycle migration', (group) => {
       'inbox_notifications_key',
     ])
     assert.includeMembers(
-      upgraded.inbox_mutes.columns.map((c) => c.name),
+      suite.inbox_mutes.columns.map((c) => c.name),
       ['id', 'notifiable_type', 'notifiable_id', 'tenant_id', 'group_key', 'created_at']
     )
     assert.include(
-      upgraded.inbox_mutes.indexes.map((i) => i.name),
+      suite.inbox_mutes.indexes.map((i) => i.name),
       'inbox_mutes_unique'
     )
     assert.includeMembers(
-      upgraded.inbox_preferences.columns.map((c) => c.name),
+      suite.inbox_preferences.columns.map((c) => c.name),
       [
         'id',
         'notifiable_type',
@@ -281,12 +255,12 @@ test.group('lifecycle migration', (group) => {
       ]
     )
     assert.include(
-      upgraded.inbox_preferences.indexes.map((i) => i.name),
+      suite.inbox_preferences.indexes.map((i) => i.name),
       'inbox_preferences_unique'
     )
     // A person's devices: no tenant column.
     assert.sameMembers(
-      upgraded.inbox_push_subscriptions.columns.map((c) => c.name),
+      suite.inbox_push_subscriptions.columns.map((c) => c.name),
       [
         'id',
         'notifiable_type',
@@ -304,12 +278,12 @@ test.group('lifecycle migration', (group) => {
       ]
     )
     assert.includeMembers(
-      upgraded.inbox_push_subscriptions.indexes.map((i) => i.name),
+      suite.inbox_push_subscriptions.indexes.map((i) => i.name),
       ['inbox_push_subscriptions_endpoint_hash', 'inbox_push_subscriptions_owner']
     )
     // Held items, by owner and tenant.
     assert.sameMembers(
-      upgraded.inbox_digest_items.columns.map((c) => c.name),
+      suite.inbox_digest_items.columns.map((c) => c.name),
       [
         'id',
         'notifiable_type',
@@ -338,7 +312,7 @@ test.group('lifecycle migration', (group) => {
     )
     // no owner index (the unique key starts with the
     // owner and serves it); one on claimed_by, read back every minute.
-    const digestIndexes = upgraded.inbox_digest_items.indexes.map((i) => i.name)
+    const digestIndexes = suite.inbox_digest_items.indexes.map((i) => i.name)
     assert.includeMembers(digestIndexes, [
       'inbox_digest_items_unique',
       'inbox_digest_items_send_at',
@@ -346,7 +320,7 @@ test.group('lifecycle migration', (group) => {
     ])
     assert.notInclude(digestIndexes, 'inbox_digest_items_owner')
     // Announcements, stored once, and each person's state.
-    const announcementColumns = upgraded.inbox_announcements.columns.map((c) => c.name)
+    const announcementColumns = suite.inbox_announcements.columns.map((c) => c.name)
     assert.sameMembers(announcementColumns, [
       'id',
       'unique_key',
@@ -359,7 +333,7 @@ test.group('lifecycle migration', (group) => {
       'created_at',
       'updated_at',
     ])
-    const stateColumns = upgraded.inbox_announcement_states.columns.map((c) => c.name)
+    const stateColumns = suite.inbox_announcement_states.columns.map((c) => c.name)
     assert.sameMembers(stateColumns, [
       'announcement_id',
       'notifiable_type',
@@ -378,14 +352,14 @@ test.group('lifecycle migration', (group) => {
       []
     )
     const stateNullable = Object.fromEntries(
-      upgraded.inbox_announcement_states.columns.map((c) => [c.name, c.nullable])
+      suite.inbox_announcement_states.columns.map((c) => [c.name, c.nullable])
     )
     for (const name of ['read_at', 'seen_at', 'archived_at', 'snoozed_until', 'dismissed_at']) {
       assert.isTrue(stateNullable[name], name)
     }
     assert.isFalse(stateNullable.state_changed_at)
     const announcementNullable = Object.fromEntries(
-      upgraded.inbox_announcements.columns.map((c) => [c.name, c.nullable])
+      suite.inbox_announcements.columns.map((c) => [c.name, c.nullable])
     )
     for (const name of ['unique_key', 'audience', 'tenant_id', 'category', 'expires_at']) {
       assert.isTrue(announcementNullable[name], name)
@@ -395,9 +369,9 @@ test.group('lifecycle migration', (group) => {
     }
     // the end is an instant in epoch milliseconds, a
     // 64-bit integer (bigint, bigint(20), integer on SQLite), never a DATETIME.
-    const end = upgraded.inbox_announcements.columns.find((c) => c.name === 'expires_at')!
+    const end = suite.inbox_announcements.columns.find((c) => c.name === 'expires_at')!
     assert.match(String(end.type), /^(bigint|integer)/i)
-    const announcementIndexes = upgraded.inbox_announcements.indexes.map((i) => i.name)
+    const announcementIndexes = suite.inbox_announcements.indexes.map((i) => i.name)
     assert.includeMembers(announcementIndexes, [
       'inbox_announcements_unique_key',
       'inbox_announcements_audience',
@@ -405,23 +379,13 @@ test.group('lifecycle migration', (group) => {
       'inbox_announcements_expires_at',
     ])
     assert.include(
-      upgraded.inbox_announcement_states.indexes.map((i) => i.name),
+      suite.inbox_announcement_states.indexes.map((i) => i.name),
       'inbox_announcement_states_owner'
     )
   })
 
-  // Fails if the alter migrations' down() leave anything behind (or fail),
-  // so a rollback would not give back the first release's table.
-  test('rolling the alter ones back gives the old table back', async ({ assert }) => {
-    const legacy = await schemaOf(
-      await migrationsDir('schema-legacy', {
-        '1_create_inbox_notifications_table.ts': await readFile(
-          new URL('tests/migrations/1_create_inbox_notifications_table.ts', BASE_URL),
-          'utf8'
-        ),
-      })
-    )
-
+  // Fails if a migration's down() leaves anything behind, or fails.
+  test('rolling every migration back drops every table', async ({ assert }) => {
     const { app, db } = await setupApp()
     try {
       const { MigrationRunner } = await import('@adonisjs/lucid/migration')
@@ -432,14 +396,9 @@ test.group('lifecycle migration', (group) => {
       })
       await down.run()
       if (down.error) throw down.error
-      const rolledBack = await describeSchema(db)
-      assert.deepEqual(rolledBack.inbox_notifications, legacy.inbox_notifications)
-      assert.isFalse(await db.connection().schema.hasTable('inbox_mutes'))
-      assert.isFalse(await db.connection().schema.hasTable('inbox_preferences'))
-      assert.isFalse(await db.connection().schema.hasTable('inbox_push_subscriptions'))
-      assert.isFalse(await db.connection().schema.hasTable('inbox_digest_items'))
-      assert.isFalse(await db.connection().schema.hasTable('inbox_announcements'))
-      assert.isFalse(await db.connection().schema.hasTable('inbox_announcement_states'))
+      for (const table of TABLES) {
+        assert.isFalse(await db.connection().schema.hasTable(table), table)
+      }
     } finally {
       await teardownApp(app)
     }

@@ -1,5 +1,5 @@
 {{{
-  exports({ to: app.makePath(folder, time + '_inbox_announcements.ts') })
+  exports({ to: app.makePath(folder, time + '_create_inbox_announcements_table.ts') })
 }}}
 import { BaseSchema } from '@adonisjs/lucid/schema'
 

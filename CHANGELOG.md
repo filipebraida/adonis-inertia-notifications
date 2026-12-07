@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- The migrations follow AdonisJS's naming: `create_inbox_preferences_table`,
+  `create_inbox_push_subscriptions_table`, `create_inbox_digest_items_table`
+  and `create_inbox_announcements_table`.
+- `configure` publishes the five create migrations and nothing else: the
+  alter migration and the checks for the migrations of earlier releases are
+  gone.
+
 ## 0.3.0
 
 - `configure` publishes one migration per feature instead of one with every
