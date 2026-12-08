@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 - **Breaking (React):** `onItemClick` and `onAction` take the click first,
   as the Vue events do: `onItemClick(event, item)` and
