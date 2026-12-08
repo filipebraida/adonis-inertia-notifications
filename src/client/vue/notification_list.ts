@@ -43,6 +43,7 @@ import {
   type WrittenUrl,
 } from '../ui/list_page.js'
 import { CENTER_LABEL_KEYS, handleListKeydown, keepFocus } from '../ui/notification_center.js'
+import { rovingRows } from '../ui/roving_rows.js'
 import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
 import {
   ActionErrorBanner,
@@ -352,6 +353,7 @@ export const NotificationList = defineComponent({
       readLocation()
       const element = root.value
       const stopFocus = element ? keepFocus(element) : () => {}
+      const stopRows = element ? rovingRows(element) : () => {}
       // Inertia's page event: a visit to this page again (`preserveState`)
       // may have moved the address bar. On the current client's bindings (a
       // hot reload brings new ones).
@@ -363,6 +365,7 @@ export const NotificationList = defineComponent({
       return () => {
         live.value = false
         clearTimeout(laterTimer)
+        stopRows()
         stopFocus()
         offPage()
       }

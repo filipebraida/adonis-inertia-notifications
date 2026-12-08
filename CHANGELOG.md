@@ -7,6 +7,9 @@
 - An inbox request answered 401 signs the inbox out (`signedOut`), as a
   `null` prop does: no error toast, polling and realtime stop, and the next
   page with the prop brings it back.
+- The list and the panel are one tab stop: only the focused item (the first
+  by default) and its controls are in the tab order. J/K, the arrows or a
+  click move it.
 
 ## 0.3.2
 

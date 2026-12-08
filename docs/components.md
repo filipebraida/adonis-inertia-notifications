@@ -947,6 +947,13 @@ These keys are left alone:
 <kbd>Enter</kbd> and the arrows keep their usual meaning on the buttons and
 links inside an item. On the list page <kbd>Escape</kbd> does nothing.
 
+<kbd>Tab</kbd> stops at one item, with its buttons and links: the first
+item, or the last one focused. Moving with <kbd>J</kbd>/<kbd>K</kbd>, the
+arrows or a click brings the tab stop along, so the rest of the page is one
+<kbd>Tab</kbd> past the list however long it is. When that item leaves, the
+item now in its place takes the tab stop. This holds for an item drawn with
+`renderItem` (a slot in Vue) too.
+
 ## Accessibility
 
 - **The bell** is a real `<button>` with `popovertarget`,

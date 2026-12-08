@@ -31,6 +31,7 @@ import {
   type WrittenUrl,
 } from '../ui/list_page.js'
 import { CENTER_LABEL_KEYS, handleListKeydown, keepFocus } from '../ui/notification_center.js'
+import { rovingRows } from '../ui/roving_rows.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationListClasses } from '../ui/classes.js'
 import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
@@ -329,7 +330,13 @@ export function NotificationList({
 
   useLayoutEffect(() => {
     const element = root.current
-    return element ? keepFocus(element) : undefined
+    if (!element) return
+    const stopFocus = keepFocus(element)
+    const stopRows = rovingRows(element)
+    return () => {
+      stopRows()
+      stopFocus()
+    }
   }, [])
 
   const keyHandlers = useListKeyHandlers(state, selection)

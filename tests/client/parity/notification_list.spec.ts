@@ -1359,6 +1359,30 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.strictEqual(document.activeElement, m.itemEl(ID2))
   })
 
+  test(`${fw.name}: one tab stop for the rows: the focused row and its controls`, async ({
+    assert,
+  }) => {
+    later(visitUrl('/notifications'))
+    await boot(fw)
+    const m = await mount(fw)
+    await settle()
+    // Out of the tab order: an explicit negative tabindex.
+    const outside = (el: Element) => Number(el.getAttribute('tabindex') ?? '0') < 0
+    const controls = (id: string) => [...m.itemEl(id).querySelectorAll('button, a[href], input')]
+    assert.isFalse(outside(m.itemEl(ID1)))
+    assert.isTrue(controls(ID1).length > 0 && !controls(ID1).some(outside))
+    assert.isTrue(outside(m.itemEl(ID2)))
+    assert.isTrue(controls(ID2).every(outside))
+
+    await key(m.itemEl(ID1), 'j')
+    await settle()
+    assert.strictEqual(document.activeElement, m.itemEl(ID2))
+    assert.isTrue(outside(m.itemEl(ID1)))
+    assert.isTrue(controls(ID1).every(outside))
+    assert.isFalse(outside(m.itemEl(ID2)))
+    assert.isFalse(controls(ID2).some(outside))
+  })
+
   test(`${fw.name}: two lists on one page: each its own view and scope; only the one with syncUrl writes the url`, async ({
     assert,
   }) => {

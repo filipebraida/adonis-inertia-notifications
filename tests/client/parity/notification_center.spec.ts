@@ -994,6 +994,28 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.equal(outer, 0)
   })
 
+  test(`${fw.name}: one tab stop for the rows: the focused row and its controls`, async ({
+    assert,
+  }) => {
+    await boot(fw)
+    const m = await mount(fw)
+    await openPanel(m)
+    await settle()
+    const outside = (el: Element) => Number(el.getAttribute('tabindex') ?? '0') < 0
+    const controls = (id: string) => [...m.itemEl(id).querySelectorAll('button, a[href], input')]
+    assert.isFalse(outside(m.itemEl(ID1)))
+    assert.isTrue(outside(m.itemEl(ID2)))
+    assert.isTrue(controls(ID2).length > 0 && controls(ID2).every(outside))
+
+    await key(m.panel(), 'j')
+    await key(m.itemEl(ID1), 'j')
+    assert.strictEqual(document.activeElement, m.itemEl(ID2))
+    assert.isTrue(outside(m.itemEl(ID1)))
+    assert.isTrue(controls(ID1).every(outside))
+    assert.isFalse(outside(m.itemEl(ID2)))
+    assert.isFalse(controls(ID2).some(outside))
+  })
+
   test(`${fw.name}: keys never do what no control offers`, async ({ assert }) => {
     const { posts } = await boot(fw, { shared: { allowedActions: ['read'], selectable: false } })
     const m = await mount(fw)

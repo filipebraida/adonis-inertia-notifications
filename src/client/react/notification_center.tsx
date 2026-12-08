@@ -39,6 +39,7 @@ import {
   type InboxListLabels,
   type Placement,
 } from '../ui/notification_center.js'
+import { rovingRows } from '../ui/roving_rows.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses } from '../ui/classes.js'
 import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
@@ -318,7 +319,9 @@ export function NotificationCenter({
     const dispose = controller.mount()
     const element = panel.current
     const stop = element ? keepFocus(element) : () => {}
+    const stopRows = element ? rovingRows(element) : () => {}
     return () => {
+      stopRows()
       stop()
       dispose()
       host.remove()

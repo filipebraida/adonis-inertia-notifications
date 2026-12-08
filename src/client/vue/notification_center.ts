@@ -46,6 +46,7 @@ import {
   type InboxListLabels,
   type Placement,
 } from '../ui/notification_center.js'
+import { rovingRows } from '../ui/roving_rows.js'
 import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
 import {
   ActionErrorBanner,
@@ -333,7 +334,9 @@ export const NotificationCenter = defineComponent({
         if (!host || !element) return
         const dispose = controller.mount()
         const stop = keepFocus(element)
+        const stopRows = rovingRows(element)
         unwire = () => {
+          stopRows()
           stop()
           dispose()
         }
