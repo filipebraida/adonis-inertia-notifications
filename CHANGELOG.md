@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - After a reconnect, the inbox refreshes once its channels are subscribed
   again, so a message sent in between is no longer missed.
