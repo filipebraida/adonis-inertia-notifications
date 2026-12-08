@@ -1491,7 +1491,17 @@ test.group('NotificationList', (group) => {
     assert.isTrue(view().holding)
   })
 
-  test('the provider’s time zone groups the days; the list’s own wins', async ({ assert }) => {
+  // Fails if the provider's zone keeps grouping the days once hydrated,
+  // while the rows' times have moved to the browser's.
+  test('once hydrated, the days are in the browser’s zone, not the provider’s; the list’s own wins', async ({
+    assert,
+  }) => {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    restore.push(() => {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    })
     restore.push(freezeNow(NOON))
     const { inboxProp } = await boot({
       pages: [{ items: [row(ID1, { createdAt: '2026-12-01T23:30:00.000Z' })], nextCursor: null }],
@@ -1503,14 +1513,14 @@ test.group('NotificationList', (group) => {
       </NotificationsProvider>
     )
     await settle()
-    // 23:30 UTC on Dec 1 is Dec 2 in Tokyo: today there.
-    assert.equal(m.container.querySelector('h2')!.textContent, 'Today')
+    // 23:30 UTC on Dec 1: yesterday in the browser (UTC), today in Tokyo.
+    assert.equal(m.container.querySelector('h2')!.textContent, 'Yesterday')
     m.rerender(
       <NotificationsProvider page={page} timeZone="Asia/Tokyo">
-        <NotificationList locale="en-US" timeZone="UTC" />
+        <NotificationList locale="en-US" timeZone="Asia/Tokyo" />
       </NotificationsProvider>
     )
-    assert.equal(m.container.querySelector('h2')!.textContent, 'Yesterday')
+    assert.equal(m.container.querySelector('h2')!.textContent, 'Today')
   })
 
   test('unmounting releases the view and stops listening to the window', async ({ assert }) => {
@@ -1673,6 +1683,43 @@ test.group('NotificationList | server render and hydration', (group) => {
     assert.deepEqual(gets(), [])
     assert.equal(view().nextCursor, 'c2')
     assert.include(h.container.textContent!, 'Server row')
+    await h.unmount()
+  })
+
+  // Fails if the server groups the days in UTC although the provider names a zone.
+  test('the server groups the days in the provider’s zone, then the browser’s takes over', async ({
+    assert,
+  }) => {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    restore.push(() => {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    })
+    restore.push(freezeNow(NOON))
+    const { inboxProp } = await boot({
+      hydrate: false,
+      shared: { counts: countsOf(1, 1, NOON) },
+      pages: [{ items: [], nextCursor: null }],
+    })
+    const page = { url: '/notifications', props: { inbox: inboxProp } }
+    const initial = {
+      filter: 'all' as const,
+      tab: null,
+      category: null,
+      notifications: { data: [row(ID1, { createdAt: '2026-12-01T23:30:00.000Z' })] },
+      nextCursor: null,
+    }
+    const tree = (
+      <NotificationsProvider page={page} timeZone="Asia/Tokyo">
+        <NotificationList initial={initial} locale="en-US" />
+      </NotificationsProvider>
+    )
+    const html = withoutWindow(() => renderToString(tree))
+    assert.include(html, '>Today<')
+    const h = await hydrateWith(html, tree)
+    assert.deepEqual(h.errors, [])
+    assert.equal(h.container.querySelector('h2')!.textContent, 'Yesterday')
     await h.unmount()
   })
 

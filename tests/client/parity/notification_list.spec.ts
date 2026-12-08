@@ -1794,9 +1794,15 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.isTrue(view().holding)
   })
 
-  test(`${fw.name}: the provider’s time zone groups the days; the list’s own wins`, async ({
+  test(`${fw.name}: once hydrated, the days are in the browser’s zone, not the provider’s; the list’s own wins`, async ({
     assert,
   }) => {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    later(() => {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    })
     later(visitUrl('/notifications'))
     later(freezeNow(NOON))
     const { inboxProp } = await boot(fw, {
@@ -1805,10 +1811,10 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     const page = { url: '/notifications', props: { inbox: inboxProp } }
     const m = await mount(fw, { locale: 'en-US' }, { page, timeZone: 'Asia/Tokyo' })
     await settle()
-    // 23:30 UTC on Dec 1 is Dec 2 in Tokyo: today there.
-    assert.equal(m.page().querySelector('h2')!.textContent, 'Today')
-    await m.view.update({ locale: 'en-US', timeZone: 'UTC' })
+    // 23:30 UTC on Dec 1: yesterday in the browser (UTC), today in Tokyo.
     assert.equal(m.page().querySelector('h2')!.textContent, 'Yesterday')
+    await m.view.update({ locale: 'en-US', timeZone: 'Asia/Tokyo' })
+    assert.equal(m.page().querySelector('h2')!.textContent, 'Today')
   })
 
   test(`${fw.name}: unmounting releases the view and stops listening to the window`, async ({

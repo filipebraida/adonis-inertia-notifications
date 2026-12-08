@@ -96,7 +96,7 @@ export interface NotificationListProps extends InboxListRenderProps {
   groupByDay?: boolean
   /**
    * The time zone of the days. Defaults to the browser's once hydrated; the
-   * server render groups in UTC unless given, so pass the user's if known.
+   * server render and hydration use the provider's `timeZone`, else UTC.
    */
   timeZone?: string
   /** Show the items with the same `group` key as one, with a toggle for the others. Defaults to true. */
@@ -225,7 +225,8 @@ export function NotificationList({
   // Ticks while the page is in front.
   const visible = usePageVisible()
   const now = useMinuteClock(visible, snapshot?.now ?? (at > 0 ? at : mountedAt))
-  const zone = timeZone ?? snapshot?.timeZone ?? (hydrated ? browserZone() : 'UTC')
+  // Like the rows' times: the provider's zone (else UTC) until hydrated, then the browser's.
+  const zone = timeZone ?? (hydrated ? browserZone() : (snapshot?.timeZone ?? 'UTC'))
 
   // No inbox (missing prop, or logged out): nothing will load, so show empty, not a spinner.
   const absent = state.inboxAbsent && !state.ready

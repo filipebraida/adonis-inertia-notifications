@@ -106,7 +106,10 @@ export interface NotificationsProviderProps {
    * during hydration. Defaults to `counts.at`.
    */
   now?: number
-  /** The user's time zone for the day headings of every `NotificationList` below. A list's own `timeZone` wins. */
+  /**
+   * The browser's time zone, when the server knows it: the zone of the times and day headings
+   * below on the server and while hydrating. Then the browser's own takes over.
+   */
   timeZone?: string
   /**
    * The package's texts for everything below, by translation key (the shape

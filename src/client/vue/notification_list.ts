@@ -99,8 +99,8 @@ export interface NotificationListProps {
   /** Headings by day: Today, Yesterday, then the date. Defaults to true. */
   groupByDay?: boolean
   /**
-   * The time zone of the days. Defaults to the provider's, else the browser's once hydrated; the
-   * server render and hydration group in UTC unless one is given.
+   * The time zone of the days. Defaults to the browser's once hydrated; the server render and
+   * hydration use the provider's `timeZone`, else UTC.
    */
   timeZone?: string
   /** Show the items with the same `group` key as one, with a toggle for the others. Defaults to true. */
@@ -282,7 +282,7 @@ export const NotificationList = defineComponent({
       }
     )
     const zone = computed(
-      () => props.timeZone ?? snapshot?.timeZone ?? (hydrated.value ? browserZone() : 'UTC')
+      () => props.timeZone ?? (hydrated.value ? browserZone() : (snapshot?.timeZone ?? 'UTC'))
     )
     const byDay = computed(() =>
       props.groupByDay ? { timeZone: zone.value, idPrefix: ids.days } : null

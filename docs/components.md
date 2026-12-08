@@ -640,9 +640,9 @@ To render the first page of rows on the server too, see
   it is not this year). Each heading is an `h2` that names the list of its
   day. J/K walk across days.
 - **The time zone of the days.** Days are taken in `timeZone` when given.
-  Otherwise they are taken in UTC on the server and during hydration, then in
-  the browser's time zone, so the headings may move once, right after
-  hydration. Pass the user's time zone when the server knows it.
+  Otherwise they are taken in the provider's `timeZone` (else UTC) on the
+  server and during hydration, then in the browser's time zone. Without the
+  provider's, the headings may move once, right after hydration.
 - **More rows.** `loadMore="scroll"` (the default) loads the next page when
   the end of the list comes within `buffer` pixels (250) of the bottom of the
   window, or of the box that scrolls the list. `loadMore="button"` shows a
@@ -672,7 +672,7 @@ To render the first page of rows on the server too, see
 | `buffer`                                                                 | `250`           | Pixels below the window where the next page starts loading.                                                                |
 | `scrollRoot`                                                             | found           | `() => HTMLElement \| null`: what scrolls the list (`null`: the window), in place of the nearest scrolling ancestor. See [Pick what scrolls](#pick-what-scrolls). |
 | `groupByDay`                                                             | `true`          | Day headings.                                                                                                              |
-| `timeZone`                                                               | the browser's   | The time zone of the days (UTC until hydrated when not given).                                                             |
+| `timeZone`                                                               | the browser's   | The time zone of the days (until hydrated, the provider's `timeZone`, else UTC).                                          |
 | `initial`                                                                |                 | The first page from `inbox.page()`, with `nextCursor`. See [Render the first page on the server](#render-the-first-page-on-the-server). |
 | `group`, `maxCount`, `locale`                                            | `true`, `99`    | As on `<NotificationCenter>`.                                                                                              |
 | `labels`                                                                 |                 | `NotificationListLabels`: the center's labels without `bell`, `bellNew` and `viewAll`, plus `loadMore`, `today`, `yesterday`. |

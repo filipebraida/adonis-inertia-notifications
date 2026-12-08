@@ -624,7 +624,7 @@ The props are the same in React and Vue.
 | `page` | Inertia's page object. The server renders from its inbox prop (`props.inbox`, or the `sharedProp` one) and its `url`. |
 | `sharedProp` | The name of the inbox prop, when it is not `inbox`. |
 | `now` | The clock of the server render and of the hydration. Defaults to the counts' `at`. |
-| `timeZone` | The time zone of every list's day headings (a list's own wins). Also the zone of the paused line's hour, the "Snoozed until" line's and the item time title's, until hydration. |
+| `timeZone` | The browser's time zone, when the server knows it. The server render and the hydration use it for the day headings, the paused line's hour, the "Snoozed until" line's and the item time title's. Then the browser's zone takes over. A list's own `timeZone` wins for its headings. |
 | `labels` | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Translations and icons](./translations-and-icons.md). |
 | `locale` | The locale of numbers, dates and relative times for everything below (a component's own `locale` wins). |
 
@@ -669,12 +669,13 @@ function timeZoneOf(ctx: HttpContext): string | null {
 In Vue, pass the same value as the `timeZone` prop of `h(NotificationsProvider,
 ...)`, as `examples/vue/inertia/root.ts` does.
 
-The paused line ("Notifications paused until 3:30 PM"), an item's "Snoozed
-until …" line and the full date in the title of an item's time take the
-same `timeZone` on the server and while hydrating. So their hour does not
-jump once the page hydrates (when the zone is the browser's). After that,
-like the pause and snooze menus, they show the browser's zone. Without
-`timeZone`, the server renders them in its own zone.
+The day headings, the paused line ("Notifications paused until 3:30 PM"),
+an item's "Snoozed until …" line and the full date in the title of an
+item's time take the same `timeZone` on the server and while hydrating. So
+they do not move once the page hydrates (when the zone is the browser's).
+After that, like the pause and snooze menus, they show the browser's zone.
+Without `timeZone`, the server renders the headings in UTC and the rest in
+its own zone.
 
 ### Rules of server rendering
 

@@ -5,6 +5,9 @@
 - **Breaking (React):** `onItemClick` and `onAction` take the click first,
   as the Vue events do: `onItemClick(event, item)` and
   `onAction(event, item, index)`.
+- The provider's `timeZone` groups the day headings on the server and while
+  hydrating, then the browser's zone takes over, as it already did for the
+  items' times. A list's own `timeZone` still wins.
 
 ## 0.4.0
 
