@@ -1321,6 +1321,25 @@ test.group('push store | initNotifications', (group) => {
     )
   })
 
+  test('a removal answered 401 signs the inbox out, with no toast', async ({ assert }) => {
+    const b = browser()
+    const device: PushDevice = {
+      id: '7',
+      browser: 'Firefox',
+      platform: 'Linux',
+      activeAt: '2026-11-20T09:00:00.000Z',
+      current: false,
+    }
+    const { client, respond } = await boot(b, settings())
+    respond((req) =>
+      req.method === 'delete' ? { status: 401, headers: {}, data: {} } : ok({ devices: [device] })
+    )
+    await client.push.loadDevices()
+    await client.push.removeDevice('7')
+    assert.isTrue(client.inbox.store.getSnapshot().signedOut)
+    assert.deepEqual(client.toast.store.getSnapshot().toasts, [])
+  })
+
   test('the push of an arrival whose toast the user sees closes; in a hidden tab it stays', async ({
     assert,
   }) => {

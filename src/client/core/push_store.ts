@@ -1064,7 +1064,8 @@ export function createPushStore(opts: PushStoreOptions): PushStore {
         devicesVersion++
       } catch (error) {
         if (current !== generation) return
-        opts.onFailure?.(error)
+        // A 401 signed the inbox out already: no toast for it.
+        if (!(error instanceof InboxHttpError && error.status === 401)) opts.onFailure?.(error)
       }
       removing.delete(id)
       showDevices()
