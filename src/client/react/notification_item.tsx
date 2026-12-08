@@ -86,13 +86,13 @@ export interface NotificationItemProps {
    * its url). Call `event.preventDefault()` to handle the click instead.
    * Keep it stable.
    */
-  onItemClick?: (item: InboxItem, event: MouseEvent<HTMLElement>) => void
+  onItemClick?: (event: MouseEvent<HTMLElement>, item: InboxItem) => void
   /**
    * Called on a click on one of the item's actions before it runs. Call
    * `event.preventDefault()` to handle it instead. Not called while an
    * action of the item runs. Keep it stable.
    */
-  onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
+  onAction?: (event: MouseEvent, item: InboxItem, index: number) => void
   /** Texts of the item, in place of the `inbox_*` translations. Keep the object stable. */
   labels?: InboxItemLabels
   /** Class names added to the parts of the item. Keep the object stable. */
@@ -298,7 +298,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
       if (control && !control.hasAttribute('data-inbox-link')) return
       // Without a link, a click that ends a text selection is not an open.
       if (!control && window.getSelection()?.isCollapsed === false) return
-      onItemClick?.(item, event)
+      onItemClick?.(event, item)
       actions.open(item, event.nativeEvent)
     },
     [actions, item, onItemClick]
@@ -541,7 +541,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
                       event.preventDefault()
                       return
                     }
-                    onAction?.(item, index, event)
+                    onAction?.(event, item, index)
                     if (event.defaultPrevented) return
                     // Synchronously, within the click: a later new tab would be
                     // blocked as a popup. Modified clicks on links are left to the browser.

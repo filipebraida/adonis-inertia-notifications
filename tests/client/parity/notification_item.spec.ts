@@ -21,8 +21,7 @@ import { canonical, withKeyboardBrowser, withPopover, withZone } from './dom.ts'
  * `NotificationItem` and `ItemGroup` without render props, run once per
  * framework through the driver. Listeners are plain functions
  * in both: React's `onSelect`/`onItemClick`/`onAction` props are the Vue
- * events of the same names (Vue's `item-click` and `action` pass the click
- * first: `onItemClick`/`onAction` below adapt).
+ * events of the same names, with the same arguments.
  */
 
 const NOW = Date.parse('2026-12-01T10:05:00.000Z')
@@ -44,18 +43,17 @@ const getAction = (label: string, url: string): ActionData => ({
   result: null,
 })
 
-/** React's `onItemClick(item, event)`; Vue's `item-click(event, item)`, the click first. */
-const onItemClick = (fw: Framework, fn: (item: InboxItem, event: MouseEvent) => void) =>
-  fw.name === 'react' ? fn : (event: MouseEvent, it: InboxItem) => fn(it, event)
+/** `onItemClick(event, item)` in React; `item-click(event, item)` in Vue. */
+const onItemClick =
+  (_fw: Framework, fn: (item: InboxItem, event: MouseEvent) => void) =>
+  (event: MouseEvent, it: InboxItem) =>
+    fn(it, event)
 
-/** React's `onAction(item, index, event)`; Vue's `action(event, item, index)`. */
-const onAction = (
-  fw: Framework,
-  fn: (item: InboxItem, index: number, event: MouseEvent) => void
-) =>
-  fw.name === 'react'
-    ? fn
-    : (event: MouseEvent, it: InboxItem, index: number) => fn(it, index, event)
+/** `onAction(event, item, index)` in React; `action(event, item, index)` in Vue. */
+const onAction =
+  (_fw: Framework, fn: (item: InboxItem, index: number, event: MouseEvent) => void) =>
+  (event: MouseEvent, it: InboxItem, index: number) =>
+    fn(it, index, event)
 
 /** The fixture as a fresh, unread, uncompleted item. */
 const unread = (over: Partial<InboxItem> = {}) => item(ID1, over)

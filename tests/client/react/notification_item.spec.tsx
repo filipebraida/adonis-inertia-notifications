@@ -231,7 +231,7 @@ test.group('NotificationItem', (group) => {
     const { bindings, posts } = await boot()
     const clicks: string[] = []
     const { title, view } = mount({
-      onItemClick: (clicked, event) => {
+      onItemClick: (event, clicked) => {
         clicks.push(clicked.id)
         event.preventDefault()
       },
@@ -348,7 +348,7 @@ test.group('NotificationItem', (group) => {
     const { bindings } = await boot()
     const seen: Array<[string, number]> = []
     const { actions } = mount({
-      onAction: (clicked, index, event) => {
+      onAction: (event, clicked, index) => {
         seen.push([clicked.id, index])
         event.preventDefault()
       },
@@ -618,7 +618,7 @@ test.group('NotificationItem', (group) => {
     const calls: number[] = []
     const { actions } = mount({
       item: unread({ actions: [approve, getAction('View', '/v')] }),
-      onAction: (_, index) => calls.push(index),
+      onAction: (_event, _item, index) => calls.push(index),
     })
     await act(async () => {
       fireEvent.click(actions()[0])

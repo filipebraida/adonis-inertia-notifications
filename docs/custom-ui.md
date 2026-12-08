@@ -121,7 +121,7 @@ The differences:
   outside a component: they throw there, and the error names the
   composable.
 - In the building blocks, render props are slots, and callbacks are events
-  with the click first: `item-click(event, item)`, `action(event, item,
+  with the same arguments: `item-click(event, item)`, `action(event, item,
   index)`.
 
 The same list in a render function:
@@ -1082,8 +1082,8 @@ Props (React names; in Vue the callbacks are events, see below):
 | `labels`                                   | both             | `InboxItemLabels`: replace the translations (see below).                                                          |
 | `classes`                                  | both             | `InboxClasses` (`item`, `media`, `title`, `body`, `actors`, `time`, `action`, `result`, `control`), merged over the built-in classes. |
 | `icons`, `iconResolver`                    | both             | Icons by name, or a resolver.                                                                                     |
-| `onItemClick(item, event)`                 | both             | Runs before the item opens. See below.                                                                            |
-| `onAction(item, index, event)`             | both             | Runs before an action. See below.                                                                                 |
+| `onItemClick(event, item)`                 | both             | Runs before the item opens. See below.                                                                            |
+| `onAction(event, item, index)`             | both             | Runs before an action. See below.                                                                                 |
 | `onSelect(selected, item)`                 | item             | The checkbox changed.                                                                                             |
 | `onSelect(id, selected)`                   | group            | The checkbox of one of its items changed.                                                                         |
 | `renderItem(item, now, props)`             | group            | Your own item. It may fall back to the built-in one with `<NotificationItem {...props} />`.                       |
@@ -1093,8 +1093,8 @@ The signatures and the helpers, for reference:
 
 ```ts
 // Props of <NotificationItem> (all memo-friendly: keep the objects and callbacks stable)
-onItemClick?: (item: InboxItem, event: MouseEvent) => void
-onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
+onItemClick?: (event: MouseEvent, item: InboxItem) => void
+onAction?: (event: MouseEvent, item: InboxItem, index: number) => void
 onSelect?: (selected: boolean, item: InboxItem) => void
 
 // Props of <ItemGroup>, on top of the item's
@@ -1123,8 +1123,8 @@ stackedActors(item): InboxActor[] // the 3 newest actors, for stacked avatars
 actorsText(labels, item): string | undefined // "Sophie and 3 others"; undefined for fewer than 2 actors
 ```
 
-**Vue.** The same props exist. The callbacks are events with the click
-first: `item-click(event, item)` and `action(event, item, index)` on both,
+**Vue.** The same props exist. The callbacks are events with the same
+arguments: `item-click(event, item)` and `action(event, item, index)` on both,
 `select(selected, item)` on the item and `select(id, selected)` on the
 group. `@item-click.prevent` works like `event.preventDefault()`; either
 must happen before the listener's first `await`. `renderItem` is the

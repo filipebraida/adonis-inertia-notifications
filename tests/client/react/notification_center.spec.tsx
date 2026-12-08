@@ -1398,11 +1398,11 @@ test.group('NotificationCenter', (group) => {
     const { bindings } = await boot()
     const clicks: string[] = []
     const m = mount({
-      onItemClick: (it, event) => {
+      onItemClick: (event, it) => {
         clicks.push(`item ${it.id}`)
         event.preventDefault()
       },
-      onAction: (_it, index, event) => {
+      onAction: (event, _it, index) => {
         clicks.push(`action ${index}`)
         event.preventDefault()
       },
@@ -1672,11 +1672,11 @@ test.group('NotificationCenter | views, failures with the panel closed, custom i
     const heard: string[] = []
     const m = mount({
       renderItem: customItem,
-      onItemClick: (it, event) => {
+      onItemClick: (event, it) => {
         heard.push(`item ${it.id}`)
         event.preventDefault()
       },
-      onAction: (it, index, event) => {
+      onAction: (event, it, index) => {
         heard.push(`action ${it.id} ${index}`)
         event.preventDefault()
       },
@@ -1722,7 +1722,7 @@ test.group('NotificationCenter | views, failures with the panel closed, custom i
     const heard: string[] = []
     const m = mount({
       renderItem: (_it, _now, props) => <NotificationItem {...props} />,
-      onItemClick: (it) => void heard.push(it.id),
+      onItemClick: (_event, it) => void heard.push(it.id),
     })
     await openPanel(m)
     await act(async () => fireEvent.click(m.itemEl(ID1).querySelector('[data-inbox-link]')!))

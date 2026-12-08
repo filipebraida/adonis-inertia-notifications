@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking (React):** `onItemClick` and `onAction` take the click first,
+  as the Vue events do: `onItemClick(event, item)` and
+  `onAction(event, item, index)`.
+
 ## 0.4.0
 
 - After a reconnect, the inbox refreshes once its channels are subscribed

@@ -126,16 +126,15 @@ props become `v-model`s:
 | `renderCategory`, `renderGroup`, `renderChannel`, `renderEmpty` (preferences) | slots `#category`, `#group`, `#channel`, `#empty`                                                                     |
 | `<Toaster renderToast={(toast, helpers) => …} renderIcon={(toast) => …}>` | slots `#toast="{ toast, helpers }"` and `#icon="{ toast }"`. `components` stays a prop: Vue components that receive `ToastComponentProps`. |
 | `<Tooltip>` children                                                      | default slot                                                                                                              |
-| `onItemClick(item, event)`                                                | event `item-click(event, item)`                                                                                           |
-| `onAction(item, index, event)`                                            | event `action(event, item, index)`                                                                                        |
+| `onItemClick(event, item)`, `onAction(event, item, index)`                | events `item-click` and `action`, same arguments                                                                          |
 | `NotificationItem` `onSelect(selected, item)`, `ItemGroup` `onSelect(id, selected)` | event `select`, same arguments                                                                                  |
 | `InboxHeader` `onNavigate(scope, href)`, `SelectionBar` `onDone(reason)`  | events `navigate(scope, href)`, `done(reason)`                                                                            |
 | `<NotificationCenter open onOpenChange>`                                  | `v-model:open` (or a one-way `:open` with `@update:open`)                                                                 |
 | `<SelectionBar selected onChange>`                                        | `v-model:selected`                                                                                                        |
 
-- In `item-click` and `action`, **the click comes first**, unlike the React
-  callbacks. In that order, both `@item-click.prevent` and
-  `event.preventDefault()` in the handler take over the click.
+- In `item-click` and `action` the click comes first, so both
+  `@item-click.prevent` and `event.preventDefault()` in the handler take
+  over the click.
 - Call `preventDefault()` before any `await`. An `async` handler that awaits
   first is too late: the package has already handled the click.
 - An app's `class` and attributes go on the root element of
@@ -345,8 +344,8 @@ for the roles and names.
 | `group`                        | `true`          | Shows items with the same `group` key as one, with a "Show N more" toggle.                                                                                                                                                                               |
 | `placement`                    | `'bottom-end'`  | Where the panel opens: `top`, `bottom`, `left` or `right`, optionally with `-start` or `-end`.                                                                                                                                                            |
 | `open` / `onOpenChange`        |                 | Opens or closes the panel from elsewhere. `onOpenChange(open)` reports every change. Vue: `v-model:open`.                                                                                                                                                |
-| `onItemClick(item, event)`     |                 | Runs before an item opens. `event.preventDefault()` handles it instead. Vue: event `item-click(event, item)`.                                                                                                                                            |
-| `onAction(item, index, event)` |                 | Runs before an item's action. `event.preventDefault()` handles it instead. Vue: event `action(event, item, index)`.                                                                                                                                      |
+| `onItemClick(event, item)`     |                 | Runs before an item opens. `event.preventDefault()` handles it instead. Vue: event `item-click(event, item)`.                                                                                                                                            |
+| `onAction(event, item, index)` |                 | Runs before an item's action. `event.preventDefault()` handles it instead. Vue: event `action(event, item, index)`.                                                                                                                                      |
 | `labels`                       |                 | `NotificationCenterLabels`: the item, header and selection bar labels, plus `bell`, `bellNew`, `bellPaused`, `loading`, `empty`, `emptyUnread`, `emptySnoozed`, `emptyArchived`, `error`, `retry`, `showNew`, `updateFailed`, `dismissError`, `viewAll`. |
 | `classes`                      |                 | `NotificationCenterClasses`: the item and header parts, plus `bell`, `badge`, `panel`, `list`, `footer`.                                                                                                                                                 |
 | `icons` / `iconResolver`       |                 | Icons by name: the items' `icon`, and the built-in `bell`, `empty`, `spinner`…                                                                                                                                                                           |
@@ -484,12 +483,12 @@ export function PeekCenter() {
         view="peek"
         open={open}
         onOpenChange={setOpen}
-        onItemClick={(item, event) => {
+        onItemClick={(event, item) => {
           event.preventDefault() // shown on this page, not visited
           setPicked(item)
           setOpen(false)
         }}
-        onAction={(item, index) => {
+        onAction={(_event, item, index) => {
           setLastAction(`${item.actions[index]?.label} on “${item.title}”`)
         }}
         renderTrigger={({ count }) => `Peek (${count})`}

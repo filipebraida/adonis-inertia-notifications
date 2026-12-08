@@ -271,8 +271,8 @@ export interface InboxListBodyProps extends InboxListRenderProps {
   classes?: NotificationCenterClasses & NotificationListClasses
   icons?: Readonly<Record<string, IconValue>>
   iconResolver?: ReactIconResolver | null
-  onItemClick?: (item: InboxItem, event: MouseEvent<HTMLElement>) => void
-  onAction?: (item: InboxItem, index: number, event: MouseEvent) => void
+  onItemClick?: (event: MouseEvent<HTMLElement>, item: InboxItem) => void
+  onAction?: (event: MouseEvent, item: InboxItem, index: number) => void
   /** The rows' ref (`useSeenTracking`). */
   itemRef?: (item: InboxItem) => Ref<HTMLLIElement>
   /** The element the infinite scroll watches, at the end of the list. */

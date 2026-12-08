@@ -22,8 +22,8 @@ import { markupOf } from './dom.ts'
  * framework through the driver: the scenarios of
  * `tests/client/react/notification_center.spec.tsx` that use none. React's
  * `onOpenChange` is Vue's `update:open` (`v-model:open`); React's
- * `onItemClick(item, event)` and `onAction(item, index, event)` are Vue's
- * `item-click(event, item)` and `action(event, item, index)`.
+ * `onItemClick` and `onAction` are Vue's `item-click` and `action`, with the
+ * same arguments.
  */
 
 const CHANNEL = 'notifications/users/1'
@@ -209,20 +209,16 @@ function on(
   }
 ): Record<string, unknown> {
   const props: Record<string, unknown> = {}
-  if (fw.name === 'react') {
-    if (listeners.openChange) props.onOpenChange = listeners.openChange
-    if (listeners.itemClick) props.onItemClick = listeners.itemClick
-    if (listeners.action) props.onAction = listeners.action
-  } else {
-    if (listeners.openChange) props['onUpdate:open'] = listeners.openChange
-    if (listeners.itemClick) {
-      const heard = listeners.itemClick
-      props.onItemClick = (event: MouseEvent, it: InboxItem) => heard(it, event)
-    }
-    if (listeners.action) {
-      const heard = listeners.action
-      props.onAction = (event: MouseEvent, it: InboxItem, index: number) => heard(it, index, event)
-    }
+  if (listeners.openChange) {
+    props[fw.name === 'react' ? 'onOpenChange' : 'onUpdate:open'] = listeners.openChange
+  }
+  if (listeners.itemClick) {
+    const heard = listeners.itemClick
+    props.onItemClick = (event: MouseEvent, it: InboxItem) => heard(it, event)
+  }
+  if (listeners.action) {
+    const heard = listeners.action
+    props.onAction = (event: MouseEvent, it: InboxItem, index: number) => heard(it, index, event)
   }
   return props
 }

@@ -95,7 +95,7 @@ export const ItemGroup = memo(function ItemGroupComponent({
   const onCustomClickCapture = (item: InboxItem) => (event: MouseEvent<HTMLLIElement>) => {
     const control = customControl(event)
     if (!control) return
-    if (!control.hasAttribute('data-inbox-action')) return onItemClick?.(item, event)
+    if (!control.hasAttribute('data-inbox-action')) return onItemClick?.(event, item)
     const index = actionIndex(control, item)
     if (index === null) return
     // While an action of the item runs, swallow the click, as the built-in item does.
@@ -104,7 +104,7 @@ export const ItemGroup = memo(function ItemGroupComponent({
       event.stopPropagation()
       return
     }
-    onAction?.(item, index, event)
+    onAction?.(event, item, index)
   }
   // ...and what is left unprevented on its way back up is opened or run.
   const onCustomClick = (item: InboxItem) => (event: MouseEvent<HTMLLIElement>) => {
