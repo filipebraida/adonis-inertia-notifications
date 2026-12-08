@@ -12,6 +12,9 @@ import type { InboxCounts } from '../../src/wire.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 import { fakeAdapter } from './fake_adapter.ts'
 
+/** One turn of the event loop, without the timer clock: on Windows a 0 ms timer can land after a 5 ms one. */
+const macrotask = () => new Promise<void>((resolve) => setImmediate(resolve))
+
 const listOf = (ids: string[], c = counts(2, 2)) =>
   ok({ items: ids.map((id) => item(id)), nextCursor: null, counts: c })
 
@@ -428,14 +431,14 @@ function fakeTransmit(
       async create() {
         if (s.status === 'created') return
         calls.push(`create ${channel}`)
-        await (opts.hold ?? tick())
+        await (opts.hold ?? macrotask())
         if (opts.failCreate) throw new Error('subscribe failed')
         if (opts.refuse) return
         s.status = 'created'
       },
       async forceCreate() {
         calls.push(`force ${channel}`)
-        await tick()
+        await macrotask()
       },
       get isCreated() {
         return s.status === 'created'
@@ -446,7 +449,7 @@ function fakeTransmit(
       async delete() {
         if (s.status !== 'created') return
         calls.push(`delete ${channel}`)
-        await tick()
+        await macrotask()
         if (opts.refuseDelete) return
         s.status = 'deleted'
         subs.delete(channel)
