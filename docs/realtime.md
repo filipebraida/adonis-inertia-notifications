@@ -159,9 +159,15 @@ subscription.
 
 A refused subscription does not throw and does not show in the hooks or
 composables. Transmit answers it with an error status (400 when the channel
-check refuses). The adapter logs it once to the console and tries again on
+check refuses, a 5xx when the server fails). The adapter logs it once to the
+console and counts realtime as down, so the counts are polled
+(`fallbackPoll`). It tries again after 5 s, 30 s, then every minute, and on
 each reconnection. For your own handling, pass `onSubscribeFailed` to
 `new Transmit({ ... })`.
+
+After a reconnection, Transmit sends the subscriptions again but says
+nothing when that fails. So the adapter deletes and creates each one again
+itself, and a failure there is handled the same way.
 
 ### Serve the app over HTTP/2
 

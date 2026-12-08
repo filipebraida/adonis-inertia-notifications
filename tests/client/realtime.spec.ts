@@ -404,13 +404,62 @@ function silenceErrors() {
   return { errors, restore: () => (console.error = original) }
 }
 
-/** Shaped like `Transmit` from @adonisjs/transmit-client 1.1. */
+/**
+ * Shaped like `Transmit` from @adonisjs/transmit-client 1.1: one subscription
+ * per channel until deleted; a refused or failed request resolves anyway and
+ * leaves the status as it was. The options are read at each call, so the
+ * server can change its mind.
+ */
 function fakeTransmit(
-  opts: { failCreate?: boolean; refuse?: boolean; holdForce?: Promise<void> } = {}
+  opts: {
+    failCreate?: boolean
+    refuse?: boolean
+    refuseDelete?: boolean
+    hold?: Promise<void>
+  } = {}
 ) {
   const events = new Map<string, Set<() => void>>()
   const calls: string[] = []
-  const subs = new Map<string, { handlers: Set<(m: unknown) => void>; created: boolean }>()
+  type Sub = { handlers: Set<(m: unknown) => void>; status: 'pending' | 'created' | 'deleted' }
+  const subs = new Map<string, Sub & { api: TransmitSub }>()
+  type TransmitSub = ReturnType<typeof makeSub>
+  function makeSub(channel: string, s: Sub) {
+    return {
+      async create() {
+        if (s.status === 'created') return
+        calls.push(`create ${channel}`)
+        await (opts.hold ?? tick())
+        if (opts.failCreate) throw new Error('subscribe failed')
+        if (opts.refuse) return
+        s.status = 'created'
+      },
+      async forceCreate() {
+        calls.push(`force ${channel}`)
+        await tick()
+      },
+      get isCreated() {
+        return s.status === 'created'
+      },
+      get isDeleted() {
+        return s.status === 'deleted'
+      },
+      async delete() {
+        if (s.status !== 'created') return
+        calls.push(`delete ${channel}`)
+        await tick()
+        if (opts.refuseDelete) return
+        s.status = 'deleted'
+        subs.delete(channel)
+      },
+      onMessage<T>(cb: (m: T) => void) {
+        const fn = cb as (m: unknown) => void
+        s.handlers.add(fn)
+        return () => {
+          s.handlers.delete(fn)
+        }
+      },
+    }
+  }
   const transmit = {
     uid: 'transmit-uid',
     calls,
@@ -418,39 +467,11 @@ function fakeTransmit(
     subscription(channel: string) {
       let sub = subs.get(channel)
       if (!sub) {
-        sub = { handlers: new Set(), created: false }
+        const state: Sub = { handlers: new Set(), status: 'pending' }
+        sub = Object.assign(state, { api: makeSub(channel, state) })
         subs.set(channel, sub)
       }
-      const s = sub
-      return {
-        async create() {
-          calls.push(`create ${channel}`)
-          await tick()
-          if (opts.failCreate) throw new Error('subscribe failed')
-          // Like Transmit 1.1, a refused or failed request resolves anyway.
-          if (opts.refuse) return
-          s.created = true
-        },
-        async forceCreate() {
-          calls.push(`force ${channel}`)
-          await (opts.holdForce ?? tick())
-        },
-        get isCreated() {
-          return s.created
-        },
-        async delete() {
-          calls.push(`delete ${channel}`)
-          s.created = false
-          subs.delete(channel)
-        },
-        onMessage<T>(cb: (m: T) => void) {
-          const fn = cb as (m: unknown) => void
-          s.handlers.add(fn)
-          return () => {
-            s.handlers.delete(fn)
-          }
-        },
-      }
+      return sub.api
     },
     on(event: 'connected' | 'reconnecting', cb: () => void) {
       if (!events.has(event)) events.set(event, new Set())
@@ -534,6 +555,9 @@ test.group('transmitAdapter', () => {
     transmit.fire('reconnecting')
     transmit.fire('reconnecting')
     transmit.fire('connected')
+    // Back once the channel is subscribed again.
+    assert.deepEqual(seen, [false])
+    await tick(10)
     assert.deepEqual(seen, [false, true])
     off()
     transmit.fire('reconnecting')
@@ -774,14 +798,14 @@ test.group('transmitAdapter', () => {
     const got: unknown[] = []
     adapter.subscribe('ch/a', (m) => got.push(m))
     await tick(10)
-    assert.isTrue(transmit.subs.get('ch/a')?.created)
+    assert.equal(transmit.subs.get('ch/a')?.status, 'created')
     transmit.send('ch/a', { event: 'arrived', id: ID1, counts: counts(1, 1) })
     assert.lengthOf(got, 1)
   })
 
   test('a rejected create is logged once per failure and not deleted', async ({ assert }) => {
     const transmit = fakeTransmit({ failCreate: true })
-    const adapter = transmitAdapter(transmit)
+    const adapter = transmitAdapter(transmit, fakeTimers())
     const errors: unknown[] = []
     const original = console.error
     console.error = (...args: unknown[]) => errors.push(args)
@@ -844,7 +868,7 @@ test.group('transmitAdapter', () => {
     // Read at each create, so the server can change its mind.
     const options = { refuse: true }
     const transmit = fakeTransmit(options)
-    const adapter = transmitAdapter(transmit)
+    const adapter = transmitAdapter(transmit, fakeTimers())
     const errors: unknown[] = []
     const original = console.error
     console.error = (...args: unknown[]) => errors.push(args)
@@ -899,13 +923,13 @@ test.group('transmitAdapter', () => {
       off()
       await tick(5)
       assert.deepEqual(errors, [])
-      // The subscription it made is let go, listener included.
-      assert.deepEqual(transmit.calls, ['create ch/1', 'delete ch/1'])
-      assert.isFalse(transmit.subs.has('ch/1'))
+      // Its listener is let go. Transmit has nothing to delete: the server never took it.
+      assert.deepEqual(transmit.calls, ['create ch/1'])
+      assert.equal(transmit.subs.get('ch/1')?.handlers.size, 0)
       // And not retried on the next connection.
       transmit.fire('connected')
       await tick(5)
-      assert.deepEqual(transmit.calls, ['create ch/1', 'delete ch/1'])
+      assert.deepEqual(transmit.calls, ['create ch/1'])
       assert.deepEqual(errors, [])
     } finally {
       console.error = original
@@ -940,28 +964,161 @@ test.group('transmitAdapter', () => {
   })
 
   test('onReconnect waits until the live channels are subscribed again', async ({ assert }) => {
-    let release!: () => void
-    const holdForce = new Promise<void>((resolve) => (release = resolve))
-    const transmit = fakeTransmit({ holdForce })
-    const adapter = transmitAdapter(transmit)
+    const options: { hold?: Promise<void> } = {}
+    const transmit = fakeTransmit(options)
+    const adapter = transmitAdapter(transmit, fakeTimers())
     adapter.subscribe('user/1', () => {})
-    await tick()
-    await tick()
+    await tick(5)
     let fired = 0
     adapter.onReconnect!(() => fired++)
 
+    let release!: () => void
+    options.hold = new Promise<void>((resolve) => (release = resolve))
     transmit.fire('reconnecting')
     transmit.fire('connected')
-    await tick()
+    await tick(5)
     // A message sent before the server has the subscription again is lost:
     // a refresh now could miss it.
-    assert.include(transmit.calls, 'force user/1')
+    assert.deepEqual(transmit.calls, ['create user/1', 'delete user/1', 'create user/1'])
     assert.equal(fired, 0)
 
     release()
-    await tick()
-    await tick()
+    await tick(5)
     assert.equal(fired, 1)
+  })
+
+  // Fails if a reconnect takes Transmit's word that the channels are back:
+  // its re-subscription resolves even when the server failed it.
+  test('a resubscription the server fails keeps the tab down, then a retry brings it back', async ({
+    assert,
+  }) => {
+    const options = { refuse: false }
+    const transmit = fakeTransmit(options)
+    const timers = fakeTimers()
+    const adapter = transmitAdapter(transmit, timers)
+    const got: unknown[] = []
+    adapter.subscribe('user/1', (m) => got.push(m))
+    await tick(5)
+    const status: boolean[] = []
+    adapter.onStatus!((up) => status.push(up))
+    let fired = 0
+    adapter.onReconnect!(() => fired++)
+    const quiet = silenceErrors()
+    try {
+      transmit.fire('reconnecting')
+      options.refuse = true
+      transmit.fire('connected')
+      await tick(5)
+      // Down, so the counts are polled, and no refresh as if all were well.
+      assert.deepEqual(status, [false])
+      assert.equal(fired, 0)
+      assert.deepEqual(timers.delays(), [5000])
+
+      // Still failing: the next try waits longer.
+      timers.runNext()
+      await tick(5)
+      assert.deepEqual(status, [false])
+      assert.deepEqual(timers.delays(), [30000])
+
+      options.refuse = false
+      timers.runNext()
+      await tick(5)
+      assert.deepEqual(status, [false, true])
+      assert.equal(fired, 1)
+      assert.deepEqual(timers.delays(), [])
+      transmit.send('user/1', { event: 'arrived', id: ID1, counts: counts(1, 1) })
+      assert.lengthOf(got, 1)
+    } finally {
+      quiet.restore()
+    }
+  })
+
+  test('a removal the server fails counts as a failed resubscription', async ({ assert }) => {
+    const options = { refuseDelete: false }
+    const transmit = fakeTransmit(options)
+    const timers = fakeTimers()
+    const adapter = transmitAdapter(transmit, timers)
+    adapter.subscribe('user/1', () => {})
+    await tick(5)
+    const status: boolean[] = []
+    adapter.onStatus!((up) => status.push(up))
+    const quiet = silenceErrors()
+    try {
+      transmit.fire('reconnecting')
+      options.refuseDelete = true
+      transmit.fire('connected')
+      await tick(5)
+      assert.deepEqual(status, [false])
+      assert.deepEqual(transmit.calls, ['create user/1', 'delete user/1'])
+
+      options.refuseDelete = false
+      timers.runNext()
+      await tick(5)
+      assert.deepEqual(status, [false, true])
+      assert.deepEqual(transmit.calls, [
+        'create user/1',
+        'delete user/1',
+        'delete user/1',
+        'create user/1',
+      ])
+    } finally {
+      quiet.restore()
+    }
+  })
+
+  // Fails if a first subscription the server refuses leaves the tab up,
+  // with neither realtime nor polling.
+  test('a subscription refused from the start reports down until a retry takes it', async ({
+    assert,
+  }) => {
+    const options = { refuse: true }
+    const transmit = fakeTransmit(options)
+    const timers = fakeTimers()
+    const adapter = transmitAdapter(transmit, timers)
+    const status: boolean[] = []
+    adapter.onStatus!((up) => status.push(up))
+    let ready = 0
+    const quiet = silenceErrors()
+    try {
+      adapter.subscribe(
+        'user/1',
+        () => {},
+        () => ready++
+      )
+      await tick(5)
+      assert.deepEqual(status, [false])
+      assert.equal(ready, 0)
+
+      options.refuse = false
+      timers.runNext()
+      await tick(5)
+      assert.deepEqual(status, [false, true])
+      assert.equal(ready, 1)
+    } finally {
+      quiet.restore()
+    }
+  })
+
+  test('a refused channel nobody wants any more stops counting, and is not retried', async ({
+    assert,
+  }) => {
+    const transmit = fakeTransmit({ refuse: true })
+    const timers = fakeTimers()
+    const adapter = transmitAdapter(transmit, timers)
+    const status: boolean[] = []
+    adapter.onStatus!((up) => status.push(up))
+    const quiet = silenceErrors()
+    try {
+      const off = adapter.subscribe('user/1', () => {})
+      await tick(5)
+      assert.deepEqual(status, [false])
+      off()
+      await tick(5)
+      assert.deepEqual(status, [false, true])
+      assert.deepEqual(timers.delays(), [])
+    } finally {
+      quiet.restore()
+    }
   })
 })
 

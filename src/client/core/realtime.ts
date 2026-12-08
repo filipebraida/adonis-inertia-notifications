@@ -24,14 +24,14 @@ export interface RealtimeAdapter {
   /** This client's id, sent along with actions so the server skips the echo. */
   uid(): string | null
   /**
-   * Called after the connection came back, when messages may have been
-   * lost, once the channels are subscribed again.
+   * Called when realtime is back after being down (see `onStatus`), when
+   * messages may have been lost, once every channel is subscribed again.
    */
   onReconnect?(listener: () => void): () => void
   /**
-   * Called with `false` when the connection drops and `true` when it is
-   * back. A transport can stay down for good, so the client polls the
-   * counts meanwhile.
+   * Called with `false` when the connection drops or a channel cannot be
+   * subscribed, and `true` when all is back. A transport can stay down for
+   * good, so the client polls the counts meanwhile.
    */
   onStatus?(listener: (up: boolean) => void): () => void
 }
@@ -39,9 +39,9 @@ export interface RealtimeAdapter {
 export interface TransmitSubscriptionLike {
   /** Transmit's `create()` resolves even when refused or failed; only this flag tells. */
   readonly isCreated?: boolean
+  /** Likewise for `delete()`. */
+  readonly isDeleted?: boolean
   create(): Promise<void>
-  /** Sends the subscription again; Transmit does it on reconnect without telling when it is done. */
-  forceCreate?(): Promise<void>
   delete(): Promise<void>
   onMessage<T>(cb: (m: T) => void): () => void
 }
@@ -135,6 +135,10 @@ interface ChannelEntry {
   detach: (() => void) | null
   /** The server confirmed the subscription. */
   live: boolean
+  /** The server refused or failed it: realtime is down until a retry takes. */
+  failed: boolean
+  /** Confirmed before a reconnect: to delete and create again before trusting it. */
+  stale: boolean
   /** A refusal was logged already; retries stay quiet. */
   warned: boolean
 }
@@ -147,8 +151,11 @@ interface ChannelEntry {
  * channel and deletes only if no handler is left by then, which keeps a
  * quick A -> B -> A switch subscribed.
  *
- * Transmit only re-creates subscriptions that once succeeded, so one the
- * server refused is retried on every `connected`.
+ * Transmit's own re-subscription after a reconnect says nothing when it
+ * fails, so the adapter deletes and creates each subscription again and
+ * reads the result. A subscription the server refused or failed reports
+ * the adapter down, so the client polls, and is retried after 5s, 30s,
+ * then every minute, and on every `connected`.
  *
  * The client may come lazily (a promise, or a factory returning one). A
  * factory is called once, on the first `subscribe`, so a logged-out page
@@ -167,6 +174,7 @@ export interface TransmitAdapterTimers {
 }
 
 const RETRY_DELAYS = [5000, 30000]
+const CHANNEL_RETRY_DELAYS = [5000, 30000, 60000]
 
 export function transmitAdapter(
   source: TransmitSource,
@@ -179,52 +187,79 @@ export function transmitAdapter(
   const entries = new Map<string, ChannelEntry>()
   let transmit: TransmitLike | null = null
   let loading: Promise<TransmitLike | null> | null = null
-  // Reconnect listeners registered before anything loaded the client.
-  const awaiting = new Set<(t: TransmitLike) => void>()
-  // Settles once the live channels are subscribed again after a reconnect.
-  let resubscribed: Promise<void> = Promise.resolve()
+  // The channels are subscribed again after a reconnect, one run at a time.
+  let recovering = 0
+  let channelTimer: unknown = null
+  let channelRetries = 0
 
-  // Starts optimistic so the first `connected` is not taken for a recovery.
+  // The transport. Starts optimistic so the first `connected` is not taken for a recovery.
+  let connected = true
+  // The client could not be loaded and the retries ran out.
+  let gaveUp = false
   let up = true
   const statusListeners = new Set<(up: boolean) => void>()
-  function reportStatus(next: boolean) {
-    // Transmit repeats `reconnecting` on every failed attempt.
+  const reconnectListeners = new Set<() => void>()
+
+  const wanted = (entry: ChannelEntry) => entry.handlers.size > 0
+  const anyFailed = () => [...entries.values()].some((e) => wanted(e) && e.failed)
+
+  /** Reports the status when it changed; back up after being down is a reconnect. */
+  function update() {
+    const next = connected && !gaveUp && recovering === 0 && !anyFailed()
+    planChannelRetry()
     if (next === up) return
     up = next
     for (const fn of [...statusListeners]) fn(next)
+    if (next) for (const fn of [...reconnectListeners]) fn()
+  }
+
+  function planChannelRetry() {
+    if (!connected || !anyFailed()) {
+      if (channelTimer !== null) clearTimer(channelTimer)
+      channelTimer = null
+      if (!anyFailed()) channelRetries = 0
+      return
+    }
+    if (channelTimer !== null) return
+    const ms = CHANNEL_RETRY_DELAYS[Math.min(channelRetries++, CHANNEL_RETRY_DELAYS.length - 1)]
+    channelTimer = setTimer(() => {
+      channelTimer = null
+      for (const [channel, entry] of entries) {
+        if (wanted(entry) && entry.failed) schedule(channel, entry, () => ensure(channel, entry))
+      }
+    }, ms)
   }
 
   function adopt(instance: TransmitLike) {
     transmit = instance
-    instance.on('reconnecting', () => reportStatus(false))
+    gaveUp = false
+    instance.on('reconnecting', () => {
+      connected = false
+      update()
+    })
     instance.on('connected', () => {
-      if (!up) resubscribed = resubscribe()
-      reportStatus(true)
+      const recovered = !connected
+      connected = true
+      const runs: Promise<void>[] = []
       for (const [channel, entry] of entries) {
-        if (entry.handlers.size > 0 && entry.sub !== null && !entry.live) {
-          schedule(channel, entry, () => ensure(channel, entry))
+        if (!wanted(entry)) continue
+        if (entry.live && recovered) entry.stale = true
+        // The live ones after a loss, and the ones the server refused or failed.
+        if (entry.stale || entry.failed || (entry.sub !== null && !entry.live)) {
+          entry.live = false
+          runs.push(schedule(channel, entry, () => ensure(channel, entry)))
         }
       }
+      if (!recovered || runs.length === 0) return update()
+      // Down until the channels are back: a refresh before could miss a message.
+      recovering++
+      void Promise.all(runs).then(() => {
+        recovering--
+        update()
+      })
     })
-    // After our `connected` listener, so theirs sees `resubscribed` set.
-    for (const attach of awaiting) attach(instance)
-    awaiting.clear()
+    update()
     return instance
-  }
-
-  /**
-   * Transmit re-sends each subscription after `connected`, with no way to
-   * know when it is done; a refresh before that can miss a message. So the
-   * adapter sends them again itself and waits.
-   */
-  function resubscribe(): Promise<void> {
-    const runs: Promise<void>[] = []
-    for (const [channel, entry] of entries) {
-      const sub = entry.sub
-      if (entry.handlers.size === 0 || !entry.live || !sub?.forceCreate) continue
-      runs.push(schedule(channel, entry, () => sub.forceCreate!()))
-    }
-    return Promise.all(runs).then(() => {})
   }
 
   function load(): Promise<TransmitLike | null> {
@@ -248,7 +283,8 @@ export function transmitAdapter(
     if (retryTimer !== null) return
     if (retries >= RETRY_DELAYS.length) {
       // Out of attempts and no connection to say so: report down, so the client polls.
-      return reportStatus(false)
+      gaveUp = true
+      return update()
     }
     retryTimer = setTimer(() => {
       retryTimer = null
@@ -291,12 +327,41 @@ export function transmitAdapter(
     }
   }
 
+  function fail(channel: string, entry: ChannelEntry, error?: unknown) {
+    entry.failed = true
+    if (!entry.warned) {
+      entry.warned = true
+      console.error(
+        `${LOG_PREFIX} the server refused or failed the subscription to "${channel}"; retrying`,
+        ...(error === undefined ? [] : [error])
+      )
+    }
+    update()
+  }
+
   async function ensure(channel: string, entry: ChannelEntry) {
-    if (entry.handlers.size === 0) return
+    if (!wanted(entry)) return
     if (entry.live) return flush(entry)
 
     const t = transmit ?? (await load())
-    if (!t || entry.handlers.size === 0) return
+    if (!t || !wanted(entry)) return
+
+    // Transmit would keep the old one as created whether or not the server
+    // still has it: delete it first, then create it anew.
+    const old = entry.stale ? entry.sub : null
+    if (old) {
+      try {
+        await old.delete()
+      } catch {
+        // Told by the flags below.
+      }
+      if (!(old.isDeleted ?? old.isCreated !== true)) return fail(channel, entry)
+      entry.detach?.()
+      entry.sub = null
+      entry.detach = null
+      if (!wanted(entry)) return
+    }
+    entry.stale = false
 
     let sub = entry.sub
     let detach: (() => void) | null = null
@@ -309,10 +374,9 @@ export function transmitAdapter(
     try {
       await sub.create()
     } catch (error) {
-      // A retry that throws keeps its subscription for the next connection.
-      if (!detach) return
-      detach()
-      console.error(`${LOG_PREFIX} could not subscribe to "${channel}"`, error)
+      // A retry that throws keeps its subscription for the next try.
+      detach?.()
+      if (wanted(entry)) fail(channel, entry, error)
       return
     }
     if (detach) {
@@ -322,28 +386,26 @@ export function transmitAdapter(
     // The last subscriber left while the request was out (e.g. the user
     // changed and the server refused the old channel): nothing to report.
     // The release queued behind this lets go of it.
-    if (entry.handlers.size === 0) return
-    if (sub.isCreated === false) {
-      // Kept with its listener for the retry on the next connection.
-      if (!entry.warned) {
-        entry.warned = true
-        console.error(
-          `${LOG_PREFIX} the server refused or failed the subscription to "${channel}"; retrying on the next connection`
-        )
-      }
-      return
-    }
+    if (!wanted(entry)) return
+    // Kept with its listener for the retry.
+    if (sub.isCreated === false) return fail(channel, entry)
     entry.live = true
+    entry.failed = false
+    entry.warned = false
     flush(entry)
+    update()
   }
 
   async function release(entry: ChannelEntry) {
-    if (entry.handlers.size > 0 || entry.sub === null) return
+    if (wanted(entry) || entry.sub === null) return
     const sub = entry.sub
     entry.detach?.()
     entry.sub = null
     entry.detach = null
     entry.live = false
+    entry.failed = false
+    entry.stale = false
+    update()
     try {
       await sub.delete()
     } catch {
@@ -364,6 +426,8 @@ export function transmitAdapter(
           sub: null,
           detach: null,
           live: false,
+          failed: false,
+          stale: false,
           warned: false,
         }
         entries.set(channel, entry)
@@ -383,7 +447,11 @@ export function transmitAdapter(
         active = false
         current.handlers.delete(handler)
         current.waiting.delete(handler)
-        if (current.handlers.size === 0) schedule(channel, current, () => release(current))
+        if (current.handlers.size === 0) {
+          schedule(channel, current, () => release(current))
+          // A refused channel nobody wants no longer holds realtime down.
+          update()
+        }
         if (retryTimer !== null && ![...entries.values()].some((e) => e.handlers.size > 0)) {
           clearTimer(retryTimer)
           retryTimer = null
@@ -392,35 +460,11 @@ export function transmitAdapter(
     },
 
     onReconnect(listener) {
-      // `connected` also fires on the first connection; only one after
-      // `reconnecting` means messages may have been missed.
-      let lost = false
-      let active = true
-      const onLost = () => {
-        lost = true
-      }
-      const onConnected = () => {
-        if (!active || !lost) return
-        lost = false
-        void resubscribed.then(() => {
-          if (active) listener()
-        })
-      }
-      let attached: TransmitLike | null = null
-      const attach = (t: TransmitLike | null) => {
-        if (!t || !active) return
-        attached = t
-        t.on('reconnecting', onLost)
-        t.on('connected', onConnected)
-      }
-      if (transmit) attach(transmit)
-      else awaiting.add(attach)
+      // Wrapped so the same listener can be added twice.
+      const fn = () => listener()
+      reconnectListeners.add(fn)
       return () => {
-        if (!active) return
-        active = false
-        awaiting.delete(attach)
-        attached?.off?.('reconnecting', onLost)
-        attached?.off?.('connected', onConnected)
+        reconnectListeners.delete(fn)
       }
     },
 
@@ -452,6 +496,8 @@ export function connectRealtime(
 ): () => void {
   let channel: string | null = null
   let unsubscribe: (() => void) | null = null
+  // The server confirmed the owner channel's current subscription.
+  let ownerLive = false
   let disposed = false
   // Announcement channels with their unsubscribe; only those the prop names.
   const shared = new Map<string, () => void>()
@@ -486,6 +532,7 @@ export function connectRealtime(
   function drop() {
     const off = unsubscribe
     unsubscribe = null
+    ownerLive = false
     setInboxRealtime(inbox, false)
     off?.()
   }
@@ -512,6 +559,7 @@ export function connectRealtime(
         },
         () => {
           if (!live) return
+          ownerLive = true
           catchUpBeforeLive(inbox)
           setInboxRealtime(inbox, true)
           opts.onLive?.()
@@ -529,7 +577,7 @@ export function connectRealtime(
   const offStore = inbox.store.subscribe(sync)
   // Messages may have been lost during the disconnect: reload the lists.
   const offReconnect = adapter.onReconnect?.(() => {
-    if (unsubscribe !== null) setInboxRealtime(inbox, true)
+    if (unsubscribe !== null && ownerLive) setInboxRealtime(inbox, true)
     void refreshAfterLoss(inbox)
   })
   const offStatus = adapter.onStatus?.((up) => {

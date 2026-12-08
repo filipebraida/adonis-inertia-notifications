@@ -8,6 +8,11 @@
 - The provider's `timeZone` groups the day headings on the server and while
   hydrating, then the browser's zone takes over, as it already did for the
   items' times. A list's own `timeZone` still wins.
+- A subscription the server refuses or fails, at first or when it is sent
+  again after a reconnect, now counts as realtime down: the counts are
+  polled, and it is retried after 5 s, 30 s, then every minute. After a
+  reconnect, the Transmit adapter deletes and creates each subscription
+  again, since Transmit's own re-subscription does not tell when it fails.
 
 ## 0.4.0
 

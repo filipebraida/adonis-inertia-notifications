@@ -41,9 +41,11 @@ another node.
 
 After it reconnects, and once its channels are subscribed again, the inbox
 refreshes its counts and its loaded list, so whatever was sent meanwhile
-shows up.
+shows up. A subscription the server fails then (a 5xx during a deploy) keeps
+realtime down and is retried (see
+[Realtime](./realtime.md#when-a-subscription-is-refused)).
 
-While the connection is down, the counts are polled every 30 s
+While realtime is down, the counts are polled every 30 s
 (`fallbackPoll`). This also covers a case the browser does not recover from:
 a proxy that answers the event stream with an HTTP error (a 502 or 503 during
 a deploy) closes it for good.

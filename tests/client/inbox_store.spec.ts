@@ -1573,6 +1573,26 @@ test.group('Inbox store | arrival without realtime, by the latest mark', () => {
     assert.equal(d.reads(), 0)
   })
 
+  // Fails if a reconnect takes realtime for live before the server confirmed the
+  // channel: a newer mark would then reload nothing, and no message would bring it.
+  test('a reconnect before the channel is confirmed leaves realtime off', async ({ assert }) => {
+    const d = await marked({}, { channel: 'inbox/1' })
+    const adapter = fakeAdapter({ manualReady: true })
+    const off = connectRealtime(d.api, adapter)
+    adapter.reconnect()
+    await tick()
+    await tick()
+    const reads = d.reads()
+    d.table[`get ${BASE}/counts`] = ok({ counts: mark(4, 5, NEW) })
+    d.table[`get ${BASE}`] = withNew(mark(4, 6, NEW))
+    await d.api.refresh({ list: false })
+    await tick()
+    await tick()
+    assert.equal(d.reads(), reads + 1)
+    assert.equal(d.ids()[0], NEW)
+    off()
+  })
+
   // The decision for a server without the mark: no arrival is guessed from the counts
   // (that guess is what the mark replaced). Fails if unread rising still reloads.
   test('a server without the mark: an unread rise reloads nothing', async ({ assert }) => {
