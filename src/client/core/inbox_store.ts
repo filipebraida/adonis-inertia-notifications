@@ -67,10 +67,14 @@ import {
   samePause,
   samePauseEnd,
   toError,
+  type HydrateInfo,
+  type HydratePhase,
   type InboxApiOptions,
   type InboxClock,
   type InboxPage,
   type InboxSharedState,
+  type ReceiveStage,
+  type ResetPhase,
 } from './inbox_counts.js'
 import {
   MAX_CACHED,
@@ -322,6 +326,79 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
   const views = new Map<string, ViewCtl>()
   const get = shared.get
+
+  // ---- the hooks the counts call into the item and the lists ---------------
+
+  const resetHooks: Record<ResetPhase, Set<() => void>> = {
+    list: new Set(),
+    items: new Set(),
+    public: resetListeners,
+  }
+  function onReset(fn: () => void, phase: ResetPhase): () => void {
+    resetHooks[phase].add(fn)
+    return () => {
+      resetHooks[phase].delete(fn)
+    }
+  }
+
+  type AnswerHook = (counts: InboxCounts, opts: { poll: boolean }) => Array<Promise<void>>
+  const answerHooks = new Set<AnswerHook>()
+  function onAnswer(fn: AnswerHook): () => void {
+    answerHooks.add(fn)
+    return () => {
+      answerHooks.delete(fn)
+    }
+  }
+
+  type RefreshHook = (opts: { list?: boolean }, markTail: boolean) => Array<Promise<void>>
+  const refreshHooks = new Set<RefreshHook>()
+  function onRefresh(fn: RefreshHook): () => void {
+    refreshHooks.add(fn)
+    return () => {
+      refreshHooks.delete(fn)
+    }
+  }
+
+  // Kept sorted by `order`; equal orders run in the order they were added.
+  const receiveStages: Array<{ stage: ReceiveStage; order: number }> = []
+  function addReceiveStage(stage: ReceiveStage, order: number): () => void {
+    const entry = { stage, order }
+    const at = receiveStages.findIndex((e) => e.order > order)
+    receiveStages.splice(at === -1 ? receiveStages.length : at, 0, entry)
+    return () => {
+      const i = receiveStages.indexOf(entry)
+      if (i !== -1) receiveStages.splice(i, 1)
+    }
+  }
+
+  type HydrateHook = (info: HydrateInfo) => void
+  const hydrateHooks: Record<HydratePhase, Set<HydrateHook>> = {
+    before: new Set(),
+    after: new Set(),
+  }
+  function onHydrate(fn: HydrateHook, phase: HydratePhase): () => void {
+    hydrateHooks[phase].add(fn)
+    return () => {
+      hydrateHooks[phase].delete(fn)
+    }
+  }
+  const runHydrate = (phase: HydratePhase, info: HydrateInfo) => {
+    for (const fn of [...hydrateHooks[phase]]) fn(info)
+  }
+
+  // Timers armed on the same occasions as the wake (the announcements' end).
+  const rearmHooks = new Set<() => void>()
+  function onRearm(fn: () => void): () => void {
+    rearmHooks.add(fn)
+    return () => {
+      rearmHooks.delete(fn)
+    }
+  }
+  /** Arms the wake timer and every timer armed with it. */
+  function rearm() {
+    for (const fn of [...rearmHooks]) fn()
+    armWake()
+  }
 
   // The clock and timers of the snooze wake and of the pause. Declared
   // before anything that writes the state, which reads it (`shownPause`).
@@ -968,7 +1045,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           v.visible = Math.min(res.counts.visible, since.low)
         }
         hear(res.counts)
-        armWake()
+        rearm()
         if (!merging) {
           if (res.nextCursor !== null && res.items.length > 0) v.pageSize = res.items.length
           v.pages = 1
@@ -1115,7 +1192,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // An arrival first seen here (no realtime): the first page is read
         // again, merged above the pages loaded, which stay.
         takeAnswerCounts(res.counts)
-        armWake()
+        rearm()
       }
     } catch (error) {
       endPageRead(read, null, s.filter)
@@ -1213,7 +1290,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         })
         // An arrival first seen here (no realtime), as for a next page.
         takeAnswerCounts(res.counts)
-        armWake()
+        rearm()
       }
     } catch (error) {
       endPageRead(read, null, s.filter)
@@ -1672,7 +1749,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (action === 'published' && res.quiet !== true) work.push(announce(id))
     await Promise.all(work)
     if (destroyed) return 'failed'
-    armWake()
+    rearm()
     return hasCounts ? 'placed' : 'failed'
   }
 
@@ -1909,7 +1986,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     })
     // Out of the inbox at once: its arrival toast goes too.
     if (action === 'snooze') notifySnoozed([...(opts.ids ?? ids)])
-    armWake()
+    rearm()
     const applied = new Map(all.map((v) => [v, vget(v)]))
     const appliedCounts = get().counts
 
@@ -2033,7 +2110,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           } catch {
             // Counts stay as they are until the next server answer.
           }
-          armWake()
+          rearm()
           // Nothing is left to try again (the seen tracker, a batch).
           return true
         }
@@ -2079,7 +2156,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           vpatch(v, { items: b.items, pending: b.pending })
         }
         patch({ counts: beforeCounts, ...reported })
-        armWake()
+        rearm()
         if (unknown) return settleUnknown(truth, again, startEpoch)
         await again()
         return false
@@ -2108,7 +2185,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
       }
       if (!silent) patch(reported)
-      armWake()
+      rearm()
       if (unknown) return settleUnknown(truth, again, startEpoch)
       const refetched = again()
       try {
@@ -2194,7 +2271,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       })
     )
     await counting
-    armWake()
+    rearm()
   }
 
   /**
@@ -2221,7 +2298,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     await Promise.all([counting, ...reloadLoaded(!realtimeLive)])
     // After the reloads: one landing would drop a copy placed before it.
     await again()
-    armWake()
+    rearm()
     return false
   }
 
@@ -2358,44 +2435,22 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function reset() {
     epoch++
     pageSeq++
-    heardLatest = undefined
-    toldLatest = undefined
-    heardVisible = undefined
     // The previous inbox's requests are aborted so none runs on, or keeps its timer,
     // up to the timeout. Their answers would be ignored anyway (`epoch`, `seq`).
     http.abortAll()
-    for (const v of views.values()) {
-      v.seq++
-      v.latest = undefined
-      v.visible = undefined
-      v.superseded.clear()
-      v.pages = 0
-      v.buffered = null
-      v.overflowed = false
-      v.owners.clear()
-      v.tombstones.clear()
-    }
-    itemCache.clear()
-    notFound.clear()
+    // The lists first, then the item records, then the counts, then the app.
+    for (const fn of [...resetHooks.list]) fn()
+    for (const fn of [...resetHooks.items]) fn()
     for (const [done, handle] of [...sleeps]) {
       clock.clearTimer(handle)
       done()
     }
-    for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
-    announcing.clear()
-    tracked.clear()
-    replaced.clear()
-    changedAt.clear()
-    groupMutes.clear()
     // Their answers are the previous inbox's (see `setPause`).
     pauseOps.length = 0
     serverAnchor = null
     resetWake()
-    cancelAnnouncements()
-    disarmExpiry()
-    expiredThrough = -Infinity
     announcementsOn = false
-    for (const fn of [...resetListeners]) callListener(fn, undefined)
+    for (const fn of [...resetHooks.public]) callListener(fn, undefined)
   }
 
   function markAll(
@@ -2638,9 +2693,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // Every counts answer works the pause out again with a fresh timer: one that
     // slept through part of the pause would fire late.
     rearmPause()
-    const heardBefore = heardLatest !== undefined || heardVisible !== undefined
-    hear(next)
-    return settleArrivals({ overWrites: poll && heardBefore })
+    return [...answerHooks].flatMap((fn) => fn(next, { poll }))
   }
 
   /**
@@ -2664,9 +2717,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   async function refreshLists(opts: { list?: boolean }, markTail: boolean): Promise<boolean> {
     if (destroyed || !get().ready) return false
-    const loadedViews = () => [...views.values()].filter((v) => vget(v).loaded)
-    const reloads =
-      opts.list === false ? [] : loadedViews().map((v) => reloadInBackground(v, markTail))
+    const reloads = [...refreshHooks].flatMap((fn) => fn(opts, markTail))
     // Taken after the reloads start, so only a later load or a logout
     // makes this answer stale.
     const mine = pageSeq
@@ -2748,8 +2799,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * call it.
    */
   function armWake() {
-    // The end of an announcement is watched on the same occasions.
-    armExpiry()
     // A server render has no use for it, and a timer would hold its process.
     if (destroyed || waking || (options.clock === undefined && typeof window === 'undefined')) {
       return
@@ -2770,7 +2819,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     wakeTimer = clock.setTimer(() => {
       wakeTimer = null
       wakeFireAt = null
-      if (clamped) armWake()
+      if (clamped) rearm()
       else void wake()
     }, delay)
   }
@@ -2847,14 +2896,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       else stuck.set(item.id, { until: item.snoozedUntil!, wakes: 1 })
     }
     for (const id of [...stuck.keys()]) if (!due.has(id)) stuck.delete(id)
-    armWake()
+    rearm()
   }
 
   // A timer can sleep through its time (a laptop asleep, a background tab):
   // the page coming back to the front arms it again.
   const onFront = () => {
     if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
-      armWake()
+      rearm()
       rearmPause()
     }
   }
@@ -3123,21 +3172,272 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return v.api
   }
 
+  // ---- what the item and the lists hook into the counts -------------------
+
+  onReset(() => {
+    heardLatest = undefined
+    toldLatest = undefined
+    heardVisible = undefined
+    for (const v of views.values()) {
+      v.seq++
+      v.latest = undefined
+      v.visible = undefined
+      v.superseded.clear()
+      v.pages = 0
+      v.buffered = null
+      v.overflowed = false
+      v.owners.clear()
+      v.tombstones.clear()
+    }
+  }, 'list')
+  onReset(() => {
+    itemCache.clear()
+    notFound.clear()
+    for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
+    announcing.clear()
+    tracked.clear()
+    replaced.clear()
+    changedAt.clear()
+    groupMutes.clear()
+    cancelAnnouncements()
+    disarmExpiry()
+    expiredThrough = -Infinity
+  }, 'items')
+
+  onAnswer((next, { poll }) => {
+    const heardBefore = heardLatest !== undefined || heardVisible !== undefined
+    hear(next)
+    return settleArrivals({ overWrites: poll && heardBefore })
+  })
+  onRefresh((opts, markTail) => (opts.list === false ? [] : reloadLoaded(markTail)))
+
+  // The end of an announcement is watched on the same occasions as the wake.
+  onRearm(armExpiry)
+
+  // What the lists held when the message came, before the item side took it.
+  let receivedKnown = new Map<string, InboxItem>()
+  addReceiveStage(
+    {
+      // A relay from another tab or a realtime message: fewer visible rows
+      // lower what the lists were read with (see `lowerVisible`).
+      filter(msg) {
+        lowerVisible(msg.counts.visible)
+        return msg
+      },
+      prepare() {
+        receivedKnown = collectKnown()
+      },
+      apply(msg) {
+        const known = receivedKnown
+        const work: Array<Promise<void>> = []
+        for (const v of liveViews()) {
+          if (v.buffered !== null) hold(v, { msg, known })
+          else work.push(applyToView(v, { msg, known }))
+        }
+        return work
+      },
+    },
+    10
+  )
+  addReceiveStage(
+    {
+      filter: freshChange,
+      prepare(msg) {
+        if (msg.event === 'changed') {
+          const { action } = msg.change
+          if (action === 'delete' || action === 'retract') {
+            forget(msg.change.ids)
+            unannounce(msg.change.ids)
+          } else if (action === 'update' || action === 'complete') supersede(msg.change.ids)
+          else if (action === 'mute' || action === 'unmute') {
+            // Already on the server: a copy read before it takes it, one read
+            // after is left alone.
+            if (msg.change.group) recordMute(msg.change.group, action === 'mute', false)
+          } else if (isStateAction(action)) {
+            const now = new Date().toISOString()
+            logStep(msg.change.ids, { action, now, until: msg.change.until }, false)
+            // Snoozed elsewhere: out of the inbox, its arrival toast too.
+            if (action === 'snooze') notifySnoozed(msg.change.ids)
+          }
+          return
+        }
+        // A row that moved to the top under a new id: the old id goes, the
+        // new one arrives like any other. Its listeners hear it before the lists
+        // apply the message.
+        if (msg.replaces !== undefined) {
+          retire(msg.replaces)
+          const moved = { id: msg.id, replaces: msg.replaces }
+          for (const fn of [...replaceListeners]) callListener(fn, moved)
+        }
+        // Every arrival message is a new one: a `key()` re-send reuses the id and
+        // its new content must be fetched. The wire carries no message id, so a
+        // duplicate delivery cannot be told from a re-send; Transmit delivers each
+        // once and other tabs never relay arrivals.
+        supersede([msg.id])
+      },
+      // Replays never come through here, so they are never announced. A quiet
+      // arrival is counted and listed, but nobody is told.
+      apply: (msg) => (msg.event === 'arrived' && msg.quiet !== true ? [announce(msg.id)] : []),
+    },
+    20
+  )
+  addReceiveStage(
+    {
+      prepare(msg) {
+        if (msg.event === 'arrived' && (toldLatest === undefined || msg.id > toldLatest)) {
+          toldLatest = msg.id
+        }
+      },
+      apply(msg, received) {
+        const known = receivedKnown
+        const work: Array<Promise<void>> = []
+        // An unsnooze or unarchive made outside this store names a row no list holds.
+        // The rise of `visible` says it is back; the lists read with fewer rows reload
+        // once, as without realtime (`hear`).
+        const visible = received.counts.visible
+        if (
+          realtimeLive &&
+          msg.event === 'changed' &&
+          (msg.change.action === 'unsnooze' || msg.change.action === 'unarchive') &&
+          msg.change.ids.some((id) => !known.has(id)) &&
+          typeof visible === 'number' &&
+          (heardVisible === undefined || visible > heardVisible) &&
+          liveViews().some((v) => vget(v).loaded && behind(v, undefined, visible))
+        ) {
+          heardVisible = visible
+          work.push(...settleArrivals())
+        }
+        // Its counts may name an announcement nothing told (their broadcast
+        // off): the lists reload for it, as for an answer's (`hear`).
+        if (realtimeLive && untold(received.counts.latest)) {
+          if (newerMark(received.counts.latest, heardLatest ?? null)) {
+            heardLatest = received.counts.latest
+          }
+          work.push(...settleArrivals())
+        }
+        return work
+      },
+    },
+    30
+  )
+
+  onHydrate((h) => {
+    const { prop } = h
+    if (prop === undefined) {
+      for (const v of views.values()) if (v.waiting) vpatch(v, { loading: false })
+      return
+    }
+    if (prop === null) {
+      latestIds = []
+      return
+    }
+    if (h.source !== 'server' && h.same) return
+    latestIds = prop.latestIds
+    // The prop's marks never stand for rows a page primed; a lower number still
+    // lowers, on every server page: an archive made elsewhere after the rows were
+    // read may leave the revision level.
+    lowerVisible(prop.counts.visible)
+  }, 'before')
+  onHydrate((h) => {
+    const { prop, next, switched } = h
+    if (prop === undefined) return releaseWaiting(false)
+    if (prop === null) {
+      // A list keeps what it shows (filter, tab...), not whose it was.
+      for (const v of views.values()) {
+        v.primed = null
+        v.core.set({ ...initialView(), ...scopeOf(v), holding: vget(v).holding })
+      }
+      releaseWaiting(false)
+      return
+    }
+    if (h.source !== 'server' && h.same) {
+      judge(h.source, prop.revision, false)
+      releaseWaiting(true)
+      return
+    }
+    // Snoozing turned off: a snoozed list becomes the inbox (see `fetchPage`).
+    if (!switched && next.allowedActions && !next.allowedActions.includes('snooze')) {
+      for (const v of liveViews()) {
+        const shown = vget(v)
+        if (shown.filter === 'snoozed' && (shown.loaded || shown.loading)) {
+          void fetchPage(v, scopeOf(v), false)
+        }
+      }
+    }
+    // Snoozing turned on again: a list asked for as `snoozed` that fell
+    // back to the inbox becomes the snoozed list it was asked to be.
+    if (!switched && next.allowedActions?.includes('snooze')) {
+      for (const v of liveViews()) {
+        const shown = vget(v)
+        if (
+          v.requested === 'snoozed' &&
+          shown.filter !== 'snoozed' &&
+          (shown.loaded || shown.loading)
+        ) {
+          void fetchPage(v, { ...scopeOf(v), filter: 'snoozed' }, false)
+        }
+      }
+    }
+    if (switched) {
+      const wiped = {
+        items: [],
+        pending: [],
+        loaded: false,
+        nextCursor: null,
+        verifyFrom: null,
+        loading: false,
+        error: null,
+        moreFailed: false,
+      }
+      for (const v of views.values()) {
+        const rows = v.primed
+        v.primed = null
+        // The page that brought the new inbox rendered before this event: rows
+        // primed at this prop's revision are already the new inbox's.
+        if (rows && vouched(rows, h.source, prop.revision)) continue
+        const shown = vget(v)
+        // A list on screen is not left empty: nothing else would load it. One
+        // whose load failed counts: its error goes with the old inbox.
+        const again = v.subscribers > 0 && (shown.loaded || shown.loading || shown.error !== null)
+        vpatch(v, { ...wiped, loading: again })
+        if (again) void fetchPage(v, scopeOf(v), false)
+      }
+    } else {
+      // The lists are stale: refreshed without clearing what is on screen.
+      judge(h.source, prop.revision, h.stale)
+    }
+    releaseWaiting(true)
+  }, 'after')
+
   const api: InboxApi = {
     store: shared.store,
     view,
 
     hydrate(prop, opts = {}) {
       if (destroyed) return
-      if (!opts.rendered) pageSeen = true
+      const rendered = opts.rendered === true
+      if (!rendered) pageSeen = true
+      const s = get()
+      const source = opts.source ?? 'server'
+      const info: HydrateInfo = {
+        prop,
+        source,
+        same: false,
+        switched: false,
+        stale: false,
+        old: source === 'history' || source === 'cached',
+        next: {},
+        rendered,
+      }
       if (prop === undefined) {
-        for (const v of views.values()) if (v.waiting) vpatch(v, { loading: false })
-        if (!get().ready && !get().inboxAbsent) patch({ inboxAbsent: true })
-        return releaseWaiting(false)
+        runHydrate('before', info)
+        if (!s.ready && !s.inboxAbsent) patch({ inboxAbsent: true })
+        runHydrate('after', info)
+        return
       }
       if (prop === null) {
         reset()
-        latestIds = []
+        runHydrate('before', info)
         // `pendingActions` also locks the actions still running; they release it
         // when they settle. Dropping it here would let a second click run the action
         // again.
@@ -3148,39 +3448,30 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           inboxAbsent: true,
           signedOut: true,
         })
-        // A list keeps what it shows (filter, tab...), not whose it was.
-        for (const v of views.values()) {
-          v.primed = null
-          v.core.set({ ...initialView(), ...scopeOf(v), holding: vget(v).holding })
-        }
-        releaseWaiting(false)
+        runHydrate('after', info)
         return
       }
-      const s = get()
-      const source = opts.source ?? 'server'
-      const old = source === 'history' || source === 'cached'
       // Props that did not just come from the server (client-side visit, history,
       // prefetch) may predate a change this store confirmed: taking their counts
       // would undo it. They still count as the first page or when they name another
       // inbox.
-      const same = s.ready && sameInbox(prop, s)
-      if (source !== 'server' && same) {
-        judge(source, prop.revision, false)
-        releaseWaiting(true)
-        if (old) void refresh({ list: false })
+      info.same = s.ready && sameInbox(prop, s)
+      if (source !== 'server' && info.same) {
+        runHydrate('before', info)
+        runHydrate('after', info)
+        if (info.old) void refresh({ list: false })
         return
       }
-      latestIds = prop.latestIds
       // The identity key, the channel and the url: when any changes this is someone
       // else's inbox, even if both revisions match (two users without notifications
       // both have none). Nothing of the previous one may survive.
-      const switched = s.ready && !same
+      const switched = s.ready && !info.same
+      info.switched = switched
       if (switched) reset()
-      const stale = s.ready && !switched && prop.revision !== s.revision
-      // The prop's marks never stand for rows a page primed; a lower number still
-      // lowers, on every server page: an archive made elsewhere after the rows were
-      // read may leave the revision level.
-      lowerVisible(prop.counts.visible)
+      info.stale = s.ready && !switched && prop.revision !== s.revision
+      // The lists lower what they were read with before the write below: its
+      // notification arms the wake, which reads them.
+      runHydrate('before', info)
 
       // The revision only says whether the lists are stale; the rest of the prop is
       // always the server's latest word. Equal values keep their references, so an
@@ -3191,7 +3482,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const categoryFilter = filterCategories.length > 0
       const selectable = prop.selectable ?? true
       const identity = prop.identity ?? null
-      const next: Partial<InboxSharedState> = {}
+      const next = info.next
       if (!s.ready) next.ready = true
       if (s.inboxAbsent) next.inboxAbsent = false
       if (s.signedOut) next.signedOut = false
@@ -3230,63 +3521,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (!sameCounts(counts, s.counts)) next.counts = counts
       if (switched) next.actionError = null
       if (Object.keys(next).length > 0) patch(next)
-      // Snoozing turned off: a snoozed list becomes the inbox (see `fetchPage`).
-      if (!switched && next.allowedActions && !next.allowedActions.includes('snooze')) {
-        for (const v of liveViews()) {
-          const shown = vget(v)
-          if (shown.filter === 'snoozed' && (shown.loaded || shown.loading)) {
-            void fetchPage(v, scopeOf(v), false)
-          }
-        }
-      }
-      // Snoozing turned on again: a list asked for as `snoozed` that fell
-      // back to the inbox becomes the snoozed list it was asked to be.
-      if (!switched && next.allowedActions?.includes('snooze')) {
-        for (const v of liveViews()) {
-          const shown = vget(v)
-          if (
-            v.requested === 'snoozed' &&
-            shown.filter !== 'snoozed' &&
-            (shown.loaded || shown.loading)
-          ) {
-            void fetchPage(v, { ...scopeOf(v), filter: 'snoozed' }, false)
-          }
-        }
-      }
-      if (switched) {
-        const wiped = {
-          items: [],
-          pending: [],
-          loaded: false,
-          nextCursor: null,
-          verifyFrom: null,
-          loading: false,
-          error: null,
-          moreFailed: false,
-        }
-        for (const v of views.values()) {
-          const rows = v.primed
-          v.primed = null
-          // The page that brought the new inbox rendered before this event: rows
-          // primed at this prop's revision are already the new inbox's.
-          if (rows && vouched(rows, source, prop.revision)) continue
-          const shown = vget(v)
-          // A list on screen is not left empty: nothing else would load it. One
-          // whose load failed counts: its error goes with the old inbox.
-          const again = v.subscribers > 0 && (shown.loaded || shown.loading || shown.error !== null)
-          vpatch(v, { ...wiped, loading: again })
-          if (again) void fetchPage(v, scopeOf(v), false)
-        }
-      } else {
-        // The lists are stale: refreshed without clearing what is on screen.
-        judge(source, prop.revision, stale)
-      }
-      releaseWaiting(true)
+      runHydrate('after', info)
       // Another inbox starts with no timer (`reset`): armed for its own counts even
       // if they equal the previous inbox's.
-      if (switched) armWake()
+      if (switched) rearm()
       // Adopted for lack of anything better, but old: ask for the counts.
-      if (old) void refresh({ list: false })
+      if (info.old) void refresh({ list: false })
     },
 
     read: (id) => act(optimistic('read', byId(id), () => http.act(id, 'read'), { ids: [id] })),
@@ -3484,82 +3724,24 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       noteServerTime(received.counts)
       setCounts(received.counts)
       rearmPause()
-      // A relay from another tab or a realtime message: fewer visible rows
-      // lower what the lists were read with (see `lowerVisible`).
-      lowerVisible(received.counts.visible)
-      const msg = freshChange(received)
-      if (msg === null) return
-      const known = collectKnown()
-      if (msg.event === 'changed') {
-        const { action } = msg.change
-        if (action === 'delete' || action === 'retract') {
-          forget(msg.change.ids)
-          unannounce(msg.change.ids)
-        } else if (action === 'update' || action === 'complete') supersede(msg.change.ids)
-        else if (action === 'mute' || action === 'unmute') {
-          // Already on the server: a copy read before it takes it, one read
-          // after is left alone.
-          if (msg.change.group) recordMute(msg.change.group, action === 'mute', false)
-        } else if (isStateAction(action)) {
-          const now = new Date().toISOString()
-          logStep(msg.change.ids, { action, now, until: msg.change.until }, false)
-          // Snoozed elsewhere: out of the inbox, its arrival toast too.
-          if (action === 'snooze') notifySnoozed(msg.change.ids)
-        }
-      } else {
-        // A row that moved to the top under a new id: the old id goes, the
-        // new one arrives like any other.
-        if (msg.replaces !== undefined) {
-          // A row came back on top: if a snooze woke, the next wake need not wait.
-          woke = true
-          if (wakeStreak > 0) wakeStreak = 0
-          retire(msg.replaces)
-          const moved = { id: msg.id, replaces: msg.replaces }
-          for (const fn of [...replaceListeners]) callListener(fn, moved)
-        }
-        if (toldLatest === undefined || msg.id > toldLatest) toldLatest = msg.id
-        // Every arrival message is a new one: a `key()` re-send reuses the id and
-        // its new content must be fetched. The wire carries no message id, so a
-        // duplicate delivery cannot be told from a re-send; Transmit delivers each
-        // once and other tabs never relay arrivals.
-        supersede([msg.id])
+      const stages = receiveStages.map((e) => e.stage)
+      let msg: RealtimeMessage | null = received
+      for (const stage of stages) {
+        if (stage.filter) msg = stage.filter(msg)
+        if (msg === null) return
       }
+      if (msg.event === 'arrived' && msg.replaces !== undefined) {
+        // A row came back on top: if a snooze woke, the next wake need not wait.
+        woke = true
+        if (wakeStreak > 0) wakeStreak = 0
+      }
+      for (const stage of stages) stage.prepare?.(msg)
       const work: Array<Promise<void>> = []
-      for (const v of liveViews()) {
-        if (v.buffered !== null) hold(v, { msg, known })
-        else work.push(applyToView(v, { msg, known }))
-      }
-      // Replays never come through here, so they are never announced. A quiet
-      // arrival is counted and listed, but nobody is told.
-      if (msg.event === 'arrived' && msg.quiet !== true) work.push(announce(msg.id))
-      // An unsnooze or unarchive made outside this store names a row no list holds.
-      // The rise of `visible` says it is back; the lists read with fewer rows reload
-      // once, as without realtime (`hear`).
-      const visible = received.counts.visible
-      if (
-        realtimeLive &&
-        msg.event === 'changed' &&
-        (msg.change.action === 'unsnooze' || msg.change.action === 'unarchive') &&
-        msg.change.ids.some((id) => !known.has(id)) &&
-        typeof visible === 'number' &&
-        (heardVisible === undefined || visible > heardVisible) &&
-        liveViews().some((v) => vget(v).loaded && behind(v, undefined, visible))
-      ) {
-        heardVisible = visible
-        work.push(...settleArrivals())
-      }
-      // Its counts may name an announcement nothing told (their broadcast
-      // off): the lists reload for it, as for an answer's (`hear`).
-      if (realtimeLive && untold(received.counts.latest)) {
-        if (newerMark(received.counts.latest, heardLatest ?? null)) {
-          heardLatest = received.counts.latest
-        }
-        work.push(...settleArrivals())
-      }
-      armWake()
+      for (const stage of stages) if (stage.apply) work.push(...stage.apply(msg, received))
+      rearm()
       await Promise.all(work)
       if (destroyed) return
-      armWake()
+      rearm()
       for (const fn of [...receiveListeners]) callListener(fn, msg)
     },
 
@@ -3595,12 +3777,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   listedLookups.set(api, findListed)
   internals.set(api, {
     fetchItem: (id) => (destroyed ? Promise.resolve(null) : fetchItem(id)),
-    onReset(listener) {
-      resetListeners.add(listener)
-      return () => {
-        resetListeners.delete(listener)
-      }
-    },
+    onReset: (listener) => onReset(listener, 'public'),
     onReplace(listener) {
       replaceListeners.add(listener)
       return () => {
@@ -3639,7 +3816,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const offWake = shared.store.subscribe(() => {
     if (get().counts === wokenFor) return
     wokenFor = get().counts
-    armWake()
+    rearm()
   })
   pendingSetters.set(api, (id, index) => {
     if (destroyed) return

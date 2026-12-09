@@ -4,11 +4,12 @@ import type {
   InboxItem,
   InboxSharedProp,
   InboxTab,
+  RealtimeMessage,
 } from '../../wire.js'
 import type { InboxHttpError } from './http.js'
 import type { AnnouncementEnd } from './inbox_items.js'
 import type { InboxApi } from './inbox_store.js'
-import type { InertiaBindings } from './inertia.js'
+import type { InertiaBindings, PageSource } from './inertia.js'
 
 /** What every list of the page shares: one per client. */
 export interface InboxSharedState {
@@ -417,6 +418,37 @@ export function callListener<T>(fn: (value: T) => void, value: T) {
     })
   }
 }
+
+/**
+ * When a reset runs a hook: the lists forget first, then the item records, then the
+ * counts' own state, then the app's listeners (`onInboxReset`).
+ */
+export type ResetPhase = 'list' | 'items' | 'public'
+
+/**
+ * A part's share of `receive()`. Every stage's `filter` runs first (a `null` drops the
+ * message), then every `prepare`, then every `apply`, each in stage order.
+ */
+export interface ReceiveStage {
+  filter?(msg: RealtimeMessage): RealtimeMessage | null
+  prepare?(msg: RealtimeMessage): void
+  apply?(msg: RealtimeMessage, received: RealtimeMessage): Array<Promise<void>>
+}
+
+/** What `hydrate()` worked out, for the hooks of the other parts. */
+export interface HydrateInfo {
+  prop: InboxSharedProp | null | undefined
+  source: PageSource
+  same: boolean
+  switched: boolean
+  stale: boolean
+  old: boolean
+  next: Partial<InboxSharedState>
+  rendered: boolean
+}
+
+/** `before` runs ahead of the shared state's write, `after` once it is written. */
+export type HydratePhase = 'before' | 'after'
 
 /** The `actionError`s cleared because every item they named moved to the top under a new id. */
 export const retiredFailures = new WeakSet<object>()
