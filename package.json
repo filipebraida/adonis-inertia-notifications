@@ -6,6 +6,11 @@
     "node": ">=24.0.0"
   },
   "type": "module",
+  "sideEffects": [
+    "*.css",
+    "./build/stubs/**",
+    "./build/src/push/worker.js"
+  ],
   "files": [
     "build",
     "!build/bin",

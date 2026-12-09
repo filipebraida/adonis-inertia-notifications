@@ -36,7 +36,7 @@ export default defineConfig({
   minify: 'dce-only',
   fixedExtension: false,
   dts: false,
-  treeshake: false,
+  treeshake: true,
   target: 'esnext',
   outputOptions: {
     // The app's Tailwind scans `build/src/client` (the documented `@source`),
