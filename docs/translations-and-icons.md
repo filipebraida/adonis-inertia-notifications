@@ -35,8 +35,31 @@ names its labels in its own words (`title`, `markAllAsRead`); the
 <NotificationCenter :labels="{ title: 'Inbox' }" />
 ```
 
-A value can be a string with `{placeholders}`, or a function that gets the
-parameters and returns the text. Use a function for plurals.
+A value can be a string with `{placeholders}`, plural forms (see
+[Plurals](#plurals)), or a function that gets the parameters and returns the
+text.
+
+## Plurals
+
+Give the forms by plural category, as `Intl.PluralRules` names them (`zero`,
+`one`, `two`, `few`, `many`, `other`). This works in a JSON table:
+
+```json
+{
+  "inbox_selected": { "one": "{count} selecionada", "other": "{count} selecionadas" }
+}
+```
+
+- The form follows the `number` parameter where a key has one (the bell's
+  name, the tab title: there `{count}` is the text "99+"), else `count`.
+- `other` is used for a category the table leaves out, and when there is no
+  count.
+- The language's rules decide the category: in Brazilian Portuguese 0 takes
+  `one`, in English `other`. For `setTranslations`, the rules are those of its
+  `locale` option (`setTranslations(table, { locale: 'pt-BR' })`), else of
+  `<html lang>`. For the `labels` of `<NotificationsProvider>`, those of its
+  `locale`, on the server too.
+- A function value still works, for anything the forms cannot say.
 
 ## Where a text comes from
 
@@ -55,7 +78,7 @@ Give the texts to `<NotificationsProvider>` with its `labels` prop. Use this
 in an app with more than one language, or in an app rendered on the server.
 
 - `labels` takes the same shape as `setTranslations`: texts by key. A value
-  may be a function of the parameters, for plurals.
+  may be plural forms or a function of the parameters.
 - It belongs to one render. On the server, each request gets its own
   language. The global table of `setTranslations` is shared by every request
   of the process, so it cannot do this.
@@ -164,8 +187,8 @@ All of these come from `adonis-inertia-notifications/react` and from
 
 | Function | What it does |
 |---|---|
-| `setTranslations(table)` | Changes built-in texts for the whole app. Keys left out keep their current text. A value may be a function of the parameters, for plurals. Browser only: never call it on a server. |
-| `setTranslations(table, { replace: true })` | Starts over from the English defaults, then applies `table`. Nothing of an earlier call stays. |
+| `setTranslations(table, { locale? })` | Changes built-in texts for the whole app. Keys left out keep their current text. A value may be plural forms or a function of the parameters; `locale` sets the plural rules. Browser only: never call it on a server. |
+| `setTranslations(table, { replace: true })` | Starts over from the English defaults, then applies `table`. Nothing of an earlier call stays, the plural `locale` included. |
 | `trans(key, params?)` | Returns the text of one key, with its `{placeholders}` filled. A default text is known once its part started (see below). |
 | `DEFAULT_TRANSLATIONS` | The English defaults, by key: every key, whichever parts run. |
 | `useNotificationLabels()` | The `labels` and `locale` of the nearest `<NotificationsProvider>`. |
@@ -457,7 +480,7 @@ Most placeholders are plain (`{title}`, `{count}`). These need a word:
 |---|---|
 | `inbox_bell_new` | `{count}` is the text shown ("99+"). A function value also gets `number`, the count itself. |
 | `inbox_snoozed_until` | `{time}` is `snoozeTime()`'s text: "9:00 AM" today, "Tue 9:00 AM" within the week, "Mon, Nov 23, 9:00 AM" on a later day (one with today's weekday, or six or more calendar days ahead). The year is added when it is not this one. |
-| `inbox_actors_and_others` | `{count}` is the number of the other actors (`actorCount - 1`). Give a function for plurals. |
+| `inbox_actors_and_others` | `{count}` is the number of the other actors (`actorCount - 1`). Give plural forms for plurals. |
 | `inbox_bell_paused` | `{label}` is the bell's name without the pause ("Notifications, 3 new"). |
 | `inbox_pause_for` | `{duration}` is the preset in the locale ("30 minutes", "2 hours"). A function value also gets `minutes`. |
 | `inbox_paused_until` | `{time}` is the end, as `snoozeTime()` shows it. |

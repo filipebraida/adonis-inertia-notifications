@@ -212,12 +212,13 @@ export function Toaster({
   renderIcon,
 }: ToasterProps) {
   const api = useClientPart('toasts', 'Toaster', inertToasts)
-  const provided = useNotificationLabels().labels
+  const { labels: provided, locale: providedLocale } = useNotificationLabels()
   // The Toaster brings its texts itself, even on a server with no client.
   registerDefaults(TOASTS_TRANSLATIONS)
   const translate = useTranslate()
   const labels = useMemo<ToasterLabels>(() => {
-    const filled = labelsFrom(labelsProp, provided, TOASTER_LABEL_KEYS) ?? labelsProp
+    const filled =
+      labelsFrom(labelsProp, provided, TOASTER_LABEL_KEYS, providedLocale) ?? labelsProp
     const types = toastTypeWords(provided)
     return {
       ...filled,
@@ -228,7 +229,7 @@ export function Toaster({
           : formatTranslation(filled.region),
       types: types === undefined ? filled.types : { ...types, ...filled.types },
     }
-  }, [labelsProp, provided])
+  }, [labelsProp, provided, providedLocale])
   const { toasts } = useSyncExternalStore(
     api.store.subscribe,
     api.store.getSnapshot,

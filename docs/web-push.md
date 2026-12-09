@@ -248,7 +248,7 @@ The text is the translation `inbox_title_count` (default
 | `{number}`  | The count itself |
 | `{title}`   | The page's title |
 
-Use a function for plurals:
+Plural forms pick by `number`; a function gets both:
 
 ```ts
 setTranslations({ inbox_title_count: ({ number, title }) => `${title} • ${number} unread` })

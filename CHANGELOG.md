@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- "Yesterday" in a notification's time is the day before today in the
+  user's time zone, as in the day headings. It was any time 24 to 36 hours
+  ago, so 25 hours before 00:30 read "yesterday" for a day before that.
+- Plural forms in the translations, for a JSON table:
+  `{ "one": "{count} item", "other": "{count} items" }`, picked by the
+  language's plural rules. See [Plurals](docs/translations-and-icons.md#plurals).
+- Every setup in the docs creates the Transmit client with
+  `maxReconnectAttempts: Number.POSITIVE_INFINITY`: its default stops after
+  about 15 s, and realtime stayed off until a reload.
+
 ## 0.6.1
 
 - `openPanel(counts)` (`./client`, `./client/arrival-toasts`, `./react`,

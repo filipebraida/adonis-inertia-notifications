@@ -77,7 +77,7 @@ export function useLabels<L extends object>(
   keys: Readonly<Record<string, TranslationOverrideKey>>
 ): ComputedRef<L | undefined> {
   const provided = providedLabels()
-  return computed(() => labelsFrom(labels(), provided.value.labels, keys))
+  return computed(() => labelsFrom(labels(), provided.value.labels, keys, provided.value.locale))
 }
 
 /** Internal: a component's `locale` prop, else the provider's. */
@@ -89,7 +89,7 @@ export function useLocale(locale: () => string | undefined): ComputedRef<string 
 /** Internal: `trans` with the provider's texts in front of the global ones. */
 export function useTranslate(): ComputedRef<Translate> {
   const provided = providedLabels()
-  return computed(() => translatorFor(provided.value.labels))
+  return computed(() => translatorFor(provided.value.labels, provided.value.locale))
 }
 
 /**

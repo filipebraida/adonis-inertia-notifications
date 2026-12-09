@@ -508,6 +508,27 @@ test.group('Server render and hydration | an item in the user zone', (group) => 
       else process.env.TZ = zone
     }
   })
+  // Fails if the provider's plural forms follow anything but its own locale on the server.
+  test("the bell's name takes the plural form of the provider's locale", async ({ assert }) => {
+    const at = Date.now()
+    const inbox = prop({ counts: { unread: 3, unseen: 3, at } })
+    await boot(inbox)
+    const html = withoutWindow(() =>
+      renderToString(
+        <NotificationsProvider
+          page={{ url: '/', props: { inbox } }}
+          locale="ar"
+          labels={{
+            inbox_bell_new: { two: 'two: {count}', few: 'few: {count}', other: 'other: {count}' },
+          }}
+        >
+          <NotificationCenter />
+        </NotificationsProvider>
+      )
+    )
+    // Arabic puts 3 in "few"; English would read "other".
+    assert.include(html, 'aria-label="few: 3"')
+  })
 })
 
 test.group('Server render and hydration | push on this device', (group) => {

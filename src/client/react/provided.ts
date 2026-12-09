@@ -48,8 +48,8 @@ export function useLabels<Labels extends object>(
   labels: Labels | undefined,
   keys: Readonly<Record<string, TranslationOverrideKey>>
 ): Labels | undefined {
-  const table = useContext(LabelsContext).labels
-  return useMemo(() => labelsFrom(labels, table, keys), [labels, table, keys])
+  const { labels: table, locale } = useContext(LabelsContext)
+  return useMemo(() => labelsFrom(labels, table, keys, locale), [labels, table, keys, locale])
 }
 
 /** Internal: a component's `locale` prop, else the provider's. */
@@ -60,6 +60,6 @@ export function useLocale(locale: string | undefined): string | undefined {
 
 /** Internal: `trans` with the provider's texts in front of the global ones. */
 export function useTranslate(): Translate {
-  const table = useContext(LabelsContext).labels
-  return useMemo(() => translatorFor(table), [table])
+  const { labels: table, locale } = useContext(LabelsContext)
+  return useMemo(() => translatorFor(table, locale), [table, locale])
 }

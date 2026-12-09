@@ -126,6 +126,7 @@ export type {
   TranslationOverrideKey,
   TranslationOverrides,
   TranslationParams,
+  PluralForms,
   TranslationValue,
 } from '../ui/translations.js'
 // For custom items and lists: the same controls and groups as the built-in components.

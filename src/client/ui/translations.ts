@@ -4,8 +4,18 @@ import type { DEFAULT_TRANSLATIONS } from './translations/all.js'
 
 export type TranslationParams = Record<string, unknown>
 
-/** A string with `{name}` placeholders, or a function that receives the parameters, such as for plurals. */
-export type TranslationValue = string | ((values: TranslationParams) => string)
+/**
+ * The forms of a text by plural category (`Intl.PluralRules`), picked by the
+ * `number` parameter, else `count`: `{ "one": "{count} item", "other": "{count} items" }`.
+ * `other` is used for a category left out, or without a count.
+ */
+export type PluralForms = Partial<Record<Intl.LDMLPluralRule, string>> & { other: string }
+
+/**
+ * A string with `{name}` placeholders, plural forms, or a function that
+ * receives the parameters.
+ */
+export type TranslationValue = string | PluralForms | ((values: TranslationParams) => string)
 
 export type TranslationKey = keyof typeof DEFAULT_TRANSLATIONS
 
@@ -20,6 +30,8 @@ export type TranslationOverrides = Partial<Record<TranslationOverrideKey, Transl
 const defaults: Record<string, TranslationValue> = Object.create(null)
 const custom: Record<string, TranslationValue> = Object.create(null)
 const registered = new Set<object>()
+// The language plural forms follow, from `setTranslations`.
+let pluralLocale: string | undefined
 
 /**
  * Adds a part's English texts. Each part and each component registers its
@@ -36,6 +48,8 @@ export function resetTranslations(): void {
   registered.clear()
   for (const key of Object.keys(defaults)) delete defaults[key]
   for (const key of Object.keys(custom)) delete custom[key]
+  pluralLocale = undefined
+  rules.clear()
 }
 
 /** The text for a key: the app's, else the default. */
@@ -47,15 +61,18 @@ function lookup(key: string): TranslationValue | undefined {
 /**
  * Changes built-in strings for the whole app. Keys left out keep their
  * text. With `replace`, the table resets to the registered English defaults plus
- * `overrides` (for a language switch).
+ * `overrides` (for a language switch). `locale` is the language whose plural
+ * rules pick among plural forms; without it, the `lang` of `<html>`.
  */
 export function setTranslations(
   overrides: TranslationOverrides,
-  opts: { replace?: boolean } = {}
+  opts: { replace?: boolean; locale?: string } = {}
 ): void {
   if (opts.replace) {
     for (const key of Object.keys(custom)) delete custom[key]
   }
+  if (opts.locale !== undefined) pluralLocale = opts.locale
+  else if (opts.replace) pluralLocale = undefined
   for (const [key, value] of Object.entries(overrides)) {
     if (value !== undefined) custom[key] = value
   }
@@ -68,9 +85,54 @@ function replacePlaceholders(template: string, values: TranslationParams): strin
   )
 }
 
-/** The text of a translation value given in place of a key, such as a component prop. */
-export function formatTranslation(value: TranslationValue, values: TranslationParams = {}): string {
-  return typeof value === 'function' ? value(values) : replacePlaceholders(value, values)
+// Cached by locale: a list formats a count on every render.
+const rules = new Map<string, Intl.PluralRules>()
+
+function pluralRules(given: string | undefined): Intl.PluralRules {
+  const locale =
+    given ?? pluralLocale ?? (typeof document === 'undefined' ? '' : document.documentElement.lang)
+  let cached = rules.get(locale)
+  if (!cached) {
+    try {
+      cached = new Intl.PluralRules(locale || undefined)
+    } catch {
+      // A tag Intl rejects, such as pt_BR: the default locale.
+      cached = new Intl.PluralRules()
+    }
+    rules.set(locale, cached)
+  }
+  return cached
+}
+
+/** The form of `forms` for the count: its plural category's, else `other`. */
+function pluralForm(forms: PluralForms, count: unknown, locale: string | undefined): string {
+  const n = typeof count === 'number' ? count : Number(count)
+  // A table from JSON may lack `other`: an empty text rather than a throw.
+  const other = forms.other ?? ''
+  if (count === undefined || count === null || Number.isNaN(n)) return other
+  return forms[pluralRules(locale).select(n)] ?? other
+}
+
+/**
+ * The text of a translation value given in place of a key, such as a component
+ * prop. Plural forms follow `locale`, else the one of `setTranslations`.
+ */
+export function formatTranslation(
+  value: TranslationValue,
+  values: TranslationParams = {},
+  locale?: string
+): string {
+  if (typeof value === 'function') return value(values)
+  // `number` is the raw count where `count` is a text such as "99+".
+  const count = values.number ?? values.count
+  const template = typeof value === 'string' ? value : pluralForm(value, count, locale)
+  return replacePlaceholders(template, values)
+}
+
+/** Plural forms bound to `locale`, as a function value; other values as they are. */
+function inLocale(value: TranslationValue, locale: string | undefined): TranslationValue {
+  if (locale === undefined || typeof value !== 'object') return value
+  return (values) => formatTranslation(value, values, locale)
 }
 
 /** Whether a key has a translation: a built-in one, or one the app registered. */
@@ -97,12 +159,15 @@ function ownEntry(
 /** Resolves a key to its text, like `trans`. */
 export type Translate = (key: TranslationOverrideKey, values?: TranslationParams) => string
 
-/** `trans` with a table in front of the global one; keys the table lacks fall through. */
-export function translatorFor(table: TranslationOverrides | undefined): Translate {
+/**
+ * `trans` with a table in front of the global one; keys the table lacks fall
+ * through. The table's plural forms follow `locale` (a provider's).
+ */
+export function translatorFor(table: TranslationOverrides | undefined, locale?: string): Translate {
   if (table === undefined) return trans
   return (key, values = {}) => {
     const value = ownEntry(table, key)
-    return value === undefined ? trans(key, values) : formatTranslation(value, values)
+    return value === undefined ? trans(key, values) : formatTranslation(value, values, locale)
   }
 }
 
@@ -115,7 +180,8 @@ export function translatorFor(table: TranslationOverrides | undefined): Translat
 export function labelsFrom<Labels extends object>(
   labels: Labels | undefined,
   table: TranslationOverrides | undefined,
-  keys: Readonly<Record<string, TranslationOverrideKey>>
+  keys: Readonly<Record<string, TranslationOverrideKey>>,
+  locale?: string
 ): Labels | undefined {
   if (table === undefined) return labels
   let filled: Record<string, unknown> | undefined
@@ -125,7 +191,7 @@ export function labelsFrom<Labels extends object>(
     const value = ownEntry(table, keys[name])
     if (value === undefined) continue
     filled ??= { ...given }
-    filled[name] = value
+    filled[name] = inLocale(value, locale)
   }
   return filled === undefined ? labels : (filled as Labels)
 }

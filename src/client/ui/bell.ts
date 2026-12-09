@@ -46,7 +46,7 @@ export function bellLabel(
 ): string {
   const { count = 'unseen', max = 99, locale, paused = false } = options
   registerDefaults(COUNTS_TRANSLATIONS)
-  const labels = labelsFrom(options.labels, options.translations, BELL_LABEL_KEYS) ?? {}
+  const labels = labelsFrom(options.labels, options.translations, BELL_LABEL_KEYS, locale) ?? {}
   const text = (name: keyof typeof BELL_LABEL_KEYS, values: TranslationParams = {}) => {
     const given = labels[name]
     return given === undefined

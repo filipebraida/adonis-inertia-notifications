@@ -13,10 +13,12 @@ import { push } from '../../../src/client/parts/push.ts'
 import { toasts } from '../../../src/client/parts/toasts.ts'
 import {
   hasTranslation,
+  labelsFrom,
   registerDefaults,
   resetTranslations,
   setTranslations,
   trans,
+  translatorFor,
   type TranslationKey,
 } from '../../../src/client/ui/translations.ts'
 import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
@@ -348,6 +350,61 @@ test.group('translations', (group) => {
     })
     assert.equal(trans('toast_count', { count: 1 }), 'once')
     assert.equal(trans('toast_count', { count: 4 }), '4 times')
+  })
+
+  // Fails if a JSON table cannot give plural forms: only a function could.
+  test('a value of plural forms picks the form of the count, by the locale', ({ assert }) => {
+    setTranslations(
+      JSON.parse(
+        '{"inbox_selected": {"one": "{count} selecionada", "other": "{count} selecionadas"}}'
+      ),
+      { locale: 'pt-BR' }
+    )
+    assert.equal(trans('inbox_selected', { count: 1 }), '1 selecionada')
+    assert.equal(trans('inbox_selected', { count: 3 }), '3 selecionadas')
+    // In Brazilian Portuguese 0 takes the "one" form; in English it would be "other".
+    assert.equal(trans('inbox_selected', { count: 0 }), '0 selecionada')
+  })
+
+  test('plural forms: the locale of <html lang> by default, and "other" when a form is missing', ({
+    assert,
+  }) => {
+    const html = document.documentElement
+    const lang = html.getAttribute('lang')
+    html.setAttribute('lang', 'ar')
+    try {
+      setTranslations({ inbox_selected: { few: '{count} (few)', other: '{count} (other)' } })
+      // Arabic puts 3 in "few" and 1 in "one", which this table lacks.
+      assert.equal(trans('inbox_selected', { count: 3 }), '3 (few)')
+      assert.equal(trans('inbox_selected', { count: 1 }), '1 (other)')
+      // No count: the "other" form.
+      assert.equal(trans('inbox_selected'), '{count} (other)')
+    } finally {
+      if (lang === null) html.removeAttribute('lang')
+      else html.setAttribute('lang', lang)
+    }
+  })
+
+  // Fails if a provider's plural forms follow the global language: on a server
+  // there is none, and each request may have its own.
+  test("a provider's table picks plural forms by the provider's locale", ({ assert }) => {
+    setTranslations({}, { locale: 'en' })
+    const table = { inbox_selected: { one: '{count} selecionada', other: '{count} selecionadas' } }
+    assert.equal(translatorFor(table, 'pt-BR')('inbox_selected', { count: 0 }), '0 selecionada')
+    assert.equal(translatorFor(table)('inbox_selected', { count: 0 }), '0 selecionadas')
+    const labels = labelsFrom<{ selected?: unknown }>(
+      undefined,
+      table,
+      { selected: 'inbox_selected' },
+      'pt-BR'
+    )!
+    assert.isFunction(labels.selected)
+    assert.equal((labels.selected as (v: object) => string)({ count: 0 }), '0 selecionada')
+  })
+
+  test('a malformed locale for plurals falls back rather than throwing', ({ assert }) => {
+    setTranslations({ inbox_selected: { one: 'one', other: 'other' } }, { locale: 'pt_BR' })
+    assert.equal(trans('inbox_selected', { count: 2 }), 'other')
   })
 
   test('stores a __proto__ key like any other key', ({ assert }) => {

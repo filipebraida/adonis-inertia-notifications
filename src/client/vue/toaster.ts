@@ -211,14 +211,14 @@ export const Toaster = defineComponent({
       get: (_, key) => Reflect.get(current.value, key),
     })
     // Its own texts, then the provider's, then the global translations.
-    const { labels: providedTable } = useNotificationLabels()
+    const { labels: providedTable, locale: providedLocale } = useNotificationLabels()
     // The Toaster brings its texts itself, even on a server with no client.
     registerDefaults(TOASTS_TRANSLATIONS)
     const translate = useTranslate()
     const labels = computed<ToasterLabels>(() => {
       const given = props.labels ?? {}
       const table = providedTable.value
-      const filled = labelsFrom(given, table, TOASTER_LABEL_KEYS) ?? given
+      const filled = labelsFrom(given, table, TOASTER_LABEL_KEYS, providedLocale.value) ?? given
       const types = toastTypeWords(table)
       return {
         ...filled,

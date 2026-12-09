@@ -67,6 +67,7 @@ export type {
   TranslationKey,
   TranslationOverrideKey,
   TranslationParams,
+  PluralForms,
   TranslationValue,
   InboxBatchAction,
   InboxFilter,
