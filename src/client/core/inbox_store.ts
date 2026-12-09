@@ -1,18 +1,14 @@
 import type {
-  ActionData,
   AnnouncementMessage,
   ChangeResponse,
-  InboxCategory,
   InboxCounts,
   InboxItem,
   InboxMuteEntry,
   InboxResult,
   InboxSharedProp,
-  InboxTab,
   ItemResponse,
   RealtimeMessage,
 } from '../../wire.js'
-import { isSafeUrl } from '../../url_rule.js'
 import { runAction } from './actions.js'
 import {
   InboxAbortedError,
@@ -21,7 +17,7 @@ import {
   type InboxHttp,
   type InboxHttpError,
 } from './http.js'
-import type { InertiaBindings, PageSource } from './inertia.js'
+import type { PageSource } from './inertia.js'
 import {
   adjustCounts,
   applyMute,
@@ -42,197 +38,124 @@ import {
   type InboxFilter,
 } from './inbox_reducers.js'
 import { createStore, type ExternalStore } from './store.js'
-import { isModifiedClick, type ActionClick } from './toast_store.js'
+import { isModifiedClick } from './toast_store.js'
+import {
+  HIDDEN_SPREAD_MS,
+  MAX_TIMER_MS,
+  SECOND_REREAD_MS,
+  SERVER_SHARED,
+  STUCK_WAKES,
+  WAKE_RETRY_MAX_MS,
+  WAKE_RETRY_MS,
+  announcementsOf,
+  callListener,
+  chipsOf,
+  earliest,
+  higherMark,
+  initialShared,
+  internals,
+  latest,
+  newerMark,
+  parseTime,
+  pauseOf,
+  pauseShown,
+  retiredFailures,
+  sameCounts,
+  sameEntries,
+  sameInbox,
+  sameList,
+  samePause,
+  samePauseEnd,
+  toError,
+  type InboxApiOptions,
+  type InboxClock,
+  type InboxPage,
+  type InboxSharedState,
+} from './inbox_counts.js'
+import {
+  MAX_CACHED,
+  MAX_MUTES,
+  MAX_REPLACED,
+  REREAD_MAX,
+  act,
+  appliedTo,
+  failedIds,
+  isItem,
+  isNotFound,
+  isStateAction,
+  itemHref,
+  linkTo,
+  listed as listedLookups,
+  pendingSetters,
+  probes,
+  snoozeTime,
+  type AnnouncementEnd,
+  type GroupMute,
+  type OpenClick,
+  type Pending,
+  type Step,
+  type Truth,
+} from './inbox_items.js'
+import {
+  BATCH_SIZE,
+  DEFAULT_VIEW,
+  MAX_BUFFERED,
+  MAX_VERIFY_PAGE,
+  SERVER_VIEW,
+  initialView,
+  newestId,
+  primed,
+  type Held,
+  type InboxBatchAction,
+  type InboxView,
+  type InboxViewState,
+  type LoadOptions,
+  type MarkAllScope,
+  type PrimedRows,
+  type Scope,
+  type ViewCtl,
+} from './inbox_list.js'
 
-/** What every list of the page shares: one per client. */
-export interface InboxSharedState {
-  /** The shared prop was seen at least once. */
-  ready: boolean
-  url: string
-  channel: string | null
-  /**
-   * Whose inbox this is, as the server's opaque key (`InboxSharedProp.identity`);
-   * `null` before the prop is seen, and with a server that sends none.
-   */
-  identity: string | null
-  allowedActions: string[]
-  /** The server's latest counts, kept by their `at` stamp (never older ones). */
-  counts: InboxCounts
-  revision: string | null
-  /** The configured categories, in order; `[]` when none. */
-  categories: InboxCategory[]
-  /** The configured tabs, in order; `[]` when none. */
-  tabs: InboxTab[]
-  /** Whether the panel shows category chips. */
-  categoryFilter: boolean
-  /**
-   * The chips, in order: every configured category, or the subset (with
-   * its own labels) the app's config chose; `[]` without chips.
-   */
-  filterCategories: InboxCategory[]
-  /** Whether items can be selected for batch actions (`batch()` 404s otherwise, `'seen'` aside). */
-  selectable: boolean
-  /**
-   * The last action that failed, from any list; the next action or `clearError()`
-   * clears it. Load failures stay in each view's `error`.
-   */
-  actionError: InboxHttpError | Error | null
-  /**
-   * The item actions running through `runItemAction`, by item id: the action's
-   * index, until it and the save of its result settled.
-   */
-  pendingActions: Readonly<Record<string, number>>
-  /**
-   * The latest change asked for each item (read, archive, snooze...) that still
-   * waits for the server's answer, by item id. `seen` reports and bulk "all" changes
-   * are left out.
-   */
-  pendingChanges: Readonly<Record<string, string>>
-  /**
-   * No inbox prop was shared (a guest page, `shareInbox` not wired), or the user
-   * logged out. A list then has nothing to wait for.
-   */
-  inboxAbsent: boolean
-  /**
-   * The inbox prop is `null`: nobody is signed in. Unlike `inboxAbsent` alone, where
-   * the prop is missing.
-   */
-  signedOut: boolean
-  /** The pause menu's presets, or `null` while the app does not offer pausing. */
-  pauseOptions: InboxPauseOptions | null
-  /**
-   * When the user's pause ends (ISO), or `null` when not paused, pausing is off, or
-   * the server does not say. A timer clears it at its end. Judged by `serverNow()`,
-   * so a wrong browser clock does not show an ended pause.
-   */
-  pausedUntil: string | null
-  /** Whether the app offers notification preferences (the shared prop's `preferences: true`). */
-  preferences: boolean
-  /** The realtime channels announcements are told on; `[]` when off. */
-  announcementChannels: string[]
-  /**
-   * The most this tab waits (ms, at random) before fetching an announcement told in
-   * real time; `0` without.
-   */
-  announcementSpread: number
-}
-
-/** The pause menu's presets: minutes, or `'tomorrow'` (see `pauseEnd`). */
-export type InboxPauseOptions = NonNullable<InboxSharedProp['pause']>
-
-/** One list of the page (the panel, a full page, a widget), by name. */
-export interface InboxViewState {
-  filter: InboxFilter
-  category: string | null
-  /** A configured tab key, or `null` for the built-in filters alone. */
-  tab: string | null
-  items: InboxItem[]
-  loaded: boolean
-  nextCursor: string | null
-  loading: boolean
-  /** The last load of this list that failed. */
-  error: InboxHttpError | Error | null
-  /**
-   * Whether `error` came from `loadMore()` (the next page): the rows loaded
-   * so far are still the list. `false` for a failed first page or reload.
-   */
-  moreFailed: boolean
-  /** Arrivals held behind the "N new" pill while `holdArrivals(true)`, newest first. */
-  pending: InboxItem[]
-  /** Whether `holdArrivals(true)` is on. */
-  holding: boolean
-  /**
-   * Rows below this id are "to verify": a reload after missed messages read only the
-   * first page, so they may be stale. `verify()` reads them again; `null` when none.
-   * A list calls it when the first such row scrolls into view.
-   */
-  verifyFrom: string | null
-}
+export {
+  SECOND_REREAD_MS,
+  catchUpBeforeLive,
+  isRetiredFailure,
+  onInboxReset,
+  refreshAfterLoss,
+  serverSharedState,
+  setInboxRealtime,
+  unreadCount,
+  type InboxApiOptions,
+  type InboxClock,
+  type InboxPage,
+  type InboxPauseOptions,
+  type InboxSharedState,
+} from './inbox_counts.js'
+export {
+  fetchInboxItem,
+  inboxStats,
+  itemHref,
+  listedItem,
+  onAnnouncementEnd,
+  onInboxReplace,
+  onInboxSnooze,
+  setPendingAction,
+  type AnnouncementEnd,
+  type OpenClick,
+} from './inbox_items.js'
+export {
+  DEFAULT_VIEW,
+  serverViewState,
+  type InboxBatchAction,
+  type InboxView,
+  type InboxViewInitial,
+  type InboxViewState,
+  type LoadOptions,
+  type MarkAllScope,
+} from './inbox_list.js'
 
 /** The shared state and the default view, merged (what `useNotifications()` returns). */
 export type InboxState = InboxSharedState & InboxViewState
-
-/** What a list shows. Omitted fields keep their current value; `null` clears. */
-export interface LoadOptions {
-  filter?: InboxFilter
-  category?: string | null
-  tab?: string | null
-}
-
-export interface InboxView {
-  readonly name: string
-  store: ExternalStore<InboxViewState>
-  /**
-   * Loads the first page, replacing the items. A filter alone is accepted
-   * (`load('unread')`). A new load supersedes one still in flight.
-   */
-  load(opts?: InboxFilter | LoadOptions): Promise<void>
-  /** The next page. Rows "to verify" are checked in the background once it landed. */
-  loadMore(): Promise<void>
-  /**
-   * Reads again every row "to verify" and merges them: rows read replace their
-   * copies, listed rows of the range that they lack leave, and new rows enter where
-   * they sort. Background: no `loading` or `error`. A call while a check runs joins
-   * it.
-   */
-  verify(): Promise<void>
-  /** Clears this view's load error. */
-  clearError(): void
-  /**
-   * While on, new arrivals wait in `pending` instead of entering the list,
-   * so rows do not move under the reader; turning it off shows them.
-   * Counts move regardless.
-   */
-  holdArrivals(hold: boolean): void
-  /** Moves `pending` to the top of the list. */
-  showPending(): void
-  /**
-   * Starts an unused view on a scope, optionally with a first page the server
-   * rendered (`inbox.page()`), shown without a request. Does nothing once the view
-   * loaded, loads, or is rendered.
-   *
-   * The rows stay only if the next server page carries their `revision`; after any
-   * other page, or none by the next macrotask, the view reloads once. `hydrating`
-   * marks the app's first render over the server's markup.
-   */
-  prime(initial: InboxViewInitial, opts?: { hydrating?: boolean }): void
-  /**
-   * Reloads the view's scope in the background; the rows stay until the fresh first
-   * page lands. With several pages loaded it merges instead of replacing, so a
-   * reader deep in the list keeps the place. `load()` always replaces.
-   */
-  reload(): Promise<void>
-}
-
-/**
- * Where a view starts (`useNotifications({ view, initial })`): its scope,
- * and optionally the first page the server rendered with `inbox.page()`.
- */
-export interface InboxViewInitial {
-  filter?: InboxFilter
-  tab?: string | null
-  category?: string | null
-  /** The first page, already rendered by the server: the view starts loaded with it. */
-  items?: InboxItem[]
-  /** The cursor of the page after `items` (`null`: there is none). */
-  nextCursor?: string | null
-  /** The inbox's revision when the server read `items`. Without it the rows are reloaded once. */
-  revision?: string | null
-  /**
-   * The inbox's `latest` mark and `visible` count when `items` was read, to tell an
-   * arrival the rows lack. Without them the first counts that carry a mark reload
-   * the rows once.
-   */
-  latest?: string | null
-  visible?: number
-}
-
-/** What `batch()` does. `'delete'` is `remove()` in bulk; `'snooze'` needs `until`. */
-export type InboxBatchAction =
-  'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'delete' | 'snooze' | 'unsnooze'
-
-/** A click as `open()` reads it: a DOM `MouseEvent` or React's fits. */
-export type OpenClick = ActionClick & { defaultPrevented?: boolean }
 
 export interface InboxApi {
   /** What every view shares; each view has its own store (`view(name).store`). */
@@ -370,623 +293,6 @@ export interface InboxApi {
    * next poll tries again.
    */
   refresh(opts?: { list?: boolean }): Promise<void>
-}
-
-/** What a bulk change covers. */
-export interface MarkAllScope {
-  category?: string | null
-  /** The view acting (its rows set the `before` bound). */
-  view?: string
-}
-
-export interface InboxApiOptions {
-  /** What `open()` visits through; without it, urls load as plain navigations. */
-  bindings?: InertiaBindings | null
-  /**
-   * Runs `fn` on a later macrotask (`setTimeout(fn, 0)` by default): how
-   * long primed rows wait for their page event. Tests pass their own.
-   */
-  defer?: (fn: () => void) => void
-  /**
-   * The clock and timers of the snooze wake timer (`Date.now` and
-   * `setTimeout` by default). Tests pass their own.
-   */
-  clock?: InboxClock
-  /**
-   * The draw of the wait before an announcement is fetched, in `[0, 1)`
-   * (`Math.random` by default). Tests pass their own.
-   */
-  random?: () => number
-  /**
-   * Whether the tab is in front (`document` by default). A hidden tab draws that
-   * wait over a wider window.
-   */
-  page?: InboxPage | null
-}
-
-/** What the store reads from the document: whether the tab is in front. */
-export interface InboxPage {
-  readonly visibilityState: DocumentVisibilityState
-  addEventListener(type: 'visibilitychange', listener: () => void): void
-  removeEventListener(type: 'visibilitychange', listener: () => void): void
-}
-
-/**
- * The least window a hidden tab draws its announcement wait over: Chrome aligns
- * hidden timers to one-second wake-ups, so a shorter draw would bunch the tabs.
- */
-const HIDDEN_SPREAD_MS = 5_000
-
-/** What the wake timer runs on. */
-export interface InboxClock {
-  now(): number
-  /**
-   * A clock no wall-clock change moves (`performance.now()` by default),
-   * for the time elapsed since the server's last stamp. Without it, `now()`.
-   */
-  monotonic?(): number
-  setTimer(fn: () => void, ms: number): unknown
-  clearTimer(handle: unknown): void
-}
-
-/** `setTimeout` takes at most 2^31 − 1 ms (24.8 days): a later wake is armed in steps. */
-const MAX_TIMER_MS = 24 * 24 * 60 * 60 * 1000
-/** Wakes that leave the same loaded row due before it stops counting toward the timer. */
-const STUCK_WAKES = 3
-/** The first wait before another wake when a snooze is still due after one, doubled each time. */
-const WAKE_RETRY_MS = 5_000
-/** The longest wait between wakes of a snooze that stays due. */
-const WAKE_RETRY_MAX_MS = 5 * 60_000
-/**
- * The most rows one tail check asks for: the server's default `maxPerPage`. A lower
- * one answers 422 and the check goes on in chunks.
- */
-const MAX_VERIFY_PAGE = 100
-/** Past this many items, a timed-out action's re-read reloads the lists instead. */
-const REREAD_MAX = 25
-/**
- * How long a timed-out action whose re-read found it not applied waits
- * before reading once more: the slow request may still be committed.
- */
-export const SECOND_REREAD_MS = 4_000
-/** Groups whose mute the store remembers, for fetches read around it. */
-const MAX_MUTES = 500
-
-export const DEFAULT_VIEW = 'default'
-
-const NO_CHANNELS: string[] = []
-
-/**
- * The prop's announcement channels and spread: none and `0` while the key
- * is absent (announcements off, an older server) or malformed.
- */
-function announcementsOf(prop: InboxSharedProp): { channels: string[]; spread: number } {
-  const raw = prop.announcements as unknown
-  if (typeof raw !== 'object' || raw === null) return { channels: NO_CHANNELS, spread: 0 }
-  const { channels, spread } = raw as { channels?: unknown; spread?: unknown }
-  const names = Array.isArray(channels)
-    ? channels.filter((c): c is string => typeof c === 'string' && c !== '')
-    : []
-  return {
-    channels: names.length === 0 ? NO_CHANNELS : names,
-    spread: typeof spread === 'number' && Number.isFinite(spread) && spread > 0 ? spread : 0,
-  }
-}
-
-function initialShared(): InboxSharedState {
-  return {
-    ready: false,
-    url: '',
-    channel: null,
-    identity: null,
-    allowedActions: [],
-    counts: { unread: 0, unseen: 0, at: 0 },
-    revision: null,
-    categories: [],
-    tabs: [],
-    categoryFilter: false,
-    filterCategories: [],
-    selectable: true,
-    actionError: null,
-    pendingActions: {},
-    pendingChanges: {},
-    inboxAbsent: false,
-    signedOut: false,
-    pauseOptions: null,
-    pausedUntil: null,
-    preferences: false,
-    announcementChannels: NO_CHANNELS,
-    announcementSpread: 0,
-  }
-}
-
-function initialView(): InboxViewState {
-  return {
-    filter: 'all',
-    category: null,
-    tab: null,
-    items: [],
-    loaded: false,
-    nextCursor: null,
-    loading: false,
-    error: null,
-    moreFailed: false,
-    pending: [],
-    holding: false,
-    verifyFrom: null,
-  }
-}
-
-/** Stable references: `getServerSnapshot` must not return a new object each call. */
-const SERVER_SHARED: InboxSharedState = Object.freeze(initialShared())
-const SERVER_VIEW: InboxViewState = Object.freeze(initialView())
-const SERVER_ABSENT: InboxSharedState = Object.freeze({ ...initialShared(), inboxAbsent: true })
-const SERVER_SIGNED_OUT: InboxSharedState = Object.freeze({ ...SERVER_ABSENT, signedOut: true })
-
-/**
- * The shared state a store reaches when `hydrate()` takes this prop first: used for
- * the server render and the browser's hydration, so both show the same counts, tabs
- * and chips. A new object per call: memoize it on the prop. Without a prop, the
- * empty state with `inboxAbsent`.
- */
-export function serverSharedState(prop: InboxSharedProp | null | undefined): InboxSharedState {
-  if (prop === null) return SERVER_SIGNED_OUT
-  if (prop === undefined) return SERVER_ABSENT
-  return {
-    ...initialShared(),
-    ready: true,
-    url: prop.url,
-    channel: prop.channel,
-    identity: prop.identity ?? null,
-    allowedActions: prop.allowedActions,
-    counts: prop.counts,
-    revision: prop.revision,
-    // Fields a server from before categories and tabs leaves out default.
-    categories: prop.categories ?? [],
-    tabs: prop.tabs ?? [],
-    categoryFilter: chipsOf(prop).length > 0,
-    filterCategories: chipsOf(prop),
-    selectable: prop.selectable ?? true,
-    pauseOptions: pauseOf(prop),
-    // By the server's clock, so the server render and hydration agree whatever the
-    // browser's clock says.
-    pausedUntil: pauseShown(
-      pauseOf(prop),
-      prop.counts.pausedUntil,
-      typeof prop.counts.at === 'number' ? prop.counts.at : -Infinity
-    ),
-    preferences: prop.preferences === true,
-    announcementChannels: announcementsOf(prop).channels,
-    announcementSpread: announcementsOf(prop).spread,
-  }
-}
-
-/**
- * The prop's pause options, `null` while it offers none (absent, `null`,
- * or not an object). Presets that are not a list read as none.
- */
-function pauseOf(prop: InboxSharedProp): InboxPauseOptions | null {
-  const pause = prop.pause as unknown
-  if (typeof pause !== 'object' || pause === null) return null
-  const presets = (pause as { presets?: unknown }).presets
-  return Array.isArray(presets) ? (pause as InboxPauseOptions) : { presets: [] }
-}
-
-function samePause(a: InboxPauseOptions | null, b: InboxPauseOptions | null) {
-  if (a === b) return true
-  return a !== null && b !== null && sameEntries(a.presets, b.presets)
-}
-
-/**
- * The pause to show: `until` while pausing is offered and it is a time
- * after `now`; `null` otherwise (no pause, pausing off, counts that do
- * not say, a time gone by or not a time).
- */
-function pauseShown(
-  pause: InboxPauseOptions | null,
-  until: string | null | undefined,
-  now: number
-): string | null {
-  if (pause === null || typeof until !== 'string') return null
-  const end = parseTime(until)
-  return end !== null && end > now ? until : null
-}
-
-/** Whether two pause ends are the same instant (`null`: not paused). */
-function samePauseEnd(a: string | null, b: string | null): boolean {
-  if (a === null || b === null) return a === b
-  const ta = parseTime(a)
-  return ta !== null && ta === parseTime(b)
-}
-
-const NO_CHIPS: InboxCategory[] = []
-
-/**
- * The category chips a prop asks for: its `filterCategories`, or, from a
- * server that predates the list, every category when `categoryFilter` is on.
- */
-function chipsOf(prop: InboxSharedProp): InboxCategory[] {
-  if (Array.isArray(prop.filterCategories)) return prop.filterCategories
-  return prop.categoryFilter ? (prop.categories ?? NO_CHIPS) : NO_CHIPS
-}
-
-/**
- * Whether a prop names the inbox the store holds. The identity key decides when both
- * sides have one: without realtime the channel is `null` and the url is the app's,
- * so an impersonation or tenant switch would otherwise look like the same inbox.
- * Channel and url still count, and are all there is without an identity.
- */
-function sameInbox(
-  prop: Pick<InboxSharedProp, 'url' | 'channel' | 'identity'>,
-  held: Pick<InboxSharedState, 'url' | 'channel' | 'identity'>
-): boolean {
-  const identity = prop.identity ?? null
-  if (identity !== null && held.identity !== null && identity !== held.identity) return false
-  return prop.channel === held.channel && prop.url === held.url
-}
-
-/** The state a view starts in from `initial` (what `prime()` sets): its server snapshot. */
-export function serverViewState(initial: InboxViewInitial): InboxViewState {
-  return { ...initialView(), ...primed(initial) }
-}
-
-function primed(initial: InboxViewInitial): Partial<InboxViewState> {
-  const next: Partial<InboxViewState> = {}
-  if (initial.filter !== undefined) next.filter = initial.filter
-  if (initial.tab !== undefined) next.tab = initial.tab
-  if (initial.category !== undefined) next.category = initial.category
-  if (initial.items !== undefined) {
-    // Rows a page rendered may come from an older server (a history entry).
-    next.items = normalizeItems(initial.items)
-    next.nextCursor = initial.nextCursor ?? null
-    next.loaded = true
-  }
-  return next
-}
-
-/** Past this many messages during one fetch, reloading beats replaying. */
-const MAX_BUFFERED = 20
-/** The server's limit of ids per batch request. */
-const BATCH_SIZE = 100
-/** Items fetched for arrivals and edits, kept so every view and listener shares one request. */
-const MAX_CACHED = 100
-/** Old ids of rows that moved to the top under a new one (`arrived.replaces`), remembered. */
-const MAX_REPLACED = 500
-
-/**
- * The unread count for a chip or a tab: the live map of the counts when the
- * server sends one, else the number the prop came with. Without a scope,
- * the inbox's.
- */
-export function unreadCount(
-  state: Pick<InboxSharedState, 'counts' | 'categories' | 'tabs'> &
-    Partial<Pick<InboxSharedState, 'filterCategories'>>,
-  scope: { category?: string | null; tab?: string | null } = {}
-): number {
-  if (scope.tab !== undefined && scope.tab !== null) {
-    return (
-      state.counts.tabs?.[scope.tab] ?? state.tabs.find((t) => t.key === scope.tab)?.unread ?? 0
-    )
-  }
-  if (scope.category !== undefined && scope.category !== null) {
-    const key = scope.category
-    return (
-      state.counts.categories?.[key] ??
-      state.categories.find((c) => c.key === key)?.unread ??
-      state.filterCategories?.find((c) => c.key === key)?.unread ??
-      0
-    )
-  }
-  return state.counts.unread
-}
-
-/**
- * The url an item's row may render as a link (`<a href>`), or `undefined`
- * when it has none or the url rule refuses it. `open(item, event)` leaves
- * modified clicks to the browser, so only a safe url may reach an `href`.
- */
-export function itemHref(item: Pick<InboxItem, 'url'>): string | undefined {
-  return isSafeUrl(item.url) ? item.url : undefined
-}
-
-/** Two optional per-key count maps (`categories`, `tabs`) hold the same numbers. */
-function sameMap(a?: Record<string, number>, b?: Record<string, number>) {
-  if (a === b) return true
-  if (!a || !b) return false
-  const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every((key) => a[key] === b[key])
-}
-
-function sameCounts(a: InboxCounts, b: InboxCounts) {
-  return (
-    a.unread === b.unread &&
-    a.unseen === b.unseen &&
-    a.at === b.at &&
-    a.latest === b.latest &&
-    a.visible === b.visible &&
-    a.wakeAt === b.wakeAt &&
-    a.pausedUntil === b.pausedUntil &&
-    sameMap(a.categories, b.categories) &&
-    sameMap(a.tabs, b.tabs)
-  )
-}
-
-/**
- * The counts to keep when new ones arrive: the ones the server read last. Older
- * stamps (a page rendered earlier, a prefetch, a delayed message) lose; the same
- * stamp wins.
- */
-function latest(current: InboxCounts, next: InboxCounts): InboxCounts {
-  // Counts without a stamp (a hand-written payload) are taken as they come.
-  if (typeof next.at === 'number' && next.at < current.at) return current
-  return sameCounts(current, next) ? current : next
-}
-
-/**
- * Whether `latest` mark `a` is newer than `b` (see `InboxCounts.latest`):
- * any id is newer than no item (`null`); nothing is newer than a mark
- * that is not known (`undefined`, a server from before it).
- */
-function newerMark(a: string | null | undefined, b: string | null | undefined): a is string {
-  return typeof a === 'string' && (b === null || (typeof b === 'string' && a > b))
-}
-
-/** The newer of two marks; a known one over an unknown one. */
-function higherMark(a: string | null | undefined, b: string | null | undefined) {
-  if (a === undefined) return b
-  return newerMark(b, a) ? b : a
-}
-
-function sameList(a: string[], b: string[]) {
-  return a.length === b.length && a.every((v, i) => v === b[i])
-}
-
-/** Small JSON-shaped prop entries (categories, tabs), compared by value. */
-function sameEntries(a: unknown[], b: unknown[]) {
-  return a.length === b.length && JSON.stringify(a) === JSON.stringify(b)
-}
-
-function toError(error: unknown): Error {
-  return error instanceof Error ? error : new Error(String(error))
-}
-
-/** An ISO time as ms, or `null` (none, or not a date). */
-function parseTime(value: string | null | undefined): number | null {
-  if (typeof value !== 'string') return null
-  const time = Date.parse(value)
-  return Number.isNaN(time) ? null : time
-}
-
-const earliest = (a: number | null, b: number | null) =>
-  a === null ? b : b === null ? a : Math.min(a, b)
-
-/**
- * A snooze's time as the server takes it: a `TypeError` for an invalid date, a
- * `RangeError` for a past one, both before anything changes.
- */
-function snoozeTime(until: unknown, now: number): string {
-  if (!(until instanceof Date) || Number.isNaN(until.getTime())) {
-    throw new TypeError('[adonis-inertia-notifications] snooze needs a valid Date for `until`')
-  }
-  if (until.getTime() <= now) {
-    throw new RangeError('[adonis-inertia-notifications] snooze needs an `until` in the future')
-  }
-  return until.toISOString()
-}
-
-/** An action's promise for the API, which resolves with nothing. */
-const act = (running: Promise<boolean>): Promise<void> => running.then(() => undefined)
-
-/** Whether a copy read from the server shows an action applied. */
-function appliedTo(item: InboxItem, action: string): boolean {
-  switch (action) {
-    case 'read':
-      return item.readAt !== null
-    case 'unread':
-      return item.readAt === null
-    case 'seen':
-      return item.seenAt !== null
-    case 'archive':
-      return item.archivedAt !== null
-    case 'unarchive':
-      return item.archivedAt === null
-    case 'complete':
-      return item.result !== null
-    case 'snooze':
-      return item.snoozedUntil !== null
-    case 'unsnooze':
-      return item.snoozedUntil === null
-    default:
-      return false
-  }
-}
-
-/** The newest (largest) id of a list; ids are UUIDv7, so they sort by time. */
-function newestId(items: InboxItem[]): string | undefined {
-  let max: string | undefined
-  for (const item of items) if (max === undefined || item.id > max) max = item.id
-  return max
-}
-
-/** A plain link action, so `open()` follows the url rule and visit logic of every action. */
-function linkTo(url: string): ActionData {
-  return {
-    label: '',
-    url,
-    method: 'get',
-    data: null,
-    external: false,
-    newTab: false,
-    event: null,
-    payload: null,
-    preserveScroll: null,
-    preserveState: null,
-    only: null,
-    keepOpen: false,
-    altText: null,
-    result: null,
-  }
-}
-
-type Scope = Pick<InboxViewState, 'filter' | 'category' | 'tab'>
-
-type StateAction =
-  'read' | 'unread' | 'seen' | 'archive' | 'unarchive' | 'complete' | 'snooze' | 'unsnooze'
-
-const STATE_ACTIONS = new Set([
-  'read',
-  'unread',
-  'seen',
-  'archive',
-  'unarchive',
-  'complete',
-  'snooze',
-  'unsnooze',
-])
-const isStateAction = (action: string): action is StateAction => STATE_ACTIONS.has(action)
-
-/**
- * A local change of one item that the lists already show. A copy fetched around it
- * may predate the server storing it, so the step is applied again on top of that
- * copy.
- */
-interface Step {
-  action: StateAction | 'delete'
-  now: string
-  result?: InboxResult
-  /** A snooze's time. */
-  until?: string
-  /** An own action still waiting for its answer: the server may not have it yet. */
-  open: boolean
-  /** The own action failed: no copy takes it from then on. */
-  cancelled: boolean
-  /** While it was open, a fetched copy took it, or it kept an item out of a list. */
-  shown: boolean
-}
-
-/** A mute (or unmute) of a group the lists took, for the copies fetched around it. */
-interface GroupMute {
-  muted: boolean
-  /** An own action still waiting for its answer. */
-  open: boolean
-  /** The `muteSeq` it closed at (answered, or received from elsewhere); `Infinity` while open. */
-  closedAt: number
-}
-
-/** What re-reading the items of an action whose outcome is unknown found. */
-interface Truth {
-  /** The server's copy of each item read, `null` for one it no longer has. */
-  copies: Map<string, InboxItem | null>
-  applied: boolean
-  /** Some item could not be read: nothing is known about it. */
-  failed: boolean
-  /** The counts, read along with the items (`null` when that failed). */
-  counts: Promise<InboxCounts | null>
-}
-
-/** What is going on with one item, kept only while something is: fetches that will place it, own actions waiting for their answer. */
-interface Pending {
-  /**
-   * Placing fetches in flight, each by the absolute index of the first step
-   * it replays (`dropped` + its index in `steps`).
-   */
-  froms: number[]
-  /** Moves with every event that makes a fetch in flight the older one. */
-  gen: number
-  /**
-   * In the order the lists took them. Only the head is ever dropped (see
-   * `compact`), below every index a fetch in flight or an open step needs.
-   */
-  steps: Step[]
-  /** How many steps were dropped from the head so far. */
-  dropped: number
-}
-
-/**
- * A message held for a view whose page is in flight, with the items the other views
- * listed when it came (an item archived in another list may enter this one on
- * replay).
- */
-interface Held {
-  msg: RealtimeMessage
-  known: Map<string, InboxItem>
-}
-
-/** A view's state and the bookkeeping of its fetches. */
-interface ViewCtl {
-  core: ReturnType<typeof createStore<InboxViewState>>
-  api: InboxView
-  // Bumped by every list (re)load of this view and by a reset. A response
-  // that comes back with an older number belongs to a superseded list.
-  seq: number
-  // Realtime messages (and this tab's own confirmed changes) received while a page
-  // fetch is in flight. They are replayed on top of the page when it lands; `null`
-  // when no fetch is pending. Past MAX_BUFFERED the replay gives way to a reload.
-  buffered: Held[] | null
-  overflowed: boolean
-  // The fetches the buffer waits for; the replay runs once the last lands. A full
-  // page supersedes earlier fetches and takes the buffer alone.
-  owners: Set<number>
-  nextOwner: number
-  // Ids removed by delete/retract since this view's last full page. A late
-  // item fetch or a failed action's restore must not bring them back.
-  tombstones: Set<string>
-  // A load asked for before the shared prop names the url (a mount effect can run
-  // before Inertia's first page). It runs when the prop arrives (last scope wins),
-  // or ends on a logout prop.
-  waiting: { scope: Scope; done: Array<() => void> } | null
-  // Who renders it. With none left, the view is dormant and released on the next
-  // microtask; one never subscribed to (a prefetch) stays live.
-  subscribers: number
-  everSubscribed: boolean
-  released: boolean
-  name: string
-  // How many pages the list was built from. Past one, a background reload merges its
-  // first page instead of replacing the list.
-  pages: number
-  // Rows `prime()` put in that nothing has judged yet (see `judge`). Cleared by the
-  // next page event, the deferred check, any load, release or logout.
-  primed: PrimedRows | null
-  // The size of a full first page that had a next one: the fallback chunk for tail
-  // checks.
-  pageSize: number | null
-  // How many rows one tail check asks for at most (see `verifyTail`).
-  verifyChunk: number
-  // The tail check running, which a second `verify()` joins.
-  verifying: Promise<void> | null
-  // The filter the app asked for, when it differs from the fetched one: with
-  // snoozing off a `snoozed` list fetches `all`.
-  requested: InboxFilter | null
-  // The newest `latest` mark this list was read with, from its own first pages only
-  // (see `listsLatest`); `undefined` until one comes.
-  latest: string | null | undefined
-  // How many rows the visible list held when this list was read: set by its own
-  // first pages, lowered by any reading with fewer (see `lowerVisible`).
-  visible: number | undefined
-  // Old ids of rows that moved to the top while arrivals were held: the row stays
-  // (dead, actions on it do nothing) until `showPending()` swaps it for the new one.
-  superseded: Set<string>
-}
-
-/** The revision primed rows came with, and whether the app's hydration rendered them. */
-interface PrimedRows {
-  revision: string | null | undefined
-  hydrating: boolean
-}
-
-/**
- * Calls an app's listener. Its error is the app's bug: it is rethrown on a microtask
- * so it cannot roll back an applied action, skip other listeners or reject
- * `receive()`.
- */
-function callListener<T>(fn: (value: T) => void, value: T) {
-  try {
-    fn(value)
-  } catch (error) {
-    queueMicrotask(() => {
-      throw error
-    })
-  }
 }
 
 /**
@@ -4286,7 +3592,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     },
   }
-  listed.set(api, findListed)
+  listedLookups.set(api, findListed)
   internals.set(api, {
     fetchItem: (id) => (destroyed ? Promise.resolve(null) : fetchItem(id)),
     onReset(listener) {
@@ -4354,163 +3660,4 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     notFound: notFound.size,
   }))
   return api
-}
-
-interface InboxStats {
-  /** Items with a record of fetches in flight or own actions awaiting their answer. */
-  tracked: number
-  /** Cached item fetches. */
-  cached: number
-  /** Steps kept across every tracked item. */
-  steps: number
-  /** Ids whose last fetch answered 404. */
-  notFound: number
-}
-
-/** The items each failed action was about, by its `actionError`. */
-const failedIds = new WeakMap<object, string[]>()
-
-/** The `actionError`s cleared because every item they named moved to the top under a new id. */
-const retiredFailures = new WeakSet<object>()
-
-/** Whether an answer's `item` is an item at all (a hand-written route may send none). */
-function isItem(value: unknown): value is InboxItem {
-  return typeof value === 'object' && value !== null && typeof (value as InboxItem).id === 'string'
-}
-
-function isNotFound(error: object): boolean {
-  return 'status' in error && (error as { status: unknown }).status === 404
-}
-
-/**
- * Whether an `actionError` was cleared because the items it was about moved to the
- * top under new ids (its 404 came before the arrival saying so): whatever told the
- * user about it should take it back. Internal.
- */
-export function isRetiredFailure(error: unknown): boolean {
-  return typeof error === 'object' && error !== null && retiredFailures.has(error)
-}
-
-/** Each store's setter of `pendingActions`, for `runItemAction` only. */
-const pendingSetters = new WeakMap<InboxApi, (id: string, index: number | null) => void>()
-
-/**
- * Marks an item's action as running (`index`) or done (`null`) in the shared state.
- * Internal: `runItemAction` owns it.
- */
-export function setPendingAction(api: InboxApi, id: string, index: number | null): void {
-  pendingSetters.get(api)?.(id, index)
-}
-
-/** Each store's lookup of a listed item, kept off `InboxApi` like `probes`. */
-const listed = new WeakMap<InboxApi, (id: string) => InboxItem | undefined>()
-
-interface Internals {
-  fetchItem(id: string): Promise<InboxItem | null>
-  onReset(listener: () => void): () => void
-  onReplace(listener: (moved: { id: string; replaces: string }) => void): () => void
-  onSnooze(listener: (ids: string[]) => void): () => void
-  onAnnouncementEnd(listener: (ended: AnnouncementEnd) => void): () => void
-  setRealtime(live: boolean): void
-  catchUp(): Promise<void>[]
-  refreshAfterLoss(): Promise<void>
-}
-const internals = new WeakMap<InboxApi, Internals>()
-
-/** The item, fetched through the store's shared cache (one request per id). Internal. */
-export function fetchInboxItem(api: InboxApi, id: string): Promise<InboxItem | null> {
-  return internals.get(api)?.fetchItem(id) ?? Promise.resolve(null)
-}
-
-/**
- * Calls `listener` each time the store forgets whose inbox it held (logout, another
- * user or tenant). Internal.
- */
-export function onInboxReset(api: InboxApi, listener: () => void): () => void {
-  return internals.get(api)?.onReset(listener) ?? (() => {})
-}
-
-/**
- * Calls `listener` as soon as an arrival says a row moved to the top under a new id
- * (`replaces`), before the new item is fetched: the arrival toasts close the old
- * id's toast. Internal.
- */
-export function onInboxReplace(
-  api: InboxApi,
-  listener: (moved: { id: string; replaces: string }) => void
-): () => void {
-  return internals.get(api)?.onReplace(listener) ?? (() => {})
-}
-
-/**
- * Tells the store whether its realtime channel is subscribed and connected: the wake
- * then reads only the counts, and a moved revision needs no tail check. Internal.
- */
-export function setInboxRealtime(api: InboxApi, live: boolean): void {
-  internals.get(api)?.setRealtime(live)
-}
-
-/**
- * Realtime is about to go live for the first time: an arrival heard before (see
- * `InboxCounts.latest`) is in no message to come, so the lists behind it reload now.
- * A reconnect uses `refreshAfterLoss`. Internal.
- */
-export function catchUpBeforeLive(api: InboxApi): void {
-  internals.get(api)?.catchUp()
-}
-
-/**
- * `refresh()` after realtime messages may have been lost (a reconnect): the rows
- * below a merged first page are marked to verify. Internal.
- */
-export function refreshAfterLoss(api: InboxApi): Promise<void> {
-  return internals.get(api)?.refreshAfterLoss() ?? Promise.resolve()
-}
-
-/**
- * Announcements gone from the person's center: `ids` (withdrawn, or out of their
- * audience after an edit), and with `through` (server time) every one whose end is
- * at or before it.
- */
-export interface AnnouncementEnd {
-  ids: string[]
-  through?: number
-}
-
-/**
- * Calls `listener` when announcements leave the person's center (withdrawn, out of
- * their audience, ended): the browser alerts close theirs. Internal.
- */
-export function onAnnouncementEnd(
-  api: InboxApi,
-  listener: (ended: AnnouncementEnd) => void
-): () => void {
-  return internals.get(api)?.onAnnouncementEnd(listener) ?? (() => {})
-}
-
-/**
- * Calls `listener` with the ids of items snoozed here or elsewhere: the arrival
- * toasts close theirs. Internal.
- */
-export function onInboxSnooze(api: InboxApi, listener: (ids: string[]) => void): () => void {
-  return internals.get(api)?.onSnooze(listener) ?? (() => {})
-}
-
-/**
- * The copy of an item some view lists (or holds), as it shows now; for the seen
- * tracker. Internal.
- */
-export function listedItem(api: InboxApi, id: string): InboxItem | undefined {
-  return listed.get(api)?.(id)
-}
-
-/** Each store's bookkeeping sizes, kept off `InboxApi`: it is not app-facing. */
-const probes = new WeakMap<InboxApi, () => InboxStats>()
-
-/**
- * How much bookkeeping a store holds, so tests can check nothing outlives its fetch
- * or action. Internal.
- */
-export function inboxStats(api: InboxApi): InboxStats {
-  return probes.get(api)?.() ?? { tracked: 0, cached: 0, steps: 0, notFound: 0 }
 }
