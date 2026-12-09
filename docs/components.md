@@ -964,7 +964,7 @@ is exported from `./react`, `./vue` and `./client`.
 **React**
 
 ```tsx
-const { inbox } = getNotificationsClient()!
+const inbox = getNotificationsClient()!.inbox!
 useEffect(() => claimActionErrors(inbox), [inbox])
 ```
 
@@ -975,7 +975,7 @@ import { onMounted, onUnmounted } from 'vue'
 import { claimActionErrors, getNotificationsClient } from 'adonis-inertia-notifications/vue'
 
 let release: (() => void) | undefined
-onMounted(() => (release = claimActionErrors(getNotificationsClient()!.inbox)))
+onMounted(() => (release = claimActionErrors(getNotificationsClient()!.inbox!)))
 onUnmounted(() => release?.())
 ```
 

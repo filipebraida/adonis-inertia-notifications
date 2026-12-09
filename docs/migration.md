@@ -10,9 +10,14 @@ single-item actions, realtime, the lists, preferences, push and so on. An
 app starts only the parts its screens use, so a page with toasts alone no
 longer downloads the notification center.
 
-Three things break:
+Five things break:
 
 - `initNotifications()` takes the parts it starts. Without `parts` it throws.
+  From `/react` and `/vue`, its options are required in the types too.
+- The client's `toast`, `counts`, `item`, `inbox`, `preferences` and `push`
+  exist only with their part, so their types are optional. Under `strict`,
+  `getNotificationsClient()!.inbox.view()` no longer compiles: write
+  `client.inbox!.view()`, or check `client.inbox` first.
 - `tailwind-merge` is a peer dependency: install it.
 - A text is only known once the part or component that shows it started, so
   `trans()` of another part's key returns the key.
@@ -198,7 +203,7 @@ unused exports; the entries per part make sure of it.
 To measure them yourself, in a clone of the repository:
 
 ```sh
-npm ci
+npm install
 npm run size
 ```
 

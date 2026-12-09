@@ -8,6 +8,12 @@
   `adonis-inertia-notifications/client/<part>`. Without `parts` it throws.
   `initNotifications({ parts: allParts() })` keeps the 0.5 behaviour, and
   `allParts()` takes the old options. See [Upgrading](docs/migration.md#05--06).
+- **Breaking:** `initNotifications(opts)` from `/react` and `/vue` requires
+  its options, with `parts`.
+- **Breaking:** the client's `toast`, `counts`, `item`, `inbox`,
+  `preferences` and `push` are optional in `NotificationsClient`: each is
+  there only with its part. Under `strict`, write `client.inbox!` or check it
+  first.
 - **Breaking:** the options of `initNotifications()` moved to their parts
   (`realtime(adapter, { poll, fallbackPoll })`,
   `counts({ sharedProp, requestTimeout })`, `toasts({ limit, errorToasts })`,

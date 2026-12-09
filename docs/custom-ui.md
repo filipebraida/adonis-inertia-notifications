@@ -443,7 +443,7 @@ are the same functions.
   as not paused.
 - `./client` exports what the built-in header uses, for a menu of your
   own. Give them the store's clock as `now`:
-  `getNotificationsClient()!.inbox.serverNow()`.
+  `getNotificationsClient()!.inbox!.serverNow()`.
 
 | Function                                                 | Returns                                                                                                      |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -463,7 +463,7 @@ mark only what the user actually saw uses the seen tracker:
 ```ts
 import { createSeenTracker, getNotificationsClient } from 'adonis-inertia-notifications/react'
 
-const tracker = createSeenTracker(getNotificationsClient()!.inbox, {
+const tracker = createSeenTracker(getNotificationsClient()!.inbox!, {
   root: listElement, // the scrolling element; default: the viewport
 })
 // For every rendered row:
@@ -501,12 +501,12 @@ How it works:
 
 ### React to arrivals
 
-`getNotificationsClient().inbox.onArrival(listener)` calls the listener
+`getNotificationsClient()!.inbox!.onArrival(listener)` calls the listener
 once per arrival message, with the item. It returns a function that stops
 it.
 
 ```ts
-const stop = getNotificationsClient()!.inbox.onArrival((item) => playSound(item))
+const stop = getNotificationsClient()!.inbox!.onArrival((item) => playSound(item))
 ```
 
 - The item is fetched once and shared with every view and listener.
@@ -1468,7 +1468,8 @@ list is on screen (in an effect, returning the release it gives you).
 While any claim is held, a failed action raises no toast, because the
 banner already says the same thing.
 
-The client returned by `getNotificationsClient()` holds the stores:
+The client returned by `getNotificationsClient()` holds the stores, each
+with its part (`client.inbox` with `inbox()`, and so on):
 
 | Member            | Description                                                                                         |
 | ----------------- | --------------------------------------------------------------------------------------------------- |

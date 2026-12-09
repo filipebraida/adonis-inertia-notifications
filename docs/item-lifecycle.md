@@ -480,7 +480,8 @@ async function unmute(group: string) {
 </template>
 ```
 
-Without a framework layer, `client.inbox.mutes()` reads the same list.
+Without a framework layer, `client.inbox!.mutes()` reads the same list; the
+`inbox` exists with the `inbox()` part.
 `InboxAbortedError` is exported from `./client`, `./react` and `./vue`.
 
 ### Routes
