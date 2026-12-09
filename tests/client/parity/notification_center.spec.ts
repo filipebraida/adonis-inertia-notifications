@@ -2,10 +2,18 @@
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 
-import { getNotificationsClient } from '../../../src/client/core/init.ts'
+import {
+  getNotificationsClient,
+  initNotifications,
+  type NotificationsPart,
+} from '../../../src/client/core/init.ts'
 import { refreshAfterLoss } from '../../../src/client/core/inbox_store.ts'
 import { inboxTabId } from '../../../src/client/ui/inbox_header.ts'
 import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
+import { counts as countsPart } from '../../../src/client/parts/counts.ts'
+import { inbox as inboxPart } from '../../../src/client/parts/inbox.ts'
+import { item as itemPart } from '../../../src/client/parts/item.ts'
+import { toasts as toastsPart } from '../../../src/client/parts/toasts.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings, type RecordedRequest, initAll, type AllOptions } from '../helpers.ts'
@@ -154,11 +162,14 @@ async function boot(
     ],
     items = {},
     init = {},
+    parts,
   }: {
     shared?: Partial<InboxSharedProp>
     pages?: ListAnswer[]
     items?: Record<string, InboxItem>
     init?: AllOptions
+    /** The parts to start instead of every part. */
+    parts?: NotificationsPart[]
   } = {}
 ) {
   const bindings = fakeBindings()
@@ -185,7 +196,9 @@ async function boot(
     return { status: 404, headers: {}, data: {} }
   })
   const adapter = fakeAdapter()
-  const client = initAll(bindings, { realtime: adapter, crossTab: false, ...init })
+  const client = parts
+    ? (initNotifications(bindings, { parts }) as ReturnType<typeof initAll>)
+    : initAll(bindings, { realtime: adapter, crossTab: false, ...init })
   await fw.act(() => {
     bindings.emitPage({ inbox: prop({ counts: c, channel: CHANNEL, ...shared }) })
   })
@@ -395,6 +408,22 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     assert.lengthOf(gets(), 1)
     await m.view.update({ open: false })
     assert.isFalse(m.panel().matches(':popover-open'))
+  })
+
+  test(`${fw.name}: a center loaded later starts the inbox part and opens with its list`, async ({
+    assert,
+  }) => {
+    // The deferred center of the docs: the first screen starts without the
+    // lists, and the module that brings the center adds them.
+    const { client, gets } = await boot(fw, { parts: [toastsPart(), countsPart(), itemPart()] })
+    assert.isFalse(client.has('inbox'))
+    client.use(inboxPart())
+    client.use(inboxPart())
+    const m = await mount(fw, { open: true })
+    await settle()
+    assert.isTrue(m.panel().matches(':popover-open'))
+    assert.lengthOf(gets(), 1)
+    assert.lengthOf(m.items(), 2)
   })
 
   test(`${fw.name}: Escape on the bell closes the open panel and stops there`, async ({

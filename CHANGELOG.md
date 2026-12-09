@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `openPanel(counts)` (`./client`, `./client/arrival-toasts`, `./react`,
+  `./vue`) lets a panel of your own hold the arrival toasts while it is open,
+  as `<NotificationCenter>` does. See
+  [Hold arrival toasts while your panel is open](docs/custom-ui.md#hold-arrival-toasts-while-your-panel-is-open).
+- [Load the panel later](docs/components.md#load-the-panel-later): a bell
+  that loads the center, and starts the `inbox` part, on the first click.
+
 ## 0.6.0
 
 - **Breaking:** `initNotifications()` takes the parts it starts:

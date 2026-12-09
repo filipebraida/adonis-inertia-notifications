@@ -621,6 +621,126 @@ function noted(_event: MouseEvent, item: InboxItem, index: number) {
 </template>
 ```
 
+### Load the panel later
+
+The panel brings the lists, the header and the items: most of what the
+inbox weighs. A first screen can show a bell of its own with
+[`useCounts`](#a-bell-of-your-own-usecounts) and load the center when the
+user points at the bell or clicks it. The module that brings the center
+starts the `inbox` part, so the first screen lists `counts` and `item`
+without `inbox` (see [Pick the parts](./getting-started.md#pick-the-parts)).
+
+**React**
+
+<!-- mirror: tests/types/readme/lazy_center.ts -->
+
+```ts
+// inertia/components/lazy_center.ts
+import { getNotificationsClient } from 'adonis-inertia-notifications/client'
+import { inbox } from 'adonis-inertia-notifications/client/inbox'
+
+// Starts the lists when this module loads. A later load does nothing.
+getNotificationsClient()?.use(inbox())
+
+export { NotificationCenter as default } from 'adonis-inertia-notifications/react/inbox'
+```
+
+<!-- mirror: tests/types/readme/lazy_bell.tsx -->
+
+```tsx
+// inertia/components/bell.tsx
+import { lazy, Suspense, useState } from 'react'
+import { useCounts } from 'adonis-inertia-notifications/react/counts'
+
+const loadCenter = () => import('./lazy_center')
+const NotificationCenter = lazy(loadCenter)
+
+export function Bell() {
+  const { counts, signedOut } = useCounts()
+  const [wanted, setWanted] = useState(false)
+  const [open, setOpen] = useState(false)
+  if (signedOut) return null
+
+  const bell = (
+    <button
+      type="button"
+      onPointerEnter={() => void loadCenter()}
+      onFocus={() => void loadCenter()}
+      onClick={() => {
+        setWanted(true)
+        setOpen(true)
+      }}
+    >
+      Notifications
+      {counts.unread > 0 && <span className="badge">{counts.unread}</span>}
+    </button>
+  )
+  if (!wanted) return bell
+  return (
+    <Suspense fallback={bell}>
+      <NotificationCenter open={open} onOpenChange={setOpen} href="/notifications" />
+    </Suspense>
+  )
+}
+```
+
+- Pointing at the bell, or focusing it, loads the module ahead of the click.
+- The click mounts the center open. Until the module is there, the plain bell
+  shows.
+- `use()` skips a part already running, so the module can load twice
+  (hot reload, two bells).
+- On the server `getNotificationsClient()` is `null` and nothing starts. The
+  plain bell is what the first paint shows.
+
+**Vue**
+
+```ts
+// inertia/components/lazy_center.ts
+import { getNotificationsClient } from 'adonis-inertia-notifications/client'
+import { inbox } from 'adonis-inertia-notifications/client/inbox'
+
+getNotificationsClient()?.use(inbox())
+
+export { NotificationCenter as default } from 'adonis-inertia-notifications/vue/inbox'
+```
+
+```vue
+<!-- inertia/components/Bell.vue -->
+<script setup lang="ts">
+import { defineAsyncComponent, ref } from 'vue'
+import { useCounts } from 'adonis-inertia-notifications/vue/counts'
+
+const loadCenter = () => import('./lazy_center')
+const NotificationCenter = defineAsyncComponent(loadCenter)
+
+const { counts, signedOut } = useCounts()
+const wanted = ref(false)
+const open = ref(false)
+
+async function openCenter() {
+  await loadCenter()
+  wanted.value = true
+  open.value = true
+}
+</script>
+
+<template>
+  <template v-if="!signedOut">
+    <NotificationCenter v-if="wanted" v-model:open="open" href="/notifications" />
+    <button
+      v-else
+      type="button"
+      @pointerenter="loadCenter()"
+      @focus="loadCenter()"
+      @click="openCenter"
+    >
+      Notifications
+      <span v-if="counts.unread > 0" class="badge">{{ counts.unread }}</span>
+    </button>
+  </template>
+</template>
+```
+
 ### Server rendering of the bell
 
 The bell renders on the server. With `<NotificationsProvider>` (see
@@ -936,6 +1056,8 @@ the client through a page visit, or a response whose headers it reads
 **With the panel open.** While a `<NotificationCenter>` panel is open no
 arrival toast shows, because the panel lists the item. Opening the panel
 closes the arrival toasts on screen, except one whose action is running.
+A panel of your own does the same with `openPanel` (see
+[Build your own notification UI](./custom-ui.md#hold-arrival-toasts-while-your-panel-is-open)).
 
 ## Failed inbox actions
 

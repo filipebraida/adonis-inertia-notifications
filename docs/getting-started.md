@@ -493,7 +493,8 @@ The bell is then [`useCounts()`](./components.md#a-bell-of-your-own-usecounts).
 `<NotificationCenter>` needs the `inbox` part too. A screen loaded later can
 start it with `getNotificationsClient()!.use(inbox())`, from
 `adonis-inertia-notifications/client/inbox`: the lists start from the page
-the counts already took.
+the counts already took. [Load the panel later](./components.md#load-the-panel-later)
+shows a bell that does it on the first click.
 
 `crossTab()` keeps the tabs in step: list it, as `allParts()` does, unless
 you want each tab on its own. In Vue the parts are the same, with
