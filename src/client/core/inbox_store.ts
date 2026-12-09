@@ -77,6 +77,7 @@ import {
   snoozeTime,
   type AnnouncementEnd,
   type GroupMute,
+  type ListParticipant,
   type OpenClick,
   type Pending,
   type Step,
@@ -455,26 +456,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function movedTo(old: string, copy: InboxItem, start: number) {
     retire(old)
     for (const fn of [...replaceListeners]) callListener(fn, { id: copy.id, replaces: old })
-    const placed = withMute(copy, start)
-    for (const v of liveViews()) {
-      v.tombstones.add(old)
-      placeItem(v, placed, old)
-    }
+    lists.place(withMute(copy, start), old)
   }
 
   /** An item the server no longer has: out of every view, and kept out. */
   function dropEverywhere(id: string) {
     unannounce([id])
-    for (const v of views.values()) {
-      v.tombstones.add(id)
-      const s = vget(v)
-      if (s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)) {
-        vpatch(v, {
-          items: s.items.filter((i) => i.id !== id),
-          pending: s.pending.filter((i) => i.id !== id),
-        })
-      }
-    }
+    lists.drop(id, { tombstone: true })
   }
 
   /**
@@ -1383,18 +1371,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     unannounce([id])
     notifyEnded({ ids: [id] })
     itemCache.delete(id)
-    let had = false
-    for (const v of views.values()) {
-      const s = vget(v)
-      if (s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)) {
-        had = true
-        vpatch(v, {
-          items: s.items.filter((i) => i.id !== id),
-          pending: s.pending.filter((i) => i.id !== id),
-        })
-      }
-    }
-    return had
+    return lists.drop(id, { tombstone: false })
   }
 
   /** Starts the wait of the announcement messages, unless one runs. */
@@ -1761,11 +1738,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       return false
     }
     const startEpoch = epoch()
-    const all = liveViews()
-    const before = new Map(all.map((v) => [v, vget(v)]))
-    const startSeq = new Map(all.map((v) => [v, v.seq]))
     const beforeCounts = get().counts
-    const known = collectKnown()
+    const known = lists.known()
     const originals = [...known.values()].filter(match)
     const ids = new Set(originals.map((i) => i.id))
     const now = new Date().toISOString()
@@ -1789,7 +1763,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     }
 
-    for (const v of all) changeView(v, action, ids, known, now, detail)
+    const listed = lists.apply({ action, ids, known, now, detail })
     patch({
       counts: opts.counts ?? adjustCounts(beforeCounts, originals, action, now, detail),
       actionError: silent ? get().actionError : null,
@@ -1797,20 +1771,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // Out of the inbox at once: its arrival toast goes too.
     if (action === 'snooze') notifySnoozed([...(opts.ids ?? ids)])
     rearm()
-    const applied = new Map(all.map((v) => [v, vget(v)]))
+    listed.mark()
     const appliedCounts = get().counts
 
     try {
       const res = await ownWrite(call)
       close(false)
       if (epoch() !== startEpoch) return true
-      if (action === 'delete') {
-        for (const v of views.values()) {
-          for (const id of ids) v.tombstones.add(id)
-          for (const id of res.change.ids) v.tombstones.add(id)
-        }
-        unannounce(res.change.ids)
-      }
+      if (action === 'delete') unannounce(res.change.ids)
       // The answer makes the cached copies stale.
       forget(res.change.ids)
       // The last change of these ids: an older message from elsewhere that lands
@@ -1820,25 +1788,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // Last writer wins: with overlapping actions each answer's counts replace the
       // previous ones.
       takeAnswerCounts(res.counts)
-      for (const v of liveViews()) {
-        if (v.buffered !== null) {
-          // A page is in flight and may have been read before this change:
-          // replay it on top of the page, like a message from elsewhere.
-          hold(v, { msg, known })
-        } else if (v.seq !== startSeq.get(v)) {
-          // A page landed since the optimistic step and may have been read before
-          // the server applied the change: apply it again. A copy already completed
-          // keeps its stored result.
-          const s = vget(v)
-          const done = new Set(
-            action === 'complete'
-              ? [...s.items, ...s.pending].filter((i) => i.result !== null).map((i) => i.id)
-              : []
-          )
-          const again = new Set(res.change.ids.filter((id) => !done.has(id)))
-          changeView(v, action, again, known, now, detail)
-        }
-      }
+      listed.confirm(res, msg, known)
       emit(msg)
       return true
     } catch (error) {
@@ -1937,22 +1887,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       close(true)
       if (epoch() !== startEpoch) return false
       supersede(crossed)
-      const again = () =>
-        Promise.all(
-          liveViews()
-            .filter((v) => vget(v).loaded)
-            .map((v) => refetch(v, crossed))
-        )
+      const again = () => lists.refetchLoaded(crossed)
       // An item deleted elsewhere meanwhile is gone for good, even if the lists and
       // counts look untouched.
-      const deleted = originals.some((o) => all.some((v) => v.tombstones.has(o.id)))
-      const untouched =
-        get().counts === appliedCounts &&
-        all.every((v) => {
-          const s = vget(v)
-          const a = applied.get(v)!
-          return s.items === a.items && s.pending === a.pending
-        })
+      const deleted = listed.deletedMeanwhile(originals)
+      const untouched = get().counts === appliedCounts && listed.untouched()
       const failure = toError(error)
       // Which items it was about, should they turn out to have moved (`retire`).
       failedIds.set(failure, [...steps.keys()])
@@ -1961,39 +1900,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // server's copies they brought are placed (see `settleUnknown`); with more
       // items than a page, the lists reload.
       if (!deleted && untouched) {
-        for (const v of all) {
-          const b = before.get(v)!
-          vpatch(v, { items: b.items, pending: b.pending })
-        }
+        listed.rollback(originals, true)
         patch({ counts: beforeCounts, ...reported })
         rearm()
         if (unknown) return settleUnknown(truth, again, startEpoch)
         await again()
         return false
       }
-      for (const v of all) {
-        // A reload since the action already shows the server's truth.
-        if (v.seq !== startSeq.get(v)) continue
-        const b = before.get(v)!
-        const s = vget(v)
-        let items = s.items
-        let pending = s.pending
-        for (const original of originals) {
-          if (v.tombstones.has(original.id)) continue
-          // Lists that never had the item are left alone (no re-render).
-          if (b.items.some((i) => i.id === original.id)) {
-            if (!items.includes(original)) items = restoreItem(items, original)
-          } else if (b.pending.some((i) => i.id === original.id)) {
-            if (!pending.includes(original)) pending = restoreItem(pending, original)
-          } else if (items.some((i) => i.id === original.id)) {
-            // It entered this list with the action: it leaves with it.
-            items = items.filter((i) => i.id !== original.id)
-          } else if (pending.some((i) => i.id === original.id)) {
-            pending = pending.filter((i) => i.id !== original.id)
-          }
-        }
-        if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
-      }
+      listed.rollback(originals, false)
       if (!silent) patch(reported)
       rearm()
       if (unknown) return settleUnknown(truth, again, startEpoch)
@@ -2064,7 +1978,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         }
         const item = await fetchToPlace(id)
         if (!item || destroyed() || epoch() !== startEpoch) return
-        for (const v of liveViews()) placeItem(v, item)
+        lists.place(item)
       })
     )
     await counting
@@ -2092,7 +2006,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       },
       () => {}
     )
-    await Promise.all([counting, ...reloadLoaded(!realtimeLive())])
+    await Promise.all([counting, ...lists.reloadLoaded(!realtimeLive())])
     // After the reloads: one landing would drop a copy placed before it.
     await again()
     rearm()
@@ -2109,7 +2023,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function muteGroup(item: InboxItem, muted: boolean) {
     if (destroyed() || item.group === null || replaced.has(item.id)) return
     // The copy a list shows may be newer than the caller's.
-    const current = findListed(item.id) ?? item
+    const current = lists.find(item.id) ?? item
     if (current.muted === muted) return
     beginChange([item.id], muted ? 'mute' : 'unmute')
     try {
@@ -2144,7 +2058,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         entry.closedAt = ++muteSeq
       }
     }
-    for (const v of liveViews()) muteView(v, group, muted)
+    lists.mute(group, muted)
     patch({ actionError: null })
     try {
       const res = await ownWrite(call)
@@ -2171,7 +2085,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // what the lists show; otherwise they go back.
       if (groupMutes.get(group) === entry) {
         groupMutes.delete(group)
-        for (const v of liveViews()) muteView(v, group, !muted)
+        lists.mute(group, !muted)
       }
       patch({ actionError: toError(error) })
     }
@@ -2600,6 +2514,163 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return v.api
   }
 
+  // ---- the lists, as the item reaches them --------------------------------
+
+  const lists: ListParticipant = {
+    known: collectKnown,
+    find: findListed,
+    apply({ action, ids, known, now, detail }) {
+      const all = liveViews()
+      const before = new Map(all.map((v) => [v, vget(v)]))
+      const startSeq = new Map(all.map((v) => [v, v.seq]))
+      for (const v of all) changeView(v, action, ids, known, now, detail)
+      let applied = new Map(all.map((v) => [v, vget(v)]))
+      return {
+        mark() {
+          applied = new Map(all.map((v) => [v, vget(v)]))
+        },
+        untouched: () =>
+          all.every((v) => {
+            const s = vget(v)
+            const a = applied.get(v)!
+            return s.items === a.items && s.pending === a.pending
+          }),
+        deletedMeanwhile: (originals) =>
+          originals.some((o) => all.some((v) => v.tombstones.has(o.id))),
+        confirm(res, msg, held) {
+          if (action === 'delete') {
+            for (const v of views.values()) {
+              for (const id of ids) v.tombstones.add(id)
+              for (const id of res.change.ids) v.tombstones.add(id)
+            }
+          }
+          for (const v of liveViews()) {
+            if (v.buffered !== null) {
+              // A page is in flight and may have been read before this change:
+              // replay it on top of the page, like a message from elsewhere.
+              hold(v, { msg, known: held })
+            } else if (v.seq !== startSeq.get(v)) {
+              // A page landed since the optimistic step and may have been read before
+              // the server applied the change: apply it again. A copy already completed
+              // keeps its stored result.
+              const s = vget(v)
+              const done = new Set(
+                action === 'complete'
+                  ? [...s.items, ...s.pending].filter((i) => i.result !== null).map((i) => i.id)
+                  : []
+              )
+              const again = new Set(res.change.ids.filter((id) => !done.has(id)))
+              changeView(v, action, again, held, now, detail)
+            }
+          }
+        },
+        rollback(originals, whole) {
+          if (whole) {
+            for (const v of all) {
+              const b = before.get(v)!
+              vpatch(v, { items: b.items, pending: b.pending })
+            }
+            return
+          }
+          for (const v of all) {
+            // A reload since the action already shows the server's truth.
+            if (v.seq !== startSeq.get(v)) continue
+            const b = before.get(v)!
+            const s = vget(v)
+            let items = s.items
+            let pending = s.pending
+            for (const original of originals) {
+              if (v.tombstones.has(original.id)) continue
+              // Lists that never had the item are left alone (no re-render).
+              if (b.items.some((i) => i.id === original.id)) {
+                if (!items.includes(original)) items = restoreItem(items, original)
+              } else if (b.pending.some((i) => i.id === original.id)) {
+                if (!pending.includes(original)) pending = restoreItem(pending, original)
+              } else if (items.some((i) => i.id === original.id)) {
+                // It entered this list with the action: it leaves with it.
+                items = items.filter((i) => i.id !== original.id)
+              } else if (pending.some((i) => i.id === original.id)) {
+                pending = pending.filter((i) => i.id !== original.id)
+              }
+            }
+            if (items !== s.items || pending !== s.pending) vpatch(v, { items, pending })
+          }
+        },
+      }
+    },
+    place(item, drop) {
+      for (const v of liveViews()) {
+        if (drop !== undefined) v.tombstones.add(drop)
+        placeItem(v, item, drop)
+      }
+    },
+    drop(id, { tombstone }) {
+      let had = false
+      for (const v of views.values()) {
+        if (tombstone) v.tombstones.add(id)
+        const s = vget(v)
+        if (s.items.some((i) => i.id === id) || s.pending.some((i) => i.id === id)) {
+          had = true
+          vpatch(v, {
+            items: s.items.filter((i) => i.id !== id),
+            pending: s.pending.filter((i) => i.id !== id),
+          })
+        }
+      }
+      return had
+    },
+    mute(group, muted) {
+      for (const v of liveViews()) muteView(v, group, muted)
+    },
+    async arrived(id, opts) {
+      const msg: RealtimeMessage = { event: 'arrived', id, counts: get().counts }
+      const known = collectKnown()
+      const work: Array<Promise<void>> = []
+      for (const v of liveViews()) {
+        if (v.buffered !== null) hold(v, { msg, known })
+        else work.push(arrivedInView(v, id, undefined, opts))
+      }
+      await Promise.all(work)
+    },
+    async refetchLoaded(ids) {
+      await Promise.all(
+        liveViews()
+          .filter((v) => vget(v).loaded)
+          .map((v) => refetch(v, ids))
+      )
+    },
+    reloadLoaded,
+    announcementEnds() {
+      let target: number | null = null
+      for (const v of views.values()) {
+        const s = vget(v)
+        for (const item of [...s.items, ...s.pending]) {
+          if (isAnnouncement(item)) target = earliest(target, parseTime(item.expiresAt))
+        }
+      }
+      return target
+    },
+    dropEnded(now) {
+      const ended = (item: InboxItem) => {
+        if (!isAnnouncement(item)) return false
+        const end = parseTime(item.expiresAt)
+        return end !== null && end <= now
+      }
+      const ids: string[] = []
+      for (const v of views.values()) {
+        const s = vget(v)
+        if (s.items.some(ended) || s.pending.some(ended)) {
+          for (const item of [...s.items, ...s.pending]) if (ended(item)) ids.push(item.id)
+          vpatch(v, {
+            items: s.items.filter((i) => !ended(i)),
+            pending: s.pending.filter((i) => !ended(i)),
+          })
+        }
+      }
+      return ids
+    },
+  }
+
   // ---- what the item and the lists hook into the counts -------------------
 
   onReset(() => {
@@ -2909,7 +2980,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // shows has that text already.
       const result: InboxResult = {
         action,
-        message: findListed(id)?.actions[action]?.result ?? null,
+        message: lists.find(id)?.actions[action]?.result ?? null,
         completedAt: new Date().toISOString(),
       }
       return act(
@@ -2930,7 +3001,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     async unsnooze(id) {
       if (destroyed()) return
       // A copy the lists show without a snooze is in the inbox already.
-      const listed = findListed(id)
+      const listed = lists.find(id)
       if (listed !== undefined && listed.snoozedUntil === null) return
       await optimistic('unsnooze', byId(id), () => http.act(id, 'unsnooze'), { ids: [id] })
     },
@@ -2991,7 +3062,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     open(item, event) {
       if (destroyed() || event?.defaultPrevented) return
       // The copy a list shows may be newer than the one the caller holds.
-      const current = collectKnown().get(item.id) ?? item
+      const current = lists.known().get(item.id) ?? item
       if (current.readAt === null) void api.read(item.id)
       // Only a url the rule accepts was rendered as a link and may be visited; any
       // other is no link at all.

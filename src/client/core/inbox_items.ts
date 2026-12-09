@@ -1,5 +1,13 @@
-import type { ActionData, InboxCounts, InboxItem, InboxResult } from '../../wire.js'
+import type {
+  ActionData,
+  ChangeResponse,
+  InboxCounts,
+  InboxItem,
+  InboxResult,
+  RealtimeMessage,
+} from '../../wire.js'
 import { isSafeUrl } from '../../url_rule.js'
+import type { ChangeDetail, IdAction } from './inbox_reducers.js'
 import type { InboxApi } from './inbox_store.js'
 import type { ActionClick } from './toast_store.js'
 
@@ -157,6 +165,77 @@ export interface Pending {
   steps: Step[]
   /** How many steps were dropped from the head so far. */
   dropped: number
+}
+
+/** An own change of some items, as the lists take it before the server answers. */
+export interface OptimisticChange {
+  action: Exclude<IdAction, 'retract' | 'update'>
+  ids: Set<string>
+  /** Every listed item by id, as the lists showed it before the change. */
+  known: Map<string, InboxItem>
+  now: string
+  detail: ChangeDetail
+}
+
+/** What the lists keep of one own change until its answer. */
+export interface ListChangeHandle {
+  /** What the lists show now is the change applied (`untouched` compares with it). */
+  mark(): void
+  /** Whether nothing else changed the lists since `mark`. */
+  untouched(): boolean
+  /** Whether one of these items was deleted from a list meanwhile. */
+  deletedMeanwhile(originals: InboxItem[]): boolean
+  /** The server took it: a list read meanwhile takes it again. */
+  confirm(res: ChangeResponse, msg: RealtimeMessage, known: Map<string, InboxItem>): void
+  /** The server refused it: the whole lists come back, or (`whole: false`) only these items. */
+  rollback(originals: InboxItem[], whole: boolean): void
+}
+
+/**
+ * The lists, as the item reaches them. Without one attached nothing is listed: an
+ * action still goes to the server, but no count moves before its answer.
+ */
+export interface ListParticipant {
+  /** Every listed item (held ones too), by id, as the lists show it now. */
+  known(): Map<string, InboxItem>
+  /** The first copy of an item a list shows or holds. */
+  find(id: string): InboxItem | undefined
+  apply(change: OptimisticChange): ListChangeHandle
+  /** Puts the server's copy where it belongs in every list; `drop` leaves with it. */
+  place(item: InboxItem, drop?: string): void
+  /** Takes an item out of every list; `tombstone` keeps it out. Whether any had it. */
+  drop(id: string, opts: { tombstone: boolean }): boolean
+  mute(group: string, muted: boolean): void
+  /** An arrival told outside a message (an announcement): the lists place it. */
+  arrived(id: string, opts: { archivable?: boolean }): Promise<void>
+  /** Fetches these items again in every loaded list. */
+  refetchLoaded(ids: string[]): Promise<void>
+  reloadLoaded(markTail: boolean): Array<Promise<void>>
+  /** When the next listed announcement ends (server time), `null` for none. */
+  announcementEnds(): number | null
+  /** Takes the listed announcements ended by `now` out; returns their ids. */
+  dropEnded(now: number): string[]
+}
+
+/** The lists of a store with none: nothing listed, nothing to change. */
+export const noList: ListParticipant = {
+  known: () => new Map(),
+  find: () => undefined,
+  apply: () => ({
+    mark() {},
+    untouched: () => true,
+    deletedMeanwhile: () => false,
+    confirm() {},
+    rollback() {},
+  }),
+  place() {},
+  drop: () => false,
+  mute() {},
+  arrived: () => Promise.resolve(),
+  refetchLoaded: () => Promise.resolve(),
+  reloadLoaded: () => [],
+  announcementEnds: () => null,
+  dropEnded: () => [],
 }
 
 interface InboxStats {
