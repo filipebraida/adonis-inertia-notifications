@@ -1,24 +1,19 @@
 import type {
   AnnouncementMessage,
-  ChangeResponse,
   InboxCounts,
   InboxItem,
   InboxMuteEntry,
-  InboxResult,
   ItemResponse,
   RealtimeMessage,
 } from '../../wire.js'
-import { runAction } from './actions.js'
 import {
   InboxAbortedError,
-  InboxTimeoutError,
   type BatchRouteAction,
   type InboxHttp,
   type InboxHttpError,
 } from './http.js'
 import type { PageSource } from './inertia.js'
 import {
-  adjustCounts,
   applyMute,
   applyToList,
   entersView,
@@ -35,11 +30,9 @@ import {
   type InboxFilter,
 } from './inbox_reducers.js'
 import { createStore, type ExternalStore } from './store.js'
-import { isModifiedClick } from './toast_store.js'
 import {
   HIDDEN_SPREAD_MS,
   MAX_TIMER_MS,
-  SECOND_REREAD_MS,
   WAKE_RETRY_MAX_MS,
   WAKE_RETRY_MS,
   STUCK_WAKES,
@@ -57,21 +50,15 @@ import {
   type InboxSharedState,
 } from './inbox_counts.js'
 import {
-  REREAD_MAX,
   act,
   aliasItems,
-  appliedTo,
   createInboxItems,
-  failedIds,
+  isAnnouncement,
   isItem,
   isNotFound,
-  itemHref,
-  linkTo,
-  pendingSetters,
   snoozeTime,
+  type InboxItemsApi,
   type ListParticipant,
-  type OpenClick,
-  type Truth,
 } from './inbox_items.js'
 import {
   BATCH_SIZE,
@@ -135,41 +122,13 @@ export {
 export type InboxState = InboxSharedState & InboxViewState
 
 /** The whole inbox: the counts, the single-item actions and the lists. */
-export interface InboxApi extends InboxCountsApi {
+export interface InboxApi extends InboxCountsApi, InboxItemsApi {
   /**
    * The view of that name, created on first use. A non-default view is released on
    * the microtask after its last subscriber leaves; call `view(name)` again to get a
    * live one.
    */
   view(name?: string): InboxView
-  read(id: string): Promise<void>
-  unread(id: string): Promise<void>
-  archive(id: string): Promise<void>
-  unarchive(id: string): Promise<void>
-  remove(id: string): Promise<void>
-  /**
-   * Completes an item with the result of its action at `action`: the row
-   * shows that action's `result` at once. The server answers 422 (an
-   * `actionError`, rolled back) when that action declares no result.
-   */
-  complete(id: string, action: number): Promise<void>
-  /**
-   * Snoozes an item until `until`: it leaves the lists and counts at once and comes
-   * back on top as new at that time. A failure rolls back. Rejects without a request
-   * with a `TypeError` for an invalid date and a `RangeError` for a past one. An
-   * archived item is left alone.
-   */
-  snooze(id: string, until: Date): Promise<void>
-  /** Ends an item's snooze now: it goes back to the inbox lists and counts. */
-  unsnooze(id: string): Promise<void>
-  /**
-   * Mutes the item's thread (`item.group`): every loaded item of the group shows
-   * `muted` at once; no count moves. Does nothing for an item without a group, or
-   * already in that state.
-   */
-  mute(item: InboxItem): Promise<void>
-  /** Unmutes the thread of the item, as `mute` does. */
-  unmute(item: InboxItem): Promise<void>
   /**
    * The user's muted threads (`GET /mutes`), newest first, at most 500. Rejects when
    * they cannot be read.
@@ -199,11 +158,6 @@ export interface InboxApi extends InboxCountsApi {
    * ids the server took.
    */
   batch(action: InboxBatchAction, ids: string[], opts?: { until?: Date }): Promise<string[]>
-  /**
-   * Marks the item read and visits its url like an action (`runAction`). A click
-   * with a modifier key is left to the browser; a prevented one does nothing.
-   */
-  open(item: InboxItem, event?: OpenClick): void
   /**
    * Called once per arrival received in real time, with the item (fetched once,
    * shared by every view). Not for edits, quiet arrivals, items a page or `loadMore`
@@ -235,15 +189,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const countsPart = createInboxCounts(http, options)
   const {
     get,
-    patch,
     setCounts,
     takeCounts,
     takeAnswerCounts,
     refreshLists,
     clock,
-    sleep,
-    emit,
-    ownWrite,
     rearm,
     onReset,
     onHydrate,
@@ -264,36 +214,30 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   const { serverNow } = countsPart.api
   const itemsPart = createInboxItems(countsPart, http, options)
   const {
-    fetchItem,
-    fetchToPlace,
+    runOptimistic,
+    setGroupMute,
+    groupUnmuted,
     startPageRead,
     endPageRead,
+    isCached,
+    fetchItem,
+    fetchToPlace,
     muteSeq,
     withMutes,
     deleting,
-    notifyEnded,
-    unannounce,
-    announcing,
-    cacheItem,
-    ledger,
+    wasNotFound,
+    isReplaced,
   } = itemsPart.internal
   const {
-    itemCache,
-    notFound,
-    replaced,
-    tracked,
-    groupMutes,
-    nextMuteSeq,
-    notifySnoozed,
-    recordMute,
-    prune,
-    logStep,
-    forget,
-    supersede,
-    freshChange,
-    dropEverywhere,
+    announcing,
+    cacheItem,
+    uncache,
+    forgetNotFound,
     dropAnnouncement,
-  } = ledger
+    notifyEnded,
+    unannounce,
+    supersede,
+  } = itemsPart.internal.arrivals
   const arrivalListeners = new Set<(item: InboxItem) => void>()
   const views = new Map<string, ViewCtl>()
 
@@ -938,7 +882,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // The new row could not be fetched (no answer, a 5xx): nothing else would
       // bring it, so the view reloads once. Not when it is gone (404) or moved
       // again.
-      const failed = held && !item && !notFound.has(id) && !replaced.has(id)
+      const failed = held && !item && !wasNotFound(id) && !isReplaced(id)
       const reloading = failed && mine === v.seq && epoch() === startEpoch && !destroyed()
       // A held list keeps the old row, superseded: the reload puts the new one
       // behind the pill.
@@ -1030,8 +974,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // the badge would keep counting what left.
   let countsRetryTimer: unknown = null
   let countsRetryStreak = 0
-
-  const isAnnouncement = (item: InboxItem) => item.announcement === true
 
   /** Starts the wait of the announcement messages, unless one runs. */
   function awaitAnnouncements(): Promise<void> {
@@ -1152,7 +1094,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           ? null
           : normalizeItem(res.item),
       () => {
-        if (itemCache.get(id) === fetched) itemCache.delete(id)
+        uncache(id, fetched)
         return null
       }
     )
@@ -1173,13 +1115,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     }
     if (epoch() !== startEpoch || destroyed()) return 'failed'
     if (!isItem(res?.item)) {
-      if (itemCache.get(id) === fetched) itemCache.delete(id)
+      uncache(id, fetched)
       return 'failed'
     }
     // A 404 an earlier reader got (the generic fetch tombstones it) is over: an edit
     // brought the person back into its audience.
-    if (notFound.has(id)) {
-      notFound.delete(id)
+    if (forgetNotFound(id)) {
       for (const v of views.values()) v.tombstones.delete(id)
     }
     // An answer without counts (a hand-written route) places the item only.
@@ -1319,467 +1260,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     armExpiry()
   }
 
-  // ---- actions ----------------------------------------------------------
-
-  /**
-   * Applies a change to every view, then asks the server. On success the server
-   * counts win. On failure, when nothing else touched any list or the counts
-   * meanwhile, the previous lists and counts come back; otherwise only this action's
-   * items are put back and the counts are fetched again, since undoing a delta over
-   * another change could drift. Either way, an item something else touched while the
-   * action was open is fetched again: the row put back predates all of it.
-   *
-   * A timeout (outcome unknown) first reads the items again with the optimistic
-   * state still on screen; a "not applied" answer is read once more a few seconds
-   * later (the slow request may still commit), and only then does the action settle
-   * or roll back.
-   *
-   * `opts.ids` names the items when the caller knows them, so the action also
-   * reaches a copy no list shows yet.
-   */
-  async function optimistic(
-    action: Exclude<IdAction, 'retract' | 'update'>,
-    match: (item: InboxItem) => boolean,
-    call: () => Promise<ChangeResponse>,
-    opts: { result?: InboxResult; until?: string; counts?: InboxCounts; ids?: string[] } = {}
-  ): Promise<boolean> {
-    // The items the caller named are in flight until it settles (see
-    // `pendingChanges`).
-    const marked = destroyed() || action === 'seen' || opts.ids === undefined ? [] : opts.ids
-    beginChange(marked, action)
-    try {
-      return await applyOptimistic(action, match, call, opts)
-    } finally {
-      endChange(marked)
-    }
-  }
-
-  // How many changes are in flight per item, behind `pendingChanges`.
-  const inFlight = new Map<string, number>()
-
-  function beginChange(ids: readonly string[], action: string) {
-    if (ids.length === 0) return
-    const next = { ...get().pendingChanges }
-    for (const id of ids) {
-      inFlight.set(id, (inFlight.get(id) ?? 0) + 1)
-      next[id] = action
-    }
-    patch({ pendingChanges: next })
-  }
-
-  function endChange(ids: readonly string[]) {
-    if (ids.length === 0) return
-    const next = { ...get().pendingChanges }
-    for (const id of ids) {
-      const left = (inFlight.get(id) ?? 1) - 1
-      if (left > 0) {
-        inFlight.set(id, left)
-        continue
-      }
-      inFlight.delete(id)
-      delete next[id]
-    }
-    patch({ pendingChanges: next })
-  }
-
-  async function applyOptimistic(
-    action: Exclude<IdAction, 'retract' | 'update'>,
-    match: (item: InboxItem) => boolean,
-    call: () => Promise<ChangeResponse>,
-    opts: { result?: InboxResult; until?: string; counts?: InboxCounts; ids?: string[] } = {}
-  ): Promise<boolean> {
-    if (destroyed()) return false
-    // An item that moved to the top under a new id is gone under its old one: the
-    // server would only answer 404.
-    if (opts.ids !== undefined && opts.ids.length > 0 && opts.ids.every((id) => replaced.has(id))) {
-      return false
-    }
-    const startEpoch = epoch()
-    const beforeCounts = get().counts
-    const known = lists.known()
-    const originals = [...known.values()].filter(match)
-    const ids = new Set(originals.map((i) => i.id))
-    const now = new Date().toISOString()
-    const detail: ChangeDetail = { result: opts.result, until: opts.until }
-    // A "seen" report is automatic, nobody asked for it: its failure rolls back
-    // silently (no `actionError`), leaves the user's own last failure on screen, and
-    // the next report tries again.
-    const silent = action === 'seen'
-    if (action === 'delete') unannounce(ids)
-    // Open until the answer: a copy fetched meanwhile takes these steps.
-    const steps = logStep(
-      opts.ids ?? ids,
-      { action, now, result: opts.result, until: opts.until },
-      true
-    )
-    const close = (failed: boolean) => {
-      for (const [id, step] of steps) {
-        step.open = false
-        step.cancelled = failed
-        prune(id)
-      }
-    }
-
-    const listed = lists.apply({ action, ids, known, now, detail })
-    patch({
-      counts: opts.counts ?? adjustCounts(beforeCounts, originals, action, now, detail),
-      actionError: silent ? get().actionError : null,
-    })
-    // Out of the inbox at once: its arrival toast goes too.
-    if (action === 'snooze') notifySnoozed([...(opts.ids ?? ids)])
-    rearm()
-    listed.mark()
-    const appliedCounts = get().counts
-
-    try {
-      const res = await ownWrite(call)
-      close(false)
-      if (epoch() !== startEpoch) return true
-      if (action === 'delete') unannounce(res.change.ids)
-      // The answer makes the cached copies stale.
-      forget(res.change.ids)
-      // The last change of these ids: an older message from elsewhere that lands
-      // after it is not applied (see `changedAt`).
-      freshChange({ event: 'changed', change: res.change, counts: res.counts })
-      const msg: RealtimeMessage = { event: 'changed', change: res.change, counts: res.counts }
-      // Last writer wins: with overlapping actions each answer's counts replace the
-      // previous ones.
-      takeAnswerCounts(res.counts)
-      listed.confirm(res, msg, known)
-      emit(msg)
-      return true
-    } catch (error) {
-      // No answer in time: the server may have applied it anyway, and nothing else
-      // would say so (the late answer is dropped, and this tab's own realtime echo
-      // is skipped by its uid). The truth is read again before anything is put back,
-      // with the optimistic state and open steps kept, so the row does not flicker.
-      // Not for a `seen` report: the tracker reports again what the server did not
-      // take.
-      const unknown = error instanceof InboxTimeoutError && !silent
-      let truth: Truth | null = null
-      if (
-        unknown &&
-        steps.size > 0 &&
-        steps.size <= REREAD_MAX &&
-        ![...steps.keys()].every((id) => replaced.has(id))
-      ) {
-        const stepIds = [...steps.keys()]
-        truth = await readTruth(stepIds, action, startEpoch)
-        // The server answered "not applied": the slow request may still be
-        // on its way to being committed. One more read, a little later.
-        if (truth !== null && !truth.applied && !truth.failed) {
-          await sleep(SECOND_REREAD_MS, startEpoch)
-          truth = epoch() === startEpoch ? await readTruth(stepIds, action, startEpoch) : null
-        }
-        if (epoch() !== startEpoch || destroyed()) {
-          close(true)
-          return false
-        }
-        if (truth?.applied) {
-          close(false)
-          await settleTruth(truth, startEpoch)
-          return true
-        }
-      }
-      // Every item of the action moved to the top under a new id meanwhile: the old
-      // ids are gone and the failure says only that. It ends as a change to an item
-      // that no longer exists.
-      if (steps.size > 0 && [...steps.keys()].every((id) => replaced.has(id))) {
-        close(true)
-        if (epoch() !== startEpoch) return false
-        // No newer counts came since the guess: the server's word replaces it.
-        if (get().counts === appliedCounts) {
-          try {
-            const fresh = await http.counts()
-            if (epoch() === startEpoch) takeAnswerCounts(fresh.counts)
-          } catch {
-            // Counts stay as they are until the next server answer.
-          }
-        }
-        return false
-      }
-      // A 404 on announcements: the server may no longer show them to this person
-      // (withdrawn, out of the audience, category off), which nothing told this tab.
-      // Each is read again: if gone everywhere, they leave the lists quietly and the
-      // counts are read. One the server still shows refused the action itself: the
-      // error stands.
-      if (
-        !unknown &&
-        typeof error === 'object' &&
-        error !== null &&
-        isNotFound(error) &&
-        steps.size > 0 &&
-        [...steps.keys()].every((id) => originals.some((o) => o.id === id && isAnnouncement(o)))
-      ) {
-        const asked = [...steps.keys()]
-        supersede(asked)
-        const copies = await Promise.all(asked.map((id) => fetchItem(id)))
-        if (
-          epoch() === startEpoch &&
-          !destroyed() &&
-          asked.every((id, i) => copies[i] === null && notFound.has(id))
-        ) {
-          close(true)
-          for (const id of asked) dropAnnouncement(id)
-          try {
-            const fresh = await http.counts()
-            if (epoch() === startEpoch) takeAnswerCounts(fresh.counts)
-          } catch {
-            // Counts stay as they are until the next server answer.
-          }
-          rearm()
-          // Nothing is left to try again (the seen tracker, a batch).
-          return true
-        }
-      }
-      // No copy takes the failed steps from here on. An item something else touched
-      // meanwhile (a copy placed with the failed step on top, or a later change) is
-      // not restored correctly by the old row, so it is fetched again below.
-      const crossed = [...steps]
-        .filter(([id, step]) => {
-          const log = tracked.get(id)?.steps
-          return step.shown || log?.[log.length - 1] !== step
-        })
-        .map(([id]) => id)
-      close(true)
-      if (epoch() !== startEpoch) return false
-      supersede(crossed)
-      const again = () => lists.refetchLoaded(crossed)
-      // An item deleted elsewhere meanwhile is gone for good, even if the lists and
-      // counts look untouched.
-      const deleted = listed.deletedMeanwhile(originals)
-      const untouched = get().counts === appliedCounts && listed.untouched()
-      const failure = toError(error)
-      // Which items it was about, should they turn out to have moved (`retire`).
-      failedIds.set(failure, [...steps.keys()])
-      const reported = silent ? {} : { actionError: failure }
-      // An unknown outcome the reads found not applied: once rolled back, the
-      // server's copies they brought are placed (see `settleUnknown`); with more
-      // items than a page, the lists reload.
-      if (!deleted && untouched) {
-        listed.rollback(originals, true)
-        patch({ counts: beforeCounts, ...reported })
-        rearm()
-        if (unknown) return settleUnknown(truth, again, startEpoch)
-        await again()
-        return false
-      }
-      listed.rollback(originals, false)
-      if (!silent) patch(reported)
-      rearm()
-      if (unknown) return settleUnknown(truth, again, startEpoch)
-      const refetched = again()
-      try {
-        const fresh = await http.counts()
-        if (epoch() === startEpoch) takeAnswerCounts(fresh.counts)
-      } catch {
-        // Counts stay as they are until the next server answer.
-      }
-      await refetched
-      return false
-    }
-  }
-
-  /**
-   * Reads the items of an action whose outcome is unknown again, straight from the
-   * server (no local step on top), and tells whether they all show it applied.
-   * `failed`: some item could not be read. `null` when the inbox changed meanwhile.
-   */
-  async function readTruth(
-    ids: string[],
-    action: Exclude<IdAction, 'retract' | 'update'>,
-    startEpoch: number
-  ): Promise<Truth | null> {
-    supersede(ids)
-    const counts = http.counts().then(
-      (res) => res.counts,
-      () => null
-    )
-    const copies = new Map<string, InboxItem | null>()
-    let failed = false
-    let applied = ids.length > 0
-    await Promise.all(
-      ids.map(async (id) => {
-        const item = await fetchItem(id)
-        if (item) {
-          copies.set(id, item)
-          if (!appliedTo(item, action)) applied = false
-        } else if (notFound.has(id)) {
-          // Gone on the server (deleted there, by this very action or not).
-          copies.set(id, null)
-          if (action !== 'delete') applied = false
-        } else {
-          failed = true
-          applied = false
-        }
-      })
-    )
-    if (destroyed() || epoch() !== startEpoch) return null
-    return { copies, applied, failed, counts }
-  }
-
-  /**
-   * Puts the server's copies a re-read brought into every list (steps taken since
-   * are replayed on top), takes out the items the server no longer has, and takes
-   * the counts read with them.
-   */
-  async function settleTruth(truth: Truth, startEpoch: number) {
-    const counting = truth.counts.then((counts) => {
-      if (counts !== null && epoch() === startEpoch) takeAnswerCounts(counts)
-    })
-    await Promise.all(
-      [...truth.copies].map(async ([id, copy]) => {
-        if (copy === null) {
-          dropEverywhere(id)
-          return
-        }
-        const item = await fetchToPlace(id)
-        if (!item || destroyed() || epoch() !== startEpoch) return
-        lists.place(item)
-      })
-    )
-    await counting
-    rearm()
-  }
-
-  /**
-   * After an action of unknown outcome was rolled back: the server's copies the
-   * reads brought are placed and the counts are read. With more items than a page,
-   * the lists reload instead, and items a copy placed with the failed step on top
-   * are fetched again. `actionError` stays.
-   */
-  async function settleUnknown(
-    truth: Truth | null,
-    again: () => Promise<unknown>,
-    startEpoch: number
-  ): Promise<boolean> {
-    if (truth !== null) {
-      await Promise.all([settleTruth(truth, startEpoch), again()])
-      return false
-    }
-    const counting = http.counts().then(
-      (res) => {
-        if (epoch() === startEpoch) takeAnswerCounts(res.counts)
-      },
-      () => {}
-    )
-    await Promise.all([counting, ...lists.reloadLoaded(!realtimeLive())])
-    // After the reloads: one landing would drop a copy placed before it.
-    await again()
-    rearm()
-    return false
-  }
-
-  const byId = (id: string) => (item: InboxItem) => item.id === id
-
-  /**
-   * Mutes (or unmutes) the thread of an item: by group, in every list at once, with
-   * no count moving; a failure puts the group back. The group's record (see
-   * `groupMutes`) keeps a copy fetched around it from undoing it.
-   */
-  async function muteGroup(item: InboxItem, muted: boolean) {
-    if (destroyed() || item.group === null || replaced.has(item.id)) return
-    // The copy a list shows may be newer than the caller's.
-    const current = lists.find(item.id) ?? item
-    if (current.muted === muted) return
-    beginChange([item.id], muted ? 'mute' : 'unmute')
-    try {
-      await setGroupMute(
-        item.group,
-        muted,
-        () => http.act(item.id, muted ? 'mute' : 'unmute'),
-        (startEpoch) => muteApplied(item.id, muted, startEpoch)
-      )
-    } finally {
-      endChange([item.id])
-    }
-  }
-
-  /**
-   * Mutes or unmutes a group in every list at once, then asks the server (`call`). A
-   * timeout asks `applied` whether the server took it anyway; a failure otherwise
-   * puts the group back and sets `actionError`.
-   */
-  async function setGroupMute(
-    group: string,
-    muted: boolean,
-    call: () => Promise<ChangeResponse>,
-    applied: (startEpoch: number) => Promise<boolean>
-  ) {
-    const startEpoch = epoch()
-    const entry = recordMute(group, muted, true)
-    // Copies read from now on are the server's word.
-    const settle = () => {
-      if (entry.open) {
-        entry.open = false
-        entry.closedAt = nextMuteSeq()
-      }
-    }
-    lists.mute(group, muted)
-    patch({ actionError: null })
-    try {
-      const res = await ownWrite(call)
-      if (epoch() !== startEpoch) return
-      settle()
-      takeAnswerCounts(res.counts)
-      emit({ event: 'changed', change: res.change, counts: res.counts })
-    } catch (error) {
-      if (epoch() !== startEpoch) return
-      // No answer in time: the server may have muted anyway, and this tab gets no
-      // echo of its own change. It is read again, and the error stays only if it was
-      // not applied.
-      if (error instanceof InboxTimeoutError && (await applied(startEpoch))) {
-        if (epoch() !== startEpoch || destroyed()) return
-        settle()
-        // Saved after all: the other tabs hear of it with the newest counts this tab
-        // holds.
-        const action = muted ? 'mute' : 'unmute'
-        emit({ event: 'changed', change: { action, ids: [], group }, counts: get().counts })
-        return
-      }
-      if (epoch() !== startEpoch || destroyed()) return
-      // No copy takes it from here on. A later mute or unmute of the group decides
-      // what the lists show; otherwise they go back.
-      if (groupMutes.get(group) === entry) {
-        groupMutes.delete(group)
-        lists.mute(group, !muted)
-      }
-      patch({ actionError: toError(error) })
-    }
-  }
-
-  /**
-   * Whether a timed-out `unmuteGroup` was applied: the group is off the
-   * server's list. The counts read with it are an answer like any other.
-   */
-  async function groupUnmuted(group: string, startEpoch: number): Promise<boolean> {
-    try {
-      const res = await http.mutes()
-      if (epoch() !== startEpoch || destroyed()) return false
-      takeAnswerCounts(res.counts)
-      return !res.mutes.some((m) => m.group === group)
-    } catch {
-      return false
-    }
-  }
-
-  /**
-   * Whether the server shows the thread of `id` in the state a timed-out mute asked
-   * for: its copy read again (nothing local on top), twice at most. `false` when it
-   * cannot be read.
-   */
-  async function muteApplied(id: string, muted: boolean, startEpoch: number): Promise<boolean> {
-    for (let read = 0; read < 2; read++) {
-      if (read > 0) await sleep(SECOND_REREAD_MS, startEpoch)
-      if (destroyed() || epoch() !== startEpoch) return false
-      supersede([id])
-      const copy = await fetchItem(id)
-      if (copy === null) return false
-      if (copy.muted === muted) return true
-    }
-    return false
-  }
-
   function markAll(
     kind: 'read' | 'seen' | 'archive',
     scope: MarkAllScope & { onlyRead?: boolean } = {}
@@ -1844,7 +1324,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (tab !== null) body.tab = tab
     if (onlyRead) body.onlyRead = true
     const at = new Date()
-    return optimistic(
+    return runOptimistic(
       kind,
       (i) =>
         // Like the server, a bulk change leaves snoozed items alone.
@@ -1975,7 +1455,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (typeof mark !== 'string' || !announcementsOn()) return false
     if (get().announcementChannels.length > 0) return false
     if (toldLatest !== undefined && mark <= toldLatest) return false
-    if (itemCache.has(mark)) return false
+    if (isCached(mark)) return false
     const now = serverNow()
     for (const [id, known] of collectKnown()) {
       if (id < mark || known.archivedAt !== null) continue
@@ -2562,49 +2042,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   const api: InboxApi = {
     ...countsPart.api,
+    ...itemsPart.api,
     view,
 
-    read: (id) => act(optimistic('read', byId(id), () => http.act(id, 'read'), { ids: [id] })),
-    unread: (id) =>
-      act(optimistic('unread', byId(id), () => http.act(id, 'unread'), { ids: [id] })),
-    archive: (id) =>
-      act(optimistic('archive', byId(id), () => http.act(id, 'archive'), { ids: [id] })),
-    unarchive: (id) =>
-      act(optimistic('unarchive', byId(id), () => http.act(id, 'unarchive'), { ids: [id] })),
-    remove: (id) =>
-      act(optimistic('delete', byId(id), () => http.act(id, 'delete'), { ids: [id] })),
-    complete(id, action) {
-      // The server reads the message from the action's `result`; the copy a list
-      // shows has that text already.
-      const result: InboxResult = {
-        action,
-        message: lists.find(id)?.actions[action]?.result ?? null,
-        completedAt: new Date().toISOString(),
-      }
-      return act(
-        optimistic('complete', byId(id), () => http.act(id, 'complete', { action }), {
-          result,
-          ids: [id],
-        })
-      )
-    },
-    async snooze(id, until) {
-      const time = snoozeTime(until, clock.now())
-      if (destroyed()) return
-      await optimistic('snooze', byId(id), () => http.act(id, 'snooze', { until: time }), {
-        until: time,
-        ids: [id],
-      })
-    },
-    async unsnooze(id) {
-      if (destroyed()) return
-      // A copy the lists show without a snooze is in the inbox already.
-      const listed = lists.find(id)
-      if (listed !== undefined && listed.snoozedUntil === null) return
-      await optimistic('unsnooze', byId(id), () => http.act(id, 'unsnooze'), { ids: [id] })
-    },
-    mute: (item) => muteGroup(item, true),
-    unmute: (item) => muteGroup(item, false),
     async mutes() {
       // Abandoned (a destroyed store, another inbox meanwhile): rejected, never
       // `[]`, which a screen would show as "no muted threads".
@@ -2641,7 +2081,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const applied = await Promise.all(
         chunks.map((chunk) => {
           const set = new Set(chunk)
-          return optimistic(
+          return runOptimistic(
             action,
             (i) => set.has(i.id),
             () =>
@@ -2655,21 +2095,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // The ids of the requests the server took (a timed-out one whose re-read shows
       // it applied counts), so the seen tracker knows which to try again.
       return chunks.filter((_, i) => applied[i]).flat()
-    },
-
-    open(item, event) {
-      if (destroyed() || event?.defaultPrevented) return
-      // The copy a list shows may be newer than the one the caller holds.
-      const current = lists.known().get(item.id) ?? item
-      if (current.readAt === null) void api.read(item.id)
-      // Only a url the rule accepts was rendered as a link and may be visited; any
-      // other is no link at all.
-      const href = itemHref(item)
-      if (href === undefined) return
-      // A modified click opens the row's link the browser's way (new tab...).
-      if (event && isModifiedClick(event)) return
-      event?.preventDefault()
-      runAction(linkTo(href), options.bindings ?? null)
     },
 
     onArrival(listener) {
@@ -2716,18 +2141,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       waiting?.done.forEach((resolve) => resolve())
     }
     arrivalListeners.clear()
-  })
-  pendingSetters.set(api, (id, index) => {
-    if (destroyed()) return
-    const current = get().pendingActions
-    if (index === null) {
-      if (!(id in current)) return
-      const rest = { ...current }
-      delete rest[id]
-      patch({ pendingActions: rest })
-    } else if (current[id] !== index) {
-      patch({ pendingActions: { ...current, [id]: index } })
-    }
   })
   return api
 }
