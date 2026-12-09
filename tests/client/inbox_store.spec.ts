@@ -5,6 +5,9 @@ import { InboxHttp, InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import {
   createInboxApi,
+  fetchInboxItem,
+  inboxStats,
+  onInboxReset,
   serverViewState,
   setInboxRealtime,
   type InboxState,
@@ -2128,5 +2131,42 @@ test.group('Inbox store | a first page load: hydrated rows and the shared prop',
     await d.api.refresh({ list: false })
     await tick()
     assert.equal(d.reads(), 1)
+  })
+})
+
+test.group('Inbox store | reset', () => {
+  test('reset runs the list, then the item, then the counts, then public listeners', async ({
+    assert,
+  }) => {
+    // Counts stamped an hour ahead: until a reset, the server clock runs ahead of ours.
+    const ahead = Date.now() + 3_600_000
+    const d = await loaded({
+      [`get ${BASE}/${ID1}`]: ok({ item: item(ID1), counts: counts(3, 3) }),
+      [`get ${BASE}/counts`]: ok({ counts: counts(3, 3, ahead) }),
+    })
+    await fetchInboxItem(d.api, ID1)
+    await d.api.refresh({ list: false })
+    assert.equal(inboxStats(d.api).cached, 1)
+    assert.isAtLeast(d.api.serverNow(), ahead)
+
+    const seen: Array<{ cached: number; notFound: number; clock: number; rows: number }> = []
+    onInboxReset(d.api, () => {
+      seen.push({
+        cached: inboxStats(d.api).cached,
+        notFound: inboxStats(d.api).notFound,
+        clock: d.api.serverNow(),
+        rows: d.api.view().store.getSnapshot().items.length,
+      })
+    })
+    d.api.hydrate(null)
+
+    assert.lengthOf(seen, 1)
+    // The item cache and the counts' clock are the new inbox's by the time listeners run.
+    assert.equal(seen[0].cached, 0)
+    assert.equal(seen[0].notFound, 0)
+    assert.isBelow(seen[0].clock, ahead)
+    // The rows on screen are wiped by `hydrate` after the reset, not by it.
+    assert.equal(seen[0].rows, 3)
+    assert.deepEqual(d.api.view().store.getSnapshot().items, [])
   })
 })
