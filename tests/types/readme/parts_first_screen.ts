@@ -20,7 +20,15 @@ initNotifications({
     toasts(),
     counts(),
     item(),
-    realtime(transmitAdapter(new Transmit({ baseUrl: window.location.origin }))),
+    realtime(
+      transmitAdapter(
+        new Transmit({
+          baseUrl: window.location.origin,
+          // The default gives up after ~15 s: keep retrying through an outage.
+          maxReconnectAttempts: Number.POSITIVE_INFINITY,
+        })
+      )
+    ),
     arrivalToasts(),
     crossTab(),
   ],
