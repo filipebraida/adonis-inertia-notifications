@@ -1,5 +1,6 @@
 import type { InboxSharedProp } from '../../wire.js'
-import { serverSharedState, type InboxSharedState } from './inbox_counts.js'
+import type { InboxSharedState } from './inbox_counts.js'
+import { serverSharedState } from './shared_state.js'
 import { getNotificationsClient } from './active_client.js'
 
 /** What the server render and the browser's hydration both start from. */

@@ -87,18 +87,18 @@ export function useBindings(held: InertiaBindings | null): InertiaBindings {
 
 /**
  * Like `usePart`, for a component that can do without the part (the
- * preferences screen without push): a client that lacks it gets `inert()`
- * too, in the browser as on the server.
+ * preferences screen without push): a client that lacks it, and a server
+ * render, get `absent()`, which should build nothing.
  */
 export function useOptionalPart<K extends ClientPartName>(
   name: K,
   held: ClientParts[K] | null,
-  inert: () => ClientParts[K]
+  absent: () => ClientParts[K]
 ): ClientParts[K] {
   const client = getNotificationsClient()
   const own = client?.[FIELDS[name]] as ClientParts[K] | undefined
   if (own) return own
   if (held) return held
-  if (client || typeof window === 'undefined') return inert()
+  if (client || typeof window === 'undefined') return absent()
   throw new Error(MISSING_INIT)
 }

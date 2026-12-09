@@ -3,6 +3,8 @@
 // The twin of `react/notification_preferences.tsx` over the same core; slots replace the render
 // props.
 import { inertCounts } from '../core/inert/counts.js'
+import { pushOff } from '../core/push_off.js'
+import type { PushStore } from '../core/push_store.js'
 import {
   computed,
   defineComponent,
@@ -13,6 +15,7 @@ import {
   useId,
   watch,
   type PropType,
+  type Ref,
   type SlotsType,
   type VNode,
   type VNodeChild,
@@ -53,7 +56,7 @@ import { HoursEditor, useStandaloneHoursEditor } from './notification_hours_edit
 import { Icon } from './parts.js'
 import { useLabels, useLocale } from './provider.js'
 import { usePreferences } from './use_preferences.js'
-import { pushActions, usePushState } from './use_push.js'
+import { pushActions, usePushStateOf } from './push_state.js'
 import { useClient, whileActive } from './use_store.js'
 
 export interface NotificationPreferencesProps {
@@ -127,7 +130,7 @@ const LABEL_KEYS = { ...PREFERENCES_LABEL_KEYS, ...PUSH_LABEL_KEYS }
  * devices with a button that removes each. Nothing renders without push (app or browser), on the
  * server, or while hydrating.
  */
-const PushDeviceControl = defineComponent({
+export const PushDeviceControl = defineComponent({
   name: 'NotificationsPushDeviceControl',
   props: {
     labels: { type: Object as PropType<PushLabels>, default: undefined },
@@ -136,14 +139,17 @@ const PushDeviceControl = defineComponent({
       default: undefined,
     },
     locale: { type: String, default: undefined },
-    // Inside the preferences screen, which shows no control for a client without push.
-    optional: { type: Boolean, default: false },
+    /** The push store: the client's, or push off inside a preferences screen without it. */
+    store: { type: Object as PropType<Readonly<Ref<PushStore>>>, required: true },
+    /** The component the control is in, named when a part is missing. */
+    owner: { type: String, required: true },
   },
   setup(props) {
     const client = useClient()
-    const { state, store } = usePushState(client, 'PushDevices', props.optional)
+    const store = props.store
+    const state = usePushStateOf(store)
     // `push` requires `counts`, and so does `preferences`: either way the client has them.
-    const counts = client.part('counts', inertCounts, 'PushDevices')
+    const counts = client.part('counts', inertCounts, props.owner)
     const actions = pushActions(store)
     const view = computed(() => pushDeviceView(state.value, props.labels))
     const titleId = useId()
@@ -375,34 +381,6 @@ const PushDeviceControl = defineComponent({
 })
 
 /**
- * Web push on this device, on its own: what `<NotificationPreferences>` shows below its table, for
- * an app that wants it elsewhere. Renders nothing without push (no `push` in the shared prop, or
- * no browser support), on the server, or while hydrating. An app's class and attributes go on the
- * section.
- */
-export const PushDevices = defineComponent({
-  name: 'PushDevices',
-  props: {
-    labels: { type: Object as PropType<PushLabels>, default: undefined },
-    classes: {
-      type: Object as PropType<Pick<PreferencesClasses, 'push' | 'label' | 'description'>>,
-      default: undefined,
-    },
-    locale: { type: String, default: undefined },
-  },
-  setup(props) {
-    const labels = useLabels(() => props.labels, PUSH_LABEL_KEYS)
-    const locale = useLocale(() => props.locale)
-    return () =>
-      h(PushDeviceControl, {
-        labels: labels.value,
-        classes: props.classes ?? NO_CLASSES,
-        locale: locale.value,
-      })
-  },
-})
-
-/**
  * A table of the notification categories with a switch per channel, each saved as it changes (and
  * put back with an error toast when it cannot be), and the web push device section below it. With
  * preferences off, the device section alone; with both off, nothing. Slots `category`, `group`,
@@ -434,7 +412,9 @@ export const NotificationPreferences = defineComponent({
     onBeforeUnmount(() => (mounted = false))
     // Whether the device section shows: read here too, so the component
     // renders nothing at all when neither it nor the table does.
-    const { state: pushState } = usePushState(useClient(), 'NotificationPreferences', true)
+    // Without the push part, push reads as off: no control, no store built.
+    const pushStore = useClient().optionalPart('push', () => pushOff)
+    const pushState = usePushStateOf(pushStore)
     const state = computed(() => ({
       status: preferences.status.value,
       data: preferences.data.value,
@@ -451,7 +431,8 @@ export const NotificationPreferences = defineComponent({
           labels: labels.value,
           classes,
           locale: locale.value,
-          optional: true,
+          store: pushStore,
+          owner: 'NotificationPreferences',
         })
       if (view === null) {
         // Preferences off: the device section alone, while push is on.

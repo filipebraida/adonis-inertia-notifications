@@ -36,6 +36,34 @@ function PushState() {
   return null
 }
 
+/** The window and document listeners `fn` adds and leaves in place. */
+async function listenersLeftBy(fn: () => Promise<void>): Promise<string[]> {
+  const left: string[] = []
+  const targets = [window, document] as EventTarget[]
+  const add = targets.map((target) => target.addEventListener)
+  const remove = targets.map((target) => target.removeEventListener)
+  targets.forEach((target, index) => {
+    target.addEventListener = function (this: EventTarget, type: string, ...rest: unknown[]) {
+      left.push(type)
+      return (add[index] as (...args: unknown[]) => void).call(this, type, ...rest)
+    } as EventTarget['addEventListener']
+    target.removeEventListener = function (this: EventTarget, type: string, ...rest: unknown[]) {
+      const at = left.indexOf(type)
+      if (at !== -1) left.splice(at, 1)
+      return (remove[index] as (...args: unknown[]) => void).call(this, type, ...rest)
+    } as EventTarget['removeEventListener']
+  })
+  try {
+    await fn()
+  } finally {
+    targets.forEach((target, index) => {
+      target.addEventListener = add[index]
+      target.removeEventListener = remove[index]
+    })
+  }
+  return left
+}
+
 test.group('React components and the parts they read', (group) => {
   group.each.teardown(() => {
     cleanup()
@@ -69,10 +97,15 @@ test.group('React components and the parts they read', (group) => {
     bindings.respond(() => ok(digestTable({ notificationHours: null })))
     initNotifications(bindings, { parts: [counts(), preferences()] })
     await act(async () => bindings.emitPage({ inbox: prop({ preferences: true }) }))
-    const view = render(<NotificationPreferences />)
-    await act(async () => tick())
-    assert.isNotNull(view.container.querySelector('[data-inbox-preference-category="billing"]'))
-    assert.isNull(view.container.querySelector('[data-inbox-push-device]'))
+    const left = await listenersLeftBy(async () => {
+      const view = render(<NotificationPreferences />)
+      await act(async () => tick())
+      assert.isNotNull(view.container.querySelector('[data-inbox-preference-category="billing"]'))
+      assert.isNull(view.container.querySelector('[data-inbox-push-device]'))
+      view.unmount()
+    })
+    // No push store, and no inert counts behind one, left listening.
+    assert.deepEqual(left, [])
     assert.isTrue(bindings.requests.some((req) => req.url === `${BASE}/preferences`))
   })
 })

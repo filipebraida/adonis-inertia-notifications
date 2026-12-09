@@ -46,7 +46,8 @@ import { useClientPart } from './use_part.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon } from './parts.js'
 import { usePreferences } from './use_preferences.js'
-import { useOptionalPush, usePushFor, type UsePush } from './use_push.js'
+import { useOptionalPush } from './push_state.js'
+import type { UsePush } from './use_push.js'
 
 export interface NotificationPreferencesProps {
   /**
@@ -110,21 +111,24 @@ function useHydrated(): boolean {
  * Web push on this device, below the table: a button that turns it on or
  * off, and the user's other devices with a button that removes each.
  * Nothing while the app sends no pushes or the browser has no web push.
- * Its state shows after hydration.
+ * Its state shows after hydration. Internal: `PushDevices` shows it too.
  */
-function PushDeviceControl({
+export function PushDeviceControl({
+  owner,
   push,
   labels,
   classes,
   locale,
 }: {
+  /** The component the control is in, named when a part is missing. */
+  owner: string
   push: UsePush
   labels: (PreferencesLabels & PushLabels) | PushLabels | undefined
   classes: Pick<PreferencesClasses, 'push' | 'label' | 'description'>
   locale: string | undefined
 }) {
   // `push` requires `counts`, and so does `preferences`: either way the client has them.
-  const counts = useClientPart('counts', 'PushDevices', inertCounts)
+  const counts = useClientPart('counts', owner, inertCounts)
   const hydrated = useHydrated()
   const view = pushDeviceView(push, labels)
   const titleId = useId()
@@ -275,24 +279,6 @@ function PushDeviceControl({
 }
 
 /**
- * Web push on this device, on its own: what `<NotificationPreferences>`
- * shows below its table, for an app that wants it elsewhere. Renders
- * nothing while the app sends no pushes or the browser has no web push,
- * and nothing on the server or while hydrating.
- */
-export function PushDevices({ labels: labelsProp, classes, locale }: PushDevicesProps) {
-  const labels = useLabels(labelsProp, PUSH_LABEL_KEYS)
-  return (
-    <PushDeviceControl
-      push={usePushFor('PushDevices')}
-      labels={labels}
-      classes={classes ?? NO_CLASSES}
-      locale={useLocale(locale)}
-    />
-  )
-}
-
-/**
  * A table of the notification categories with a switch per channel, each
  * saved as the user changes it (and put back, with an error toast, if it
  * fails), and the web push device section below it. With preferences off,
@@ -335,7 +321,13 @@ export function NotificationPreferences({
     if (pushView === null) return null
     return (
       <div data-inbox-preferences="" className={cn(styles.preferencesClass, classes.preferences)}>
-        <PushDeviceControl push={push} labels={labels} classes={classes} locale={locale} />
+        <PushDeviceControl
+          owner="NotificationPreferences"
+          push={push}
+          labels={labels}
+          classes={classes}
+          locale={locale}
+        />
       </div>
     )
   }
@@ -442,7 +434,13 @@ export function NotificationPreferences({
         </div>
         {zoneError}
         {hoursEditor}
-        <PushDeviceControl push={push} labels={labels} classes={classes} locale={locale} />
+        <PushDeviceControl
+          owner="NotificationPreferences"
+          push={push}
+          labels={labels}
+          classes={classes}
+          locale={locale}
+        />
       </>
     )
   }
@@ -669,7 +667,13 @@ export function NotificationPreferences({
       </div>
       {zoneError}
       {hoursEditor}
-      <PushDeviceControl push={push} labels={labels} classes={classes} locale={locale} />
+      <PushDeviceControl
+        owner="NotificationPreferences"
+        push={push}
+        labels={labels}
+        classes={classes}
+        locale={locale}
+      />
     </>
   )
 }

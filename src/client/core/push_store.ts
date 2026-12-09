@@ -21,6 +21,7 @@ import { InboxHttpError, type InboxHttp } from './http.js'
 import { onInboxReset, type InboxCountsApi } from './inbox_counts.js'
 import { fetchInboxItem, listedItem, type InboxItemsApi } from './inbox_items.js'
 import type { InertiaBindings } from './inertia.js'
+import { INITIAL_PUSH } from './push_off.js'
 
 /** The Web Lock every write of this browser's subscription runs under, in every tab. */
 export const PUSH_LOCK = 'adonis-inertia-notifications:push'
@@ -71,17 +72,7 @@ export interface PushState {
   devices: readonly PushDevice[] | null
 }
 
-/** The state before anything is known, while the app sends no pushes, and on the server. */
-export const INITIAL_PUSH: PushState = Object.freeze({
-  available: false,
-  supported: false,
-  permission: 'default',
-  subscribed: false,
-  busy: false,
-  reason: null,
-  request: null,
-  devices: null,
-})
+export { INITIAL_PUSH } from './push_off.js'
 
 /** The parts of a `PushSubscription` the store uses. */
 export interface PushSubscriptionLike {

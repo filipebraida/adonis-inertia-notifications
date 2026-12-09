@@ -4,8 +4,10 @@ import { computed, type Ref, type ShallowRef } from 'vue'
 import type { PushState, PushStore } from '../core/push_store.js'
 import { inertPush } from '../core/inert/push.js'
 import { pushDeviceState, type PushDeviceState } from '../ui/push_device.js'
-import { startsFromServer } from './provider.js'
-import { following, inSetup, useClient, useExternalStore, type ClientHandle } from './use_store.js'
+import { pushActions, usePushStateOf } from './push_state.js'
+import { inSetup, useClient, type ClientHandle } from './use_store.js'
+
+export { pushActions } from './push_state.js'
 
 /** Web push on this device, one read-only ref per field, and the actions that change it. */
 export type UsePush = {
@@ -49,41 +51,14 @@ export function usePush(): UsePush {
   }
 }
 
-/**
- * Internal (components): the push store's state as one ref, starting from the server's state until
- * mounted.
- */
+/** Internal (components): `usePushStateOf` over the client's push part. */
 export function usePushState(
   client: ClientHandle,
-  component: string,
-  optional = false
+  component: string
 ): {
   state: Readonly<ShallowRef<PushState>>
   store: Readonly<Ref<PushStore>>
 } {
-  // The preferences screen shows no device control for a client without push.
-  const store = optional
-    ? client.optionalPart('push', inertPush)
-    : client.part('push', inertPush, component)
-  const fromServer = startsFromServer()
-  const state = useExternalStore(
-    () => store.value,
-    () => (fromServer ? store.value.getServerSnapshot() : store.value.getSnapshot())
-  )
-  return { state, store }
-}
-
-/** Internal: the push actions, bound to the current client's store. */
-export function pushActions(
-  store: Readonly<Ref<PushStore>>
-): Pick<PushStore, 'enable' | 'disable' | 'loadDevices' | 'removeDevice'> {
-  return following(() => {
-    const current = store.value
-    return {
-      enable: current.enable,
-      disable: current.disable,
-      loadDevices: current.loadDevices,
-      removeDevice: current.removeDevice,
-    }
-  })
+  const store = client.part('push', inertPush, component)
+  return { state: usePushStateOf(store), store }
 }

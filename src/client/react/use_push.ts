@@ -1,10 +1,9 @@
 // Adapted from inertiaui/notifications (react/src/usePush.ts), MIT, © Protone Media B.V.
-import { useMemo, useSyncExternalStore } from 'react'
-
 import type { PushState, PushStore } from '../core/push_store.js'
-import { pushDeviceState, type PushDeviceState } from '../ui/push_device.js'
+import type { PushDeviceState } from '../ui/push_device.js'
 import { inertPush } from '../core/inert/push.js'
-import { useClientPart, useOptionalClientPart } from './use_part.js'
+import { usePushOf } from './push_state.js'
+import { useClientPart } from './use_part.js'
 
 /** Web push on this device, and the actions that change it. */
 export interface UsePush extends PushState {
@@ -33,24 +32,4 @@ export function usePush(): UsePush {
 /** Internal: `usePush`, with the component named in the missing-part message. */
 export function usePushFor(component: string): UsePush {
   return usePushOf(useClientPart('push', component, inertPush))
-}
-
-/** Internal: `usePush` for the preferences screen, which shows no control for a client without push. */
-export function useOptionalPush(): UsePush {
-  return usePushOf(useOptionalClientPart('push', inertPush))
-}
-
-function usePushOf(store: PushStore): UsePush {
-  const state = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getServerSnapshot)
-  return useMemo(
-    () => ({
-      ...state,
-      deviceState: pushDeviceState(state),
-      enable: store.enable,
-      disable: store.disable,
-      loadDevices: store.loadDevices,
-      removeDevice: store.removeDevice,
-    }),
-    [state, store]
-  )
 }

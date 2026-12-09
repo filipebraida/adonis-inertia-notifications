@@ -167,7 +167,8 @@ export type {
   NotificationListProps,
 } from './notification_list.js'
 export type { NotificationListClasses } from '../ui/classes.js'
-export { NotificationPreferences, PushDevices } from './notification_preferences.js'
+export { NotificationPreferences } from './notification_preferences.js'
+export { PushDevices } from './push_devices.js'
 export type { NotificationPreferencesProps, PushDevicesProps } from './notification_preferences.js'
 export { NotificationHoursEditor } from './notification_hours_editor.js'
 export type {

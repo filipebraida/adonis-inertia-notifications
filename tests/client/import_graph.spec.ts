@@ -150,11 +150,14 @@ test.group('Import graph', () => {
     'react/use_toasts.ts',
     'vue/toaster.ts',
     'vue/use_toasts.ts',
+    'react/notifications_provider.tsx',
+    'vue/provider.ts',
   ]
   const otherStores = (file: string) => {
     const name = relative(CORE, file)
     return (
-      name.startsWith('inbox_') ||
+      // The provider reads the page's prop through `inbox_snapshot`, a leaf.
+      (name.startsWith('inbox_') && name !== 'inbox_snapshot.ts') ||
       name === 'push_store.ts' ||
       name === 'preferences_store.ts' ||
       (name.startsWith('inert/') && name !== 'inert/toasts.ts')
@@ -196,6 +199,16 @@ test.group('Import graph', () => {
     .run(({ assert }, [part, banned]) => {
       assertNoPath(assert, core(`inert/${part}`), (file) =>
         banned.some((name) => relative(CORE, file).startsWith(name))
+      )
+    })
+
+  // Without the push part the preferences screen builds no push store; `PushDevices`,
+  // which requires it, lives in its own module.
+  test('{$self} reaches no push module')
+    .with(['react/notification_preferences.tsx', 'vue/notification_preferences.ts'])
+    .run(({ assert }, name) => {
+      assertNoPath(assert, resolve(ROOT, 'src/client', name), (file) =>
+        ['push_store.ts', 'inert/push.ts'].includes(relative(CORE, file))
       )
     })
 })
