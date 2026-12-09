@@ -98,6 +98,29 @@ test.group('inbox item helpers', () => {
     assert.equal(ago(90 * 60), '2 hours ago')
   })
 
+  // Fails if days are counted in blocks of 24 hours instead of by the calendar.
+  test('days count by the calendar of the time zone', ({ assert }) => {
+    const ago = (from: string, at: string, zone: string) =>
+      relativeTime(from, Date.parse(at), 'en', 'Just now', zone)
+    // 25 hours before Wednesday 00:30 is Monday 23:30: two days ago, not yesterday.
+    assert.equal(ago('2026-11-16T23:30:00Z', '2026-11-18T00:30:00Z', 'UTC'), '2 days ago')
+    // 47 hours before Wednesday 23:30 is Monday 00:30: still two days ago.
+    assert.equal(ago('2026-11-16T00:30:00Z', '2026-11-18T23:30:00Z', 'UTC'), '2 days ago')
+    // 30 hours before Wednesday 23:00 is Tuesday 17:00: yesterday.
+    assert.equal(ago('2026-11-17T17:00:00Z', '2026-11-18T23:00:00Z', 'UTC'), 'yesterday')
+    // The same instants in São Paulo (UTC-3) fall on other days.
+    assert.equal(
+      ago('2026-11-16T23:30:00Z', '2026-11-18T00:30:00Z', 'America/Sao_Paulo'),
+      'yesterday'
+    )
+    // Under a day it stays in hours, even across midnight.
+    assert.equal(ago('2026-11-17T22:00:00Z', '2026-11-18T07:00:00Z', 'UTC'), '9 hours ago')
+    // Seven calendar days or more read in weeks.
+    assert.equal(ago('2026-11-11T23:00:00Z', '2026-11-18T01:00:00Z', 'UTC'), 'last week')
+    // An unknown zone falls back to the one in effect.
+    assert.isNotEmpty(ago('2026-11-16T23:30:00Z', '2026-11-18T00:30:00Z', 'Not/AZone'))
+  })
+
   test('a time ahead of the clock reads as just now; a bad locale falls back', ({ assert }) => {
     const now = Date.parse('2026-11-15T12:00:00Z')
     // The server's clock may run ahead of the browser's.

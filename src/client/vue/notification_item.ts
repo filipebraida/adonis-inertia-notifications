@@ -468,7 +468,13 @@ export const NotificationItem = defineComponent({
               'data-allow-mismatch': 'text,attribute',
               'class': cn(styles.timeClass, classes.time),
             },
-            relativeTime(item.createdAt, now, locale.value, itemLabel(labels.value, 'justNow'))
+            relativeTime(
+              item.createdAt,
+              now,
+              locale.value,
+              itemLabel(labels.value, 'justNow'),
+              zone
+            )
           )
         )
       }

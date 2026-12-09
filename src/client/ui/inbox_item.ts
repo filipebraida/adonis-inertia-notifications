@@ -173,13 +173,16 @@ function formatter<T extends Intl.RelativeTimeFormat | Intl.DateTimeFormat>(
 /**
  * A time relative to `now`, such as "5 minutes ago", in the locale (the
  * browser's when undefined). Under a minute or ahead of `now`, it is `justNow`.
- * An unreadable date is `''`.
+ * Days count by the calendar of `timeZone` (the zone in effect when undefined
+ * or unknown): "yesterday" is the day before today there. An unreadable date
+ * is `''`.
  */
 export function relativeTime(
   iso: string,
   now: number,
   locale: string | undefined,
-  justNow: string
+  justNow: string,
+  timeZone?: string
 ): string {
   const time = Date.parse(iso)
   if (Number.isNaN(time)) return ''
@@ -195,8 +198,15 @@ export function relativeTime(
     const count = Math.round(-seconds / size)
     // 59.7 minutes round to 60: read as the next unit, "1 hour ago".
     const larger = UNITS[index - 1]
-    if (larger && count * size >= larger[1]) return format.format(-1, larger[0])
-    return format.format(-count, unit)
+    const [amount, shown] = larger && count * size >= larger[1] ? [1, larger[0]] : [count, unit]
+    if (shown !== 'day') return format.format(-amount, shown)
+    const zone = timeZone === undefined ? undefined : knownZone(timeZone)
+    const days = Math.round(
+      (calendarDay(new Date(now), zone).time - calendarDay(new Date(time), zone).time) / 86_400_000
+    )
+    if (days >= 7) return format.format(-1, 'week')
+    if (days >= 1) return format.format(-days, 'day')
+    return format.format(-Math.round(-seconds / 3600), 'hour')
   }
   return justNow
 }

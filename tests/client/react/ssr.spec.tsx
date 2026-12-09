@@ -486,6 +486,28 @@ test.group('Server render and hydration | an item in the user zone', (group) => 
       else process.env.TZ = zone
     }
   })
+  // Fails if the server counts days in its own zone although the provider names the user's.
+  test("the relative time counts days in the provider's timeZone", async ({ assert }) => {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    try {
+      // Tuesday 00:30 UTC is Monday 21:30 in São Paulo; Sunday 23:30 UTC is Sunday 20:30 there.
+      const at = Date.parse('2026-12-01T00:30:00Z')
+      const inbox = prop({ counts: { unread: 1, unseen: 1, at } })
+      await boot(inbox)
+      const row = (
+        <NotificationsProvider page={{ url: '/', props: { inbox } }} timeZone={SAO_PAULO} now={at}>
+          <NotificationItem item={item(ID1, { createdAt: '2026-11-29T23:30:00Z' })} now={at} />
+        </NotificationsProvider>
+      )
+      const html = withoutWindow(() => renderToString(row))
+      assert.include(html, 'yesterday')
+      assert.notInclude(html, '2 days ago')
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
 })
 
 test.group('Server render and hydration | push on this device', (group) => {

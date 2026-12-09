@@ -481,7 +481,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
             suppressHydrationWarning
             className={cn(styles.timeClass, classes.time)}
           >
-            {relativeTime(item.createdAt, now, locale, itemLabel(labels, 'justNow'))}
+            {relativeTime(item.createdAt, now, locale, itemLabel(labels, 'justNow'), zone)}
           </time>
         )}
         {controls.mute === 'unmute' && (

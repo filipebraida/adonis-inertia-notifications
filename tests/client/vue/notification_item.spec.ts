@@ -473,6 +473,33 @@ test.group('Vue NotificationItem and ItemGroup', (group) => {
     assert.isNotNull(document.querySelector('[data-inbox-media] [data-testid="receipt"]'))
   })
 
+  // Fails if the server counts days in its own zone although the provider names the user's.
+  test("the relative time counts days in the provider's timeZone", async ({ assert }) => {
+    const zone = process.env.TZ
+    process.env.TZ = 'UTC'
+    try {
+      // Tuesday 00:30 UTC is Monday 21:30 in São Paulo; Sunday 23:30 UTC is Sunday 20:30 there.
+      const at = Date.parse('2026-12-01T00:30:00Z')
+      const { bindings } = await boot()
+      const page = { url: '/', props: { inbox: prop({ counts: counts(1, 1, at) }) } }
+      bindings.emitPage(page.props)
+      const html = await renderVueToString(() =>
+        h(NotificationsProvider, { page, timeZone: 'America/Sao_Paulo' }, () =>
+          h(NotificationItem, {
+            item: item(ID1, { createdAt: '2026-11-29T23:30:00Z' }),
+            now: at,
+            locale: 'en',
+          })
+        )
+      )
+      assert.include(html, 'yesterday')
+      assert.notInclude(html, '2 days ago')
+    } finally {
+      if (zone === undefined) delete process.env.TZ
+      else process.env.TZ = zone
+    }
+  })
+
   // Fails if the hours of a server render (another zone, another clock) warn while
   // hydrating, or stay the server's once hydrated.
   test('a snoozed item hydrates under the provider without a warning, then shows the browser zone', async ({
