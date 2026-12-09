@@ -233,6 +233,8 @@ test.group('public exports', () => {
         'itemHref',
         'listHref',
         'listScope',
+        // A panel of the app's own holds the arrival toasts while open.
+        'openPanel',
         // Web push on this device: the device control's view model.
         'otherPushDevices',
         'pauseChoices',
@@ -304,6 +306,7 @@ test.group('public exports', () => {
         'itemHref',
         'listHref',
         'listScope',
+        'openPanel',
         'requestNotificationPermission',
         'resolveIcon',
         'runAction',
@@ -509,7 +512,11 @@ const ENTRIES: Entry[] = [
       'TransmitSubscriptionLike',
     ]
   ),
-  clientEntry('arrival-toasts', ['arrivalToasts'], ['ArrivalToastsOption', 'ArrivalToastsOptions']),
+  clientEntry(
+    'arrival-toasts',
+    ['arrivalToasts', 'openPanel'],
+    ['ArrivalToastsOption', 'ArrivalToastsOptions']
+  ),
   clientEntry('cross-tab', ['crossTab']),
   clientEntry('announcements', ['announcements']),
   clientEntry('inbox', ['inbox']),

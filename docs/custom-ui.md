@@ -540,6 +540,41 @@ time or from another tab (`arrived` and `changed`: a remote delete, an
 edit…), once the views took it, with the same isolation. It returns a
 function that stops it.
 
+### Hold arrival toasts while your panel is open
+
+`openPanel(counts)` tells the arrival toasts that a panel listing the inbox is
+open, as `<NotificationCenter>` does: the toasts on screen close (except one
+whose action is running), and no new one shows until the panel is released.
+It returns the release, safe to call more than once. Panels count: the toasts
+come back once every open panel was released. It comes from
+`adonis-inertia-notifications/client` (or `/client/arrival-toasts`).
+
+<!-- mirror: tests/types/readme/hold_arrival_toasts.ts -->
+
+```ts
+// inertia/hooks/use_hold_arrival_toasts.ts
+import { useEffect } from 'react'
+import { getNotificationsClient, openPanel } from 'adonis-inertia-notifications/client'
+
+/** While `open`, arrival toasts stay closed: the panel lists the item. */
+export function useHoldArrivalToasts(open: boolean) {
+  useEffect(() => {
+    const counts = getNotificationsClient()?.counts
+    if (!open || !counts) return
+    return openPanel(counts)
+  }, [open])
+}
+```
+
+In Vue:
+
+```ts
+watchEffect((onCleanup) => {
+  const counts = getNotificationsClient()?.counts
+  if (open.value && counts) onCleanup(openPanel(counts))
+})
+```
+
 ### Verify rows after lost messages
 
 Realtime messages may have been lost: after a reconnect that follows a
@@ -1512,23 +1547,29 @@ and the list goes back to the old tab for a moment.
 This example and the next one are for React.
 
 ```tsx
+import { useState } from 'react'
 import { Bell } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import { useNotifications } from 'adonis-inertia-notifications/react'
+import { useHoldArrivalToasts } from '@/hooks/use_hold_arrival_toasts'
 
 export function NotificationBell() {
   const { counts, items, loaded, nextCursor, load, loadMore, markAllSeen, read, runAction } =
     useNotifications()
+  const [open, setOpen] = useState(false)
+  // The hook of "Hold arrival toasts while your panel is open".
+  useHoldArrivalToasts(open)
 
-  const onOpenChange = (open: boolean) => {
-    if (!open) return
+  const onOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (!next) return
     if (!loaded) void load()
     if (counts.unseen > 0) void markAllSeen()
   }
 
   return (
-    <Popover onOpenChange={onOpenChange}>
+    <Popover open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>
         <Button variant="ghost" size="icon" className="relative">
           <Bell className="size-5" />

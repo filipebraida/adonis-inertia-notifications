@@ -246,6 +246,7 @@ export {
   InboxHttpError,
   InboxTimeoutError,
   claimActionErrors,
+  openPanel,
 } from '../core/index.js'
 export type { TranslationOverrides } from '../core/index.js'
 export type { ArrivalToastsOption } from '../core/index.js'

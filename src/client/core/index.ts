@@ -57,6 +57,8 @@ export type { SeenTracker, SeenTrackerOptions, VisibilitySource } from '../ui/se
 export { InboxAbortedError, InboxHttpError, InboxTimeoutError } from './http.js'
 // A custom list that shows `actionError` itself claims it, which silences the toast.
 export { claimActionErrors } from './action_error_toasts.js'
+// A panel of the app's own holds the arrival toasts while it is open.
+export { openPanel } from './arrival_toasts.js'
 export { itemHref, unreadCount } from './inbox_store.js'
 // The tag of an item on a device, shared with the server.
 export { pushTagOf } from '../../push/tag.js'
