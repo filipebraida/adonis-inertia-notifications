@@ -1,11 +1,8 @@
 import { test } from '@japa/runner'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { cleanupFrameworks, frameworks, takeReactErrors } from './driver.ts'
 
 /**
@@ -20,7 +17,7 @@ test.group('parity driver', (group) => {
   // another component's render, a missing key, an `act` warning).
   test('react: an error React logs while a scenario runs fails its cleanup', async ({ assert }) => {
     const react = frameworks.find((fw) => fw.name === 'react')!
-    initCore(fakeBindings(), { realtime: fakeAdapter(), crossTab: false })
+    initAll(fakeBindings(), { realtime: fakeAdapter(), crossTab: false })
     const original = console.error
     console.error = () => {}
     try {
@@ -43,7 +40,7 @@ test.group('parity driver', (group) => {
     assert,
   }) => {
     const react = frameworks.find((fw) => fw.name === 'react')!
-    initCore(fakeBindings(), { realtime: fakeAdapter(), crossTab: false })
+    initAll(fakeBindings(), { realtime: fakeAdapter(), crossTab: false })
     const original = console.error
     console.error = () => {}
     try {

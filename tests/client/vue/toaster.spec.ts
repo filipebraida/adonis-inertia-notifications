@@ -3,10 +3,7 @@ import { test } from '@japa/runner'
 import { fireEvent, screen, within } from '@testing-library/dom'
 import { KeepAlive, defineComponent, h, ref, type PropType } from 'vue'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   Toaster,
   toast,
@@ -17,7 +14,7 @@ import {
 } from '../../../src/client/vue/index.ts'
 import { setIconResolver } from '../../../src/client/ui/icon_resolver.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { cleanupVue, flush, mountVue } from './harness.ts'
 
 /**
@@ -28,13 +25,13 @@ import { cleanupVue, flush, mountVue } from './harness.ts'
 
 function boot() {
   const bindings = fakeBindings()
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   return { bindings, client }
 }
 
 const item = (title: string) => {
   const found = getNotificationsClient()!
-    .toast.store.getSnapshot()
+    .toast!.store.getSnapshot()
     .toasts.findLast((t) => t.title === title)
   if (!found) throw new Error(`no toast titled ${title}`)
   return document.querySelector<HTMLElement>(`li[data-toast-id="${found.id}"]`)!

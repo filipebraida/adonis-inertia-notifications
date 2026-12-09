@@ -1,10 +1,7 @@
 import { test } from '@japa/runner'
 import { defineAsyncComponent, defineComponent, h, ref } from 'vue'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
   NotificationHoursEditor,
@@ -22,7 +19,7 @@ import {
 import type { InboxSharedProp } from '../../../src/wire.ts'
 import { digestTable } from '../react/digest_fixtures.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, counts, item, ok, prop } from '../inbox_setup.ts'
 import { cleanupVue, flush, hydrateVue, mountVue, renderVueToString } from './harness.ts'
 
@@ -36,7 +33,7 @@ import { cleanupVue, flush, hydrateVue, mountVue, renderVueToString } from './ha
 function boot(inbox?: InboxSharedProp) {
   const bindings = fakeBindings()
   bindings.respond(() => ok({ items: [], nextCursor: null, counts: counts(0, 0) }))
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   if (inbox) bindings.emitPage({ inbox })
   return { bindings, client }
 }

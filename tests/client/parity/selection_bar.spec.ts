@@ -2,14 +2,11 @@
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import type { SnoozeOption } from '../../../src/client/ui/inbox_item.ts'
 import type { InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupFrameworks, frameworks, type Framework } from './driver.ts'
 import { canonical, withZone } from './dom.ts'
@@ -33,7 +30,7 @@ async function boot(
       ? ok({ items, nextCursor: null, counts: counts(3, 3, 1) })
       : ok({ change: { action: 'read', ids: [] }, counts: counts(3, 3, 1) })
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await fw.act(() => {
     bindings.emitPage({ inbox: prop(over) })
   })

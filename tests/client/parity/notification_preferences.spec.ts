@@ -3,10 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
 import { BUSY_RETRIES, BUSY_RETRY_MS } from '../../../src/client/core/preferences_store.ts'
 import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
@@ -27,7 +24,7 @@ import {
   type Answer,
   type Browser,
 } from '../fake_push.ts'
-import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { fakeBindings, type RecordedRequest, initAll } from '../helpers.ts'
 import { BASE, ok, prop, tick } from '../inbox_setup.ts'
 import { digestTable } from '../react/digest_fixtures.ts'
 import { PIN_TABLE } from '../react/preferences_pin.ts'
@@ -122,7 +119,7 @@ async function boot(fw: Framework, over: Partial<InboxSharedProp> = { preference
     }
     return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
   })
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await fw.act(() => {
     bindings.emitPage({ inbox: prop(over) })
   })
@@ -741,7 +738,7 @@ async function bootPush(
     }
     return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
   })
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   const inbox = prop({
     ...(opts.preferences === false ? {} : { preferences: true }),
     ...(push ? { push } : {}),
@@ -1129,7 +1126,7 @@ function pushScenarios(fw: Framework) {
     bindings.respond((req) =>
       req.url.endsWith('/push/devices') ? ok({ devices: [laptop, phone] }) : subscribed(true)
     )
-    initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
     await fw.act(() => bindings.emitPage({ inbox }))
     const hydrated = await fw.hydrate(server, 'PushDevices', {}, { page })
     assert.deepEqual(hydrated.warnings, [])

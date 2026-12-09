@@ -4,7 +4,14 @@
  * stay internal so they can change without a breaking release.
  */
 export { getNotificationsClient, initNotifications } from './init.js'
-export type { InitOptions, NotificationsClient, RuntimeOptions } from './init.js'
+export type {
+  InitOptions,
+  NotificationsClient,
+  NotificationsPart,
+  PartContext,
+  PartName,
+  RuntimeOptions,
+} from './parts.js'
 export type { ArrivalToastsOption } from './arrival_toasts.js'
 // Alerts are turned on by `initNotifications({ alerts })`; ask the permission from a click.
 export { requestNotificationPermission } from './browser_alerts.js'

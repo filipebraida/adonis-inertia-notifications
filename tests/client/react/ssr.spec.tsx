@@ -6,10 +6,7 @@ import type { ReactNode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
 import { snoozeTime } from '../../../src/client/ui/inbox_item.ts'
 import {
@@ -32,7 +29,7 @@ import type {
 import { fakeAdapter } from '../fake_adapter.ts'
 import { digestTable, hours } from './digest_fixtures.ts'
 import { browser, settings } from '../fake_push.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, item, ok, prop, tick } from '../inbox_setup.ts'
 
 /**
@@ -88,7 +85,7 @@ async function boot(inbox: InboxSharedProp) {
       ? ok(PREFERENCES)
       : ok({ items: [], nextCursor: null, counts: inbox.counts })
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await act(async () => {
     bindings.emitPage({ inbox })
   })
@@ -521,7 +518,7 @@ test.group('Server render and hydration | push on this device', (group) => {
       if (req.url.startsWith(`${BASE}/push/`)) return ok({ subscribed: true })
       return ok({ items: [], nextCursor: null, counts: inbox.counts })
     })
-    initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
     await act(async () => bindings.emitPage({ inbox }))
     await act(async () => await tick(20))
     const tree = (
@@ -564,7 +561,7 @@ test.group('Server render and hydration | push on this device', (group) => {
         if (req.url.startsWith(`${BASE}/push/`)) return ok({ subscribed: true })
         return ok({ items: [], nextCursor: null, counts: inbox.counts })
       })
-      initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+      initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
       await act(async () => bindings.emitPage({ inbox }))
       await act(async () => await tick(20))
       const tree = (

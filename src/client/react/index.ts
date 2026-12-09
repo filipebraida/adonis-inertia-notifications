@@ -237,7 +237,7 @@ export type { ToastPosition } from '../../wire.js'
  * (re-exported by @inertiajs/react, so the app needs no extra package).
  * Call it before `createInertiaApp`, or the first page's props are missed.
  */
-export function initNotifications(opts?: InitOptions): NotificationsClient {
+export function initNotifications(opts: InitOptions): NotificationsClient {
   return initCore(createInertiaBindings(router, http), opts)
 }
 

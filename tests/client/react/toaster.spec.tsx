@@ -4,10 +4,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import { StrictMode } from 'react'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   Toaster,
   toast,
@@ -18,13 +15,13 @@ import { setToastLocked } from '../../../src/client/core/toast_store.ts'
 import { iconClass } from '../../../src/client/ui/classes.ts'
 import { setIconResolver } from '../../../src/client/ui/icon_resolver.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 
 const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function boot() {
   const bindings = fakeBindings()
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   return { bindings, client }
 }
 
@@ -47,7 +44,7 @@ function mount(props: ToasterProps = {}) {
   // The newest open toast with this title, found through the store.
   const item = (title: string) => {
     const found = getNotificationsClient()!
-      .toast.store.getSnapshot()
+      .toast!.store.getSnapshot()
       .toasts.findLast((t) => t.title === title)
     if (!found) throw new Error(`no toast titled ${title}`)
     return document.querySelector<HTMLElement>(`li[data-toast-id="${found.id}"]`)!
@@ -602,7 +599,7 @@ test.group('Toaster', (group) => {
     const lists = [...region().querySelectorAll<HTMLElement>('ol[data-toast-list]')]
     const titles = new Map(
       getNotificationsClient()!
-        .toast.store.getSnapshot()
+        .toast!.store.getSnapshot()
         .toasts.map((t) => [t.id, t.title])
     )
     assert.deepEqual(
@@ -643,7 +640,7 @@ test.group('Toaster', (group) => {
     )
     setIconResolver((name) => (name === 'cloud' ? <i data-testid="global-cloud" /> : null))
     // Six toasts: more than the default limit of 5 would queue one.
-    getNotificationsClient()!.toast.configure({ limit: 10 })
+    getNotificationsClient()!.toast!.configure({ limit: 10 })
     const { item } = mount({ icons: { upload: Upload } })
     await show(() => {
       toast.success('Typed', { duration: null })

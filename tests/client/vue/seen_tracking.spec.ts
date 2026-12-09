@@ -1,13 +1,10 @@
 import { test } from '@japa/runner'
 import { defineComponent, h, ref, shallowRef } from 'vue'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { useSeenTracking } from '../../../src/client/vue/inbox_list.ts'
 import type { InboxItem } from '../../../src/wire.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { ID1, ID2, item, prop } from '../inbox_setup.ts'
 import { cleanupVue, flush, mountVue } from './harness.ts'
 
@@ -64,7 +61,7 @@ test.group('Vue useSeenTracking', (group) => {
     assert,
   }) => {
     const bindings = fakeBindings()
-    const client = initCore(bindings, { crossTab: false })
+    const client = initAll(bindings, { crossTab: false })
     bindings.emitPage({ inbox: prop() })
     const items = shallowRef<InboxItem[]>([item(ID1)])
     const active = ref(false)
@@ -108,7 +105,7 @@ test.group('Vue useSeenTracking', (group) => {
 
   test('a row that unmounted is let go', async ({ assert }) => {
     const bindings = fakeBindings()
-    const client = initCore(bindings, { crossTab: false })
+    const client = initAll(bindings, { crossTab: false })
     bindings.emitPage({ inbox: prop() })
     const items = shallowRef<InboxItem[]>([item(ID1), item(ID2)])
     const active = ref(false)

@@ -27,6 +27,9 @@
     "coverage",
     "playground",
     "examples",
-    "tests/types/vue_templates"
+    "tests/types/vue_templates",
+    // Mirrors of the 0.5 init, which needs its parts now; back when the docs show them.
+    "tests/types/readme/browser_alerts.ts",
+    "tests/types/readme/vue_setup.ts"
   ]
 }

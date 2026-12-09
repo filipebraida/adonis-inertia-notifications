@@ -2,17 +2,13 @@
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-  type InitOptions,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { refreshAfterLoss } from '../../../src/client/core/inbox_store.ts'
 import { inboxTabId } from '../../../src/client/ui/inbox_header.ts'
 import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { fakeBindings, type RecordedRequest, initAll, type LegacyOptions } from '../helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupFrameworks, frameworks, type Framework, type ProviderProps } from './driver.ts'
 import { markupOf } from './dom.ts'
@@ -162,7 +158,7 @@ async function boot(
     shared?: Partial<InboxSharedProp>
     pages?: ListAnswer[]
     items?: Record<string, InboxItem>
-    init?: InitOptions
+    init?: LegacyOptions
   } = {}
 ) {
   const bindings = fakeBindings()
@@ -189,7 +185,7 @@ async function boot(
     return { status: 404, headers: {}, data: {} }
   })
   const adapter = fakeAdapter()
-  const client = initCore(bindings, { realtime: adapter, crossTab: false, ...init })
+  const client = initAll(bindings, { realtime: adapter, crossTab: false, ...init })
   await fw.act(() => {
     bindings.emitPage({ inbox: prop({ counts: c, channel: CHANNEL, ...shared }) })
   })
@@ -258,7 +254,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
       fireEvent.scroll(target)
       await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
     })
-  const store = (name: string) => getNotificationsClient()!.inbox.view(name).store.getSnapshot()
+  const store = (name: string) => getNotificationsClient()!.inbox!.view(name).store.getSnapshot()
 
   // ---- the bell -------------------------------------------------------------
 
@@ -793,7 +789,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     await settle()
     assert.isNotNull(m.panel().querySelector('[data-inbox-action-error]'))
     await closePanel(m)
-    assert.isNull(getNotificationsClient()!.inbox.store.getSnapshot().actionError)
+    assert.isNull(getNotificationsClient()!.inbox!.store.getSnapshot().actionError)
     assert.isNull(m.panel().querySelector('[data-inbox-action-error]'))
   })
 
@@ -1094,7 +1090,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     )
     assert.isNull(m.panel().querySelector('[data-inbox-read-all]'))
     assert.isNull(m.panel().querySelector('[data-inbox-menu-button]'))
-    await fw.act(() => getNotificationsClient()!.inbox.view('center').reload())
+    await fw.act(() => getNotificationsClient()!.inbox!.view('center').reload())
     await settle()
     assert.include(m.itemEl(ID1).textContent, 'Snoozed until')
     await key(m.itemEl(ID1), 'h')
@@ -1388,7 +1384,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
       gets().map((r) => r.url),
       [BASE, `${BASE}?filter=unread`]
     )
-    getNotificationsClient()!.inbox.view('mobile').holdArrivals(true)
+    getNotificationsClient()!.inbox!.view('mobile').holdArrivals(true)
     assert.isFalse(store('center').holding)
   })
 
@@ -1593,7 +1589,7 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     const page = { url: '/notifications', props: { inbox } }
     const bindings = fakeBindings()
     bindings.respond(() => ok({ items: [], nextCursor: null, counts }))
-    const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
     await fw.act(() => bindings.emitPage({ inbox }))
     // The pause ends in the browser before the hydration.
     await fw.act(() => tick(80))

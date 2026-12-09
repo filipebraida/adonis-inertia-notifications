@@ -5,8 +5,8 @@ import {
   primeClientFromPage,
   readInboxProp,
 } from '../../src/client/core/inbox_snapshot.ts'
-import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
-import { fakeBindings } from './helpers.ts'
+import { getNotificationsClient } from '../../src/client/core/init.ts'
+import { fakeBindings, initAll } from './helpers.ts'
 import { counts, prop } from './inbox_setup.ts'
 
 function withoutWindow<T>(fn: () => T): T {
@@ -79,7 +79,7 @@ test.group('primeClientFromPage', (group) => {
   group.each.teardown(() => getNotificationsClient()?.destroy())
 
   test("hydrates the active client's store when it is not ready yet", ({ assert }) => {
-    const client = initNotifications(fakeBindings(), { crossTab: false })
+    const client = initAll(fakeBindings(), { crossTab: false })
     primeClientFromPage(prop({ counts: counts(6, 6) }))
     assert.isTrue(client.inbox.store.getSnapshot().ready)
     assert.equal(client.inbox.store.getSnapshot().counts.unread, 6)
@@ -87,7 +87,7 @@ test.group('primeClientFromPage', (group) => {
 
   test('a ready store is left alone', ({ assert }) => {
     const bindings = fakeBindings()
-    const client = initNotifications(bindings, { crossTab: false })
+    const client = initAll(bindings, { crossTab: false })
     bindings.emitPage({ inbox: prop({ counts: counts(2, 2) }) })
     primeClientFromPage(prop({ counts: counts(9, 9) }))
     assert.equal(client.inbox.store.getSnapshot().counts.unread, 2)
@@ -95,7 +95,7 @@ test.group('primeClientFromPage', (group) => {
 
   test('nothing without a prop, without a client, or on a server', ({ assert }) => {
     primeClientFromPage(prop())
-    const client = initNotifications(fakeBindings(), { crossTab: false })
+    const client = initAll(fakeBindings(), { crossTab: false })
     primeClientFromPage(null)
     primeClientFromPage(undefined)
     withoutWindow(() => primeClientFromPage(prop()))

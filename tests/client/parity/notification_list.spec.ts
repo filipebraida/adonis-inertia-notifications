@@ -2,13 +2,10 @@
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings, type FakeBindings, type RecordedRequest } from '../helpers.ts'
+import { fakeBindings, type FakeBindings, type RecordedRequest, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 import {
   cleanupFrameworks,
@@ -193,7 +190,7 @@ async function boot(
     return { status: 404, headers: {}, data: {} }
   })
   const adapter = fakeAdapter()
-  const client = initCore(bindings, { realtime: adapter, crossTab: false })
+  const client = initAll(bindings, { realtime: adapter, crossTab: false })
   const inboxProp = prop({ counts: c, channel: CHANNEL, ...SHARED, ...shared })
   const emit = () => fw.act(() => bindings.emitPage({ inbox: inboxProp }))
   if (hydrate) await emit()
@@ -233,7 +230,7 @@ async function mount(
 
 type List = Awaited<ReturnType<typeof mount>>
 
-const view = (name = 'page') => getNotificationsClient()!.inbox.view(name).store.getSnapshot()
+const view = (name = 'page') => getNotificationsClient()!.inbox!.view(name).store.getSnapshot()
 
 /** The page's props; `revision: false` leaves the revision out (hand-made rows). */
 const pageRows = (revision: string | null | false = 'r1', titles = ['One', 'Two']) => ({

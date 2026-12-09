@@ -2,17 +2,14 @@
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { BUSY_DELAY_MS } from '../../../src/client/ui/busy_timer.ts'
 import { groupItems, type SnoozeOption } from '../../../src/client/ui/inbox_item.ts'
 import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
 import type { ActionData, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupFrameworks, frameworks, type Framework, type Mounted } from './driver.ts'
 import { canonical, withKeyboardBrowser, withPopover, withZone } from './dom.ts'
@@ -65,7 +62,7 @@ async function boot(fw: Framework, allowedActions?: string[]) {
       ? ok({ change: { action: req.url.split('/').pop(), ids: [ID1] }, counts: counts(0, 0, 9) })
       : { status: 404, headers: {}, data: {} }
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await fw.act(() => {
     bindings.emitPage({ inbox: prop(allowedActions ? { allowedActions } : {}) })
   })

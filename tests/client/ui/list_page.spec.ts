@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 
-import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import type { InboxView } from '../../../src/client/core/inbox_store.ts'
 import type { InboxScope } from '../../../src/client/ui/inbox_header.ts'
 import {
@@ -12,7 +12,7 @@ import {
   writtenServed,
   type ListPageController,
 } from '../../../src/client/ui/list_page.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 import { fakeFrames, fakeIntersection, listenerCount } from './dom_fakes.ts'
 
@@ -46,7 +46,7 @@ function boot(
     }
     return { status: 500, headers: {}, data: {} }
   })
-  const client = initNotifications(bindings, { crossTab: false })
+  const client = initAll(bindings, { crossTab: false })
   const real = client.inbox.view('page')
   const calls: string[] = []
   const view: InboxView = {

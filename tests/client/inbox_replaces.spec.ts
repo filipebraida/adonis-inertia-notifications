@@ -3,12 +3,12 @@ import { test } from '@japa/runner'
 import { connectCrossTab } from '../../src/client/core/cross_tab.ts'
 import { InboxHttpError } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../src/client/core/init.ts'
 import { fetchInboxItem, inboxStats, setPendingAction } from '../../src/client/core/inbox_store.ts'
 import type { InboxCounts, InboxItem, RealtimeMessage } from '../../src/wire.ts'
 import { fakeAdapter } from './fake_adapter.ts'
 import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
-import { fakeBindings } from './helpers.ts'
+import { fakeBindings, initAll } from './helpers.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 
 // UUID v7-like ids that sort as strings: OLDEST < ID2 < ID1 < NEW < NEWER.
@@ -641,7 +641,7 @@ test.group('Action error toasts | a 404 on an id that was replaced', (group) => 
       return ok({ counts: counts(1, 1) })
     })
     const adapter = fakeAdapter()
-    const client = initNotifications(bindings, { crossTab: false, realtime: adapter })
+    const client = initAll(bindings, { crossTab: false, realtime: adapter })
     bindings.emitPage({ inbox: prop({ channel: CHANNEL, counts: counts(1, 1) }) })
     const errors = () =>
       client.toast.store
@@ -690,7 +690,7 @@ test.group('Arrival toasts | an arrival that replaces an id', (group) => {
       return { status: 404, headers: {}, data: {} }
     })
     const adapter = fakeAdapter()
-    const client = initNotifications(bindings, { crossTab: false, realtime: adapter })
+    const client = initAll(bindings, { crossTab: false, realtime: adapter })
     bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
     await tick()
     const open = () =>

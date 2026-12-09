@@ -5,10 +5,7 @@ import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
 import { setPushEnvironment } from '../../../src/client/core/push_store.ts'
 import { absoluteTime } from '../../../src/client/ui/inbox_item.ts'
@@ -39,7 +36,7 @@ import {
   type Answer,
   type Browser,
 } from '../fake_push.ts'
-import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { fakeBindings, type RecordedRequest, initAll } from '../helpers.ts'
 import { BASE, ok, prop, tick } from '../inbox_setup.ts'
 import { digestTable } from './digest_fixtures.ts'
 import { PIN_TABLE } from './preferences_pin.ts'
@@ -127,7 +124,7 @@ async function boot(over: Partial<InboxSharedProp> = { preferences: true }) {
     }
     return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
   })
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await act(async () => {
     bindings.emitPage({ inbox: prop(over) })
   })
@@ -807,7 +804,7 @@ test.group('NotificationPreferences | push on this device', (group) => {
       }
       return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
     })
-    const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
     const inbox = prop({
       ...(opts.preferences === false ? {} : { preferences: true }),
       ...(push ? { push } : {}),

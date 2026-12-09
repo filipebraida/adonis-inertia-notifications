@@ -4,10 +4,7 @@ import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/re
 import { useMemo } from 'react'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   NotificationItem,
   SelectionBar,
@@ -17,7 +14,7 @@ import {
 } from '../../../src/client/react/index.ts'
 import type { InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const ID3 = '0192f1c0-7a3b-7c1e-9d4f-000000000001'
@@ -32,7 +29,7 @@ async function boot(
       ? ok({ items, nextCursor: null, counts: counts(3, 3, 1) })
       : ok({ change: { action: 'read', ids: [] }, counts: counts(3, 3, 1) })
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await act(async () => {
     bindings.emitPage({ inbox: prop(over) })
   })

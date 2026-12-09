@@ -4,10 +4,7 @@ import type { ReactNode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   InboxHeader,
   ItemGroup,
@@ -26,7 +23,7 @@ import { bellLabel } from '../../../src/client/ui/notification_center.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
 import type { InboxCounts, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { fakeBindings, type RecordedRequest, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const CHANNEL = 'notifications/users/1'
@@ -142,7 +139,7 @@ function boot(items: InboxItem[] = [row(ID1), row(ID2, { readAt: '2026-12-01T10:
     }
     return { status: 404, headers: {}, data: {} }
   })
-  initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   const inboxProp = prop({ counts: c, channel: CHANNEL, allowedActions: ALLOWED, revision: 'r1' })
   const page = { url: '/notifications', props: { inbox: inboxProp } }
   const initial = {
@@ -318,7 +315,7 @@ test.group('NotificationsProvider | labels and locale', (group) => {
     const [grouped] = groupItems(items)
     // The selection bar acts on what its view lists.
     await act(async () => bindings.emitPage({ inbox: inboxProp }))
-    await act(async () => getNotificationsClient()!.inbox.view('center').load())
+    await act(async () => getNotificationsClient()!.inbox!.view('center').load())
     const view = render(
       <NotificationsProvider page={page} labels={PT}>
         <ul>

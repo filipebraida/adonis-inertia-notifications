@@ -11,8 +11,7 @@ import { test } from '@japa/runner'
 import { InboxHttp } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import { createInboxApi, type InboxApi } from '../../src/client/core/inbox_store.ts'
-import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
-import type { InitOptions } from '../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../src/client/core/init.ts'
 import {
   INITIAL_PUSH,
   PUSH_LOCK,
@@ -45,7 +44,13 @@ import {
   type Browser,
   type FakeRegistration,
 } from './fake_push.ts'
-import { fakeBindings, type FakeBindings, type RecordedRequest } from './helpers.ts'
+import {
+  fakeBindings,
+  type FakeBindings,
+  type RecordedRequest,
+  initAll,
+  type LegacyOptions,
+} from './helpers.ts'
 import { BASE, counts, item, ok, prop } from './inbox_setup.ts'
 
 /**
@@ -1207,7 +1212,7 @@ test.group('push store | initNotifications', (group) => {
   const CHANNEL = 'inbox/user-1'
 
   /** A client on a page of user 1, with the browser `b` and the push routes answering as the package's. */
-  async function boot(b: Browser, push: InboxPushSettings | null, opts: InitOptions = {}) {
+  async function boot(b: Browser, push: InboxPushSettings | null, opts: LegacyOptions = {}) {
     setPushEnvironment(b.env)
     const bindings = fakeBindings()
     const pushRequests: RecordedRequest[] = []
@@ -1225,7 +1230,7 @@ test.group('push store | initNotifications', (group) => {
       return { status: 404, headers: {}, data: {} }
     })
     const adapter = fakeAdapter()
-    const client = initNotifications(bindings, { realtime: adapter, crossTab: false, ...opts })
+    const client = initAll(bindings, { realtime: adapter, crossTab: false, ...opts })
     const page = (next: InboxPushSettings | null | undefined, identity = 'user:1', at = 1) =>
       bindings.emitPage({
         inbox: prop({
@@ -1845,7 +1850,7 @@ test.group('push store | the client across a tenant switch', (group) => {
       }
       return { status: 404, headers: {}, data: {} }
     })
-    const client = initNotifications(bindings, { crossTab: false })
+    const client = initAll(bindings, { crossTab: false })
     const page = (identity: string, owner = 'person-1', at = 1) =>
       bindings.emitPage({
         inbox: prop({

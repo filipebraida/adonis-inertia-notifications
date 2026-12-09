@@ -4,7 +4,8 @@ import { promisify } from 'node:util'
 import { test } from '@japa/runner'
 import type { http as InertiaHttp, router as InertiaRouter } from '@inertiajs/core'
 
-import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import { initAll } from './helpers.ts'
+import { getNotificationsClient } from '../../src/client/core/init.ts'
 import {
   createInertiaBindings,
   type HttpResponseLike,
@@ -688,7 +689,7 @@ test.group('createInertiaBindings', () => {
     cleanup,
   }) => {
     const { router, http, bindings } = setup(() => ({ status: 500, data: '', headers: {} }))
-    const client = initNotifications(bindings, { crossTab: false, errorToasts: true })
+    const client = initAll(bindings, { crossTab: false, errorToasts: true })
     cleanup(() => getNotificationsClient()?.destroy())
     const titles = () => client.toast.store.getSnapshot().toasts.map((t) => t.title)
 

@@ -5,13 +5,13 @@ import {
   toastActionsOf,
   viewActionsOf,
 } from '../../src/client/core/bound_actions.ts'
-import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../src/client/core/init.ts'
 import type { ActionData } from '../../src/wire.ts'
-import { fakeBindings } from './helpers.ts'
+import { fakeBindings, initAll } from './helpers.ts'
 
 function boot() {
   const bindings = fakeBindings()
-  const client = initNotifications(bindings, { crossTab: false })
+  const client = initAll(bindings, { crossTab: false })
   return { bindings, client }
 }
 

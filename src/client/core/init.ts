@@ -1,4 +1,5 @@
 import type { InboxSharedProp } from '../../wire.js'
+import { setActiveClient } from './active_client.js'
 import { connectArrivalToasts, type ArrivalToastsOption } from './arrival_toasts.js'
 import {
   connectActionErrorToasts,
@@ -15,20 +16,35 @@ import {
 import { connectCrossTab } from './cross_tab.js'
 import { connectErrorToasts, type ErrorToastsOption } from './error_toasts.js'
 import { DEFAULT_REQUEST_TIMEOUT, InboxHttp } from './http.js'
+import { readInboxProp } from './inbox_snapshot.js'
 import { createInboxApi, onInboxReset, type InboxApi } from './inbox_store.js'
 import type { InertiaBindings } from './inertia.js'
+import {
+  createPartsClient,
+  type InitOptions,
+  type NotificationsClient,
+  type NotificationsPart,
+  type PartsClient,
+} from './parts.js'
 import { createPreferencesStore, type PreferencesStore } from './preferences_store.js'
 import { createPushStore, type PushStore } from './push_store.js'
 import { connectRealtime, startPolling, type RealtimeAdapter } from './realtime.js'
-import type { ExternalStore } from './store.js'
-import {
-  connectToastSources,
-  createToastApi,
-  type ToastApi,
-  type ToastSettings,
-} from './toast_store.js'
+import { connectToastSources, createToastApi, type ToastSettings } from './toast_store.js'
 
-export interface InitOptions {
+export { activeClient, getNotificationsClient } from './active_client.js'
+export type {
+  InitOptions,
+  NotificationsClient,
+  NotificationsPart,
+  PartContext,
+  PartName,
+  RuntimeOptions,
+} from './parts.js'
+
+const LOG_PREFIX = '[adonis-inertia-notifications]'
+
+/** The 0.5 options, which `legacyParts` turns into parts. `flashKey` goes to `InitOptions`. */
+export interface LegacyOptions {
   /** Flash key the server puts toasts under. Defaults to 'notifications'. */
   flashKey?: string
   /** Name of the inbox shared prop. Defaults to 'inbox'. */
@@ -84,315 +100,303 @@ export interface InitOptions {
   alerts?: AlertsOptions
 }
 
-/** Options that can change while the client runs. */
-export interface RuntimeOptions {
-  /** See `InitOptions.errorToasts`; `undefined` leaves the current setting. */
-  errorToasts?: ErrorToastsOption
-  /** See `InitOptions.arrivalToasts`; `undefined` leaves the current setting. */
-  arrivalToasts?: ArrivalToastsOption
-  /** See `InitOptions.alerts`; an option left out keeps its value. */
-  alerts?: AlertsOptions
-}
-
-export interface NotificationsClient {
-  inbox: InboxApi
-  toast: ToastApi
-  /** The user's preferences table (404 while the app has no `preferences`). Reset when the inbox changes hands. */
-  preferences: PreferencesStore
-  /** Web push on this device (`usePush()` in React); idle while the inbox prop has no `push`. Reset when the inbox changes hands. */
-  push: PushStore
-  /** Changes options without re-creating the client. Ignored after `destroy()`. */
-  configure(opts: RuntimeOptions): void
-  /**
-   * The Inertia bindings the client runs on, used by the bound `runAction`.
-   * @internal
-   */
-  bindings: InertiaBindings
-  destroy(): void
-}
-
-const LOG_PREFIX = '[adonis-inertia-notifications]'
-
-/** One client per page: a second set of Inertia listeners would show each toast twice. */
-let active: { client: NotificationsClient; opts: InitOptions; warned: boolean } | null = null
-
-/** Listeners of `activeClient`. */
-const clientListeners = new Set<() => void>()
-
-function setActive(next: typeof active) {
-  active = next
-  for (const listener of [...clientListeners]) listener()
-}
+/** A client from `legacyParts`: every store is there. */
+export type LegacyClient = NotificationsClient &
+  Required<Pick<NotificationsClient, 'toast' | 'inbox' | 'preferences' | 'push'>>
 
 /**
- * The client `initNotifications` created (`null` before it ran and after
- * `destroy()`), with a change signal so a component layer that resolves its
- * stores once (Vue's `setup`) follows a client replaced on hot reload. The
- * server snapshot is always `null`.
+ * The whole 0.5 client as parts: `toasts`, then `inbox` with every store and
+ * connection in the order the 0.5 init made them, and `arrivalToasts`,
+ * `alerts`, `preferences` and `push` standing for what `inbox` already holds.
  *
- * @internal For the library's framework layers; not exported from
- * `./client`, so its shape may change.
+ * @internal Only the tests use it, until each store is a part of its own.
  */
-export const activeClient: ExternalStore<NotificationsClient | null> = {
-  subscribe(listener) {
-    clientListeners.add(listener)
-    return () => {
-      clientListeners.delete(listener)
-    }
-  },
-  getSnapshot: () => active?.client ?? null,
-  getServerSnapshot: () => null,
-}
+export function legacyParts(opts: LegacyOptions = {}): NotificationsPart[] {
+  // What the `inbox` part made, for the parts that stand for a piece of it.
+  let shared: {
+    preferences: PreferencesStore
+    push: PushStore
+    setArrivalToasts(mode: ArrivalToastsOption): void
+    configureAlerts(changes: AlertsOptions): void
+  } | null = null
+  const entry = 'adonis-inertia-notifications/client'
 
-const OPTION_KEYS: Array<keyof InitOptions> = [
-  'flashKey',
-  'sharedProp',
-  'realtime',
-  'poll',
-  'fallbackPoll',
-  'crossTab',
-  'maxToasts',
-  'toasts',
-  'errorToasts',
-  'arrivalToasts',
-  'requestTimeout',
-  'alerts',
-]
-
-/** `toasts` is usually an inline object: compared by its entries, not by reference. */
-function sameValue(a: unknown, b: unknown) {
-  if (a === b) return true
-  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
-  const ka = Object.keys(a)
-  const kb = Object.keys(b)
-  return (
-    ka.length === kb.length &&
-    ka.every((k) => (a as Record<string, unknown>)[k] === (b as Record<string, unknown>)[k])
-  )
-}
-
-function sameOptions(a: InitOptions, b: InitOptions) {
-  return OPTION_KEYS.every((key) => sameValue(a[key], b[key]))
-}
-
-/**
- * The prop as the client store reads it: an object with a url, or `null`
- * (logged out, which clears the inbox). Anything else is `undefined`: a
- * page that does not share the prop carries no information.
- */
-export function readInboxProp(
-  props: Record<string, unknown> | undefined,
-  name: string
-): InboxSharedProp | null | undefined {
-  const value = props?.[name]
-  if (value === null) return null
-  if (typeof value !== 'object' || typeof (value as { url?: unknown }).url !== 'string') {
-    return undefined
+  const toasts: NotificationsPart<'toasts'> = {
+    name: 'toasts',
+    requires: [],
+    entry: `${entry}/toasts`,
+    options: { maxToasts: opts.maxToasts, toasts: opts.toasts, errorToasts: opts.errorToasts },
+    setup({ bindings, flashKey }) {
+      const toast = createToastApi({
+        settings: { ...opts.toasts, limit: opts.toasts?.limit ?? opts.maxToasts },
+        bindings,
+      })
+      const disposers: Array<() => void> = []
+      let offErrorToasts: () => void = () => {}
+      try {
+        disposers.push(connectToastSources(toast, bindings, flashKey))
+        offErrorToasts = connectErrorToasts(toast, bindings, opts.errorToasts)
+        // Read at dispose time: `configure()` may have swapped it.
+        disposers.push(() => offErrorToasts())
+      } catch (error) {
+        for (const dispose of disposers.splice(0)) dispose()
+        throw error
+      }
+      return {
+        api: toast,
+        configure(changes) {
+          if (changes.errorToasts === undefined) return
+          offErrorToasts()
+          offErrorToasts = connectErrorToasts(toast, bindings, changes.errorToasts)
+        },
+        destroy() {
+          for (const dispose of disposers.splice(0)) dispose()
+          // Clears toasts and every pending timer; nothing may fire after destroy.
+          toast.destroy()
+        },
+      }
+    },
   }
-  return value as InboxSharedProp
+
+  const inbox: NotificationsPart<'inbox'> = {
+    name: 'inbox',
+    requires: ['toasts'],
+    entry: `${entry}/inbox`,
+    options: {
+      sharedProp: opts.sharedProp,
+      realtime: opts.realtime,
+      poll: opts.poll,
+      fallbackPoll: opts.fallbackPoll,
+      crossTab: opts.crossTab,
+      requestTimeout: opts.requestTimeout,
+    },
+    setup(ctx) {
+      const { bindings } = ctx
+      const toast = ctx.get('toasts')
+      const sharedProp = opts.sharedProp ?? 'inbox'
+      // Normalizes `false` too, so `adapter?.uid()` stays safe.
+      const adapter = opts.realtime || null
+      const poll = opts.poll
+      const crossTab = opts.crossTab ?? true
+      const requestTimeout = opts.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT
+      // `setTimeout` fires at once past 2^31 − 1 ms (24.8 days).
+      if (
+        !(requestTimeout > 0) ||
+        !Number.isFinite(requestTimeout) ||
+        requestTimeout > 2 ** 31 - 1
+      ) {
+        throw new RangeError(
+          `${LOG_PREFIX} requestTimeout must be a positive number of ms, at most 2147483647`
+        )
+      }
+
+      let destroyed = false
+      // A 401 means the session expired: the inbox is shown signed out, as on a
+      // page without the prop, until a page brings it back.
+      const signOut = () => {
+        if (!api.store.getSnapshot().signedOut) api.hydrate(null)
+      }
+      // The url is read lazily, so `api` is only used once a request is made.
+      const http = new InboxHttp(bindings, {
+        baseUrl: () => api.store.getSnapshot().url,
+        uid: () => adapter?.uid() ?? null,
+        timeout: requestTimeout,
+        onUnauthorized: signOut,
+      })
+      const api: InboxApi = createInboxApi(http, { bindings })
+      const preferences = createPreferencesStore(http, {
+        // No url once destroyed, so a table still on screen loads nothing.
+        url: () => (destroyed ? '' : api.store.getSnapshot().url),
+        onFailure: preferencesFailureToast(toast),
+      })
+      // Its own http: the inbox aborts its requests when it changes hands (a
+      // tenant switch), but the device belongs to the person.
+      const pushHttp = new InboxHttp(bindings, {
+        baseUrl: () => api.store.getSnapshot().url,
+        uid: () => adapter?.uid() ?? null,
+        timeout: requestTimeout,
+        onUnauthorized: signOut,
+      })
+      const push = createPushStore({
+        http: pushHttp,
+        inbox: api,
+        bindings,
+        seesToast: (id) =>
+          toast.store.getSnapshot().toasts.some((t) => t.id === id && t.state !== 'closing'),
+        onFailure: pushFailureToast(toast),
+      })
+
+      let lastProp: InboxSharedProp | null = null
+      const disposers: Array<() => void> = []
+      let arrivalToasts: ArrivalToastsOption = opts.arrivalToasts ?? 'requested'
+      // Created when an option first turns on; does nothing without a document.
+      checkAlertsOptions(opts.alerts)
+      let alerts: BrowserAlerts | null = null
+      const configureAlerts = (changes: AlertsOptions) => {
+        if (alerts) return alerts.configure(changes)
+        // Through the push worker's registration when active, so a click goes the way of a push.
+        alerts = connectBrowserAlerts(api, changes, {
+          registration: push.registration,
+          // `push.preview: 'generic'` covers the page's own notification too.
+          genericTitle: () => genericTitleOf(lastProp?.push),
+        })
+      }
+      // A failing setup step must not leave earlier listeners attached to Inertia.
+      try {
+        disposers.push(connectArrivalToasts(api, toast, () => arrivalToasts))
+        disposers.push(connectActionErrorToasts(api, toast))
+        // Another user, tenant or a logout: the table and pending answers are stale.
+        disposers.push(onInboxReset(api, () => preferences.reset()))
+        disposers.push(
+          bindings.onPage((props, source) => {
+            const prop = readInboxProp(props, sharedProp)
+            // A page without the key: nothing to hydrate, but a waiting load ends.
+            if (prop === undefined) return api.hydrate(undefined)
+            // `router.push()` reuses the props in memory and announces them like
+            // a server visit. A server answer is always a new object, so seeing
+            // the same one again must not hydrate: it would undo confirmed counts.
+            if (prop !== null && prop === lastProp) return
+            lastProp = prop
+            api.hydrate(prop, { source })
+            // After the inbox, whose reset (another user) the push store hears first.
+            push.hydrate(prop?.push, { stale: source === 'history' || source === 'cached' })
+          })
+        )
+
+        if (adapter) {
+          // The prop was rendered before the subscription existed, so a message
+          // in between is lost: refetch the counts once each subscription is confirmed.
+          disposers.push(
+            connectRealtime(api, adapter, { onLive: () => void api.refresh({ list: false }) })
+          )
+        }
+
+        // 0, false, null and unset mean off, so `poll: condition && 5000` works.
+        // NaN is not among them: it reaches startPolling and throws.
+        const polling = poll !== undefined && poll !== null && poll !== false && poll !== 0
+        if (polling) disposers.push(startPolling(api, poll))
+
+        // Same rules as `poll`, validated here so it does not fail mid-outage.
+        const fallback = opts.fallbackPoll === undefined ? 30000 : opts.fallbackPoll
+        const fallbackOn = fallback !== null && fallback !== false && fallback !== 0
+        if (fallbackOn && !(fallback > 0)) {
+          throw new RangeError(`${LOG_PREFIX} fallbackPoll must be a positive number`)
+        }
+        if (adapter?.onStatus && !polling && fallbackOn) {
+          let stop: (() => void) | null = null
+          disposers.push(
+            adapter.onStatus((up) => {
+              stop?.()
+              stop = up ? null : startPolling(api, fallback)
+            })
+          )
+          disposers.push(() => stop?.())
+        }
+
+        // Node also has a BroadcastChannel; a server render must not open one.
+        if (crossTab && typeof window !== 'undefined') disposers.push(connectCrossTab(api))
+
+        if (opts.alerts) configureAlerts(opts.alerts)
+        disposers.push(() => alerts?.destroy())
+      } catch (error) {
+        for (const dispose of disposers.splice(0)) dispose()
+        throw error
+      }
+
+      shared = {
+        preferences,
+        push,
+        setArrivalToasts: (mode) => (arrivalToasts = mode),
+        configureAlerts,
+      }
+      return {
+        api,
+        destroy() {
+          destroyed = true
+          for (const dispose of disposers.splice(0)) dispose()
+          // Before the inbox, whose destroy runs reset listeners: this is no sign-out.
+          push.destroy()
+          api.destroy()
+          preferences.reset()
+        },
+      }
+    },
+  }
+
+  const noop = () => {}
+  return [
+    toasts,
+    inbox,
+    {
+      name: 'arrivalToasts',
+      requires: ['toasts', 'inbox'],
+      entry: `${entry}/arrival-toasts`,
+      options: { arrivalToasts: opts.arrivalToasts },
+      setup: () => ({
+        configure(changes) {
+          if (changes.arrivalToasts !== undefined) shared?.setArrivalToasts(changes.arrivalToasts)
+        },
+        destroy: noop,
+      }),
+    },
+    {
+      name: 'alerts',
+      requires: ['inbox'],
+      entry: `${entry}/alerts`,
+      options: { alerts: opts.alerts },
+      setup: () => ({
+        configure(changes) {
+          if (changes.alerts !== undefined) shared?.configureAlerts(changes.alerts)
+        },
+        destroy: noop,
+      }),
+    },
+    {
+      name: 'preferences',
+      requires: ['inbox'],
+      entry: `${entry}/preferences`,
+      setup: () => ({ api: shared!.preferences, destroy: noop }),
+    } satisfies NotificationsPart<'preferences'>,
+    {
+      name: 'push',
+      requires: ['inbox'],
+      entry: `${entry}/push`,
+      setup: () => ({ api: shared!.push, destroy: noop }),
+    } satisfies NotificationsPart<'push'>,
+  ]
 }
 
+const NO_PARTS = `${LOG_PREFIX} initNotifications() needs its parts since 0.6: see the migration guide (docs/migration.md)`
+
+/** The running client, and how to tell whether a repeated init asks for the same one. */
+let active: (PartsClient & { warned: boolean }) | null = null
+
 /**
- * Wires the stores to Inertia, the realtime transport, other tabs and
- * polling. Must run before `createInertiaApp`: the first page props only
- * reach listeners subscribed before the initial `navigate` event.
+ * Starts the parts `opts` lists, each after the ones it requires. Must run
+ * before `createInertiaApp`: the first page props only reach listeners
+ * subscribed before the initial `navigate` event.
  *
- * Repeated calls return the existing client, ignoring later options, until
- * `destroy()`.
+ * Repeated calls return the existing client, ignoring later parts and
+ * options, until `destroy()`.
  */
 export function initNotifications(
   bindings: InertiaBindings,
-  opts: InitOptions = {}
+  opts: InitOptions
 ): NotificationsClient {
+  if (!opts || !Array.isArray(opts.parts)) throw new Error(NO_PARTS)
   if (active) {
-    if (!active.warned && !sameOptions(active.opts, opts)) {
+    if (!active.warned && !active.matches(opts)) {
       active.warned = true
       console.warn(`${LOG_PREFIX} initNotifications() already ran; ignoring the new options`)
     }
     return active.client
   }
-
-  const flashKey = opts.flashKey ?? 'notifications'
-  const sharedProp = opts.sharedProp ?? 'inbox'
-  // Normalizes `false` too, so `adapter?.uid()` stays safe.
-  const adapter = opts.realtime || null
-  const poll = opts.poll
-  const crossTab = opts.crossTab ?? true
-  const requestTimeout = opts.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT
-  // `setTimeout` fires at once past 2^31 − 1 ms (24.8 days).
-  if (!(requestTimeout > 0) || !Number.isFinite(requestTimeout) || requestTimeout > 2 ** 31 - 1) {
-    throw new RangeError(
-      `${LOG_PREFIX} requestTimeout must be a positive number of ms, at most 2147483647`
-    )
-  }
-
-  const toast = createToastApi({
-    settings: { ...opts.toasts, limit: opts.toasts?.limit ?? opts.maxToasts },
-    bindings,
+  const made = createPartsClient(bindings, opts, (client) => {
+    if (active?.client !== client) return
+    active = null
+    setActiveClient(null)
   })
-  // A 401 means the session expired: the inbox is shown signed out, as on a
-  // page without the prop, until a page brings it back.
-  const signOut = () => {
-    if (!inbox.store.getSnapshot().signedOut) inbox.hydrate(null)
-  }
-  // The url is read lazily, so `inbox` is only used once a request is made.
-  const http = new InboxHttp(bindings, {
-    baseUrl: () => inbox.store.getSnapshot().url,
-    uid: () => adapter?.uid() ?? null,
-    timeout: requestTimeout,
-    onUnauthorized: signOut,
-  })
-  const inbox = createInboxApi(http, { bindings })
-  const preferences = createPreferencesStore(http, {
-    // No url once destroyed, so a table still on screen loads nothing.
-    url: () => (destroyed ? '' : inbox.store.getSnapshot().url),
-    onFailure: preferencesFailureToast(toast),
-  })
-  // Its own http: the inbox aborts its requests when it changes hands (a
-  // tenant switch), but the device belongs to the person.
-  const pushHttp = new InboxHttp(bindings, {
-    baseUrl: () => inbox.store.getSnapshot().url,
-    uid: () => adapter?.uid() ?? null,
-    timeout: requestTimeout,
-    onUnauthorized: signOut,
-  })
-  const push = createPushStore({
-    http: pushHttp,
-    inbox,
-    bindings,
-    seesToast: (id) =>
-      toast.store.getSnapshot().toasts.some((t) => t.id === id && t.state !== 'closing'),
-    onFailure: pushFailureToast(toast),
-  })
-
-  let lastProp: InboxSharedProp | null = null
-  const disposers: Array<() => void> = []
-  let offErrorToasts: () => void = () => {}
-  let arrivalToasts: ArrivalToastsOption = opts.arrivalToasts ?? 'requested'
-  // Created when an option first turns on; does nothing without a document.
-  checkAlertsOptions(opts.alerts)
-  let alerts: BrowserAlerts | null = null
-  const configureAlerts = (changes: AlertsOptions) => {
-    if (alerts) return alerts.configure(changes)
-    // Through the push worker's registration when active, so a click goes the way of a push.
-    alerts = connectBrowserAlerts(inbox, changes, {
-      registration: push.registration,
-      // `push.preview: 'generic'` covers the page's own notification too.
-      genericTitle: () => genericTitleOf(lastProp?.push),
-    })
-  }
-  // A failing setup step must not leave earlier listeners attached to Inertia.
-  try {
-    disposers.push(connectToastSources(toast, bindings, flashKey))
-    offErrorToasts = connectErrorToasts(toast, bindings, opts.errorToasts)
-    // Read at dispose time: `configure()` may have swapped it.
-    disposers.push(() => offErrorToasts())
-    disposers.push(connectArrivalToasts(inbox, toast, () => arrivalToasts))
-    disposers.push(connectActionErrorToasts(inbox, toast))
-    // Another user, tenant or a logout: the table and pending answers are stale.
-    disposers.push(onInboxReset(inbox, () => preferences.reset()))
-    disposers.push(
-      bindings.onPage((props, source) => {
-        const prop = readInboxProp(props, sharedProp)
-        // A page without the key: nothing to hydrate, but a waiting load ends.
-        if (prop === undefined) return inbox.hydrate(undefined)
-        // `router.push()` reuses the props in memory and announces them like
-        // a server visit. A server answer is always a new object, so seeing
-        // the same one again must not hydrate: it would undo confirmed counts.
-        if (prop !== null && prop === lastProp) return
-        lastProp = prop
-        inbox.hydrate(prop, { source })
-        // After the inbox, whose reset (another user) the push store hears first.
-        push.hydrate(prop?.push, { stale: source === 'history' || source === 'cached' })
-      })
-    )
-
-    if (adapter) {
-      // The prop was rendered before the subscription existed, so a message
-      // in between is lost: refetch the counts once each subscription is confirmed.
-      disposers.push(
-        connectRealtime(inbox, adapter, { onLive: () => void inbox.refresh({ list: false }) })
-      )
-    }
-
-    // 0, false, null and unset mean off, so `poll: condition && 5000` works.
-    // NaN is not among them: it reaches startPolling and throws.
-    if (poll !== undefined && poll !== null && poll !== false && poll !== 0) {
-      disposers.push(startPolling(inbox, poll))
-    }
-
-    const polling = poll !== undefined && poll !== null && poll !== false && poll !== 0
-    // Same rules as `poll`, validated here so it does not fail mid-outage.
-    const fallback = opts.fallbackPoll === undefined ? 30000 : opts.fallbackPoll
-    const fallbackOn = fallback !== null && fallback !== false && fallback !== 0
-    if (fallbackOn && !(fallback > 0)) {
-      throw new RangeError('[adonis-inertia-notifications] fallbackPoll must be a positive number')
-    }
-    if (adapter?.onStatus && !polling && fallbackOn) {
-      let stop: (() => void) | null = null
-      disposers.push(
-        adapter.onStatus((up) => {
-          stop?.()
-          stop = up ? null : startPolling(inbox, fallback)
-        })
-      )
-      disposers.push(() => stop?.())
-    }
-
-    // Node also has a BroadcastChannel; a server render must not open one.
-    if (crossTab && typeof window !== 'undefined') disposers.push(connectCrossTab(inbox))
-
-    if (opts.alerts) configureAlerts(opts.alerts)
-    disposers.push(() => alerts?.destroy())
-  } catch (error) {
-    for (const dispose of disposers.splice(0)) dispose()
-    throw error
-  }
-
-  let destroyed = false
-  const client: NotificationsClient = {
-    inbox,
-    toast,
-    preferences,
-    push,
-    bindings,
-    configure(changes) {
-      if (destroyed) return
-      if (changes.errorToasts !== undefined) {
-        offErrorToasts()
-        offErrorToasts = connectErrorToasts(toast, bindings, changes.errorToasts)
-        // Keep the stored options current, or a repeated `initNotifications()` (HMR) warns.
-        if (active?.client === client) active.opts.errorToasts = changes.errorToasts
-      }
-      if (changes.arrivalToasts !== undefined) {
-        arrivalToasts = changes.arrivalToasts
-        if (active?.client === client) active.opts.arrivalToasts = changes.arrivalToasts
-      }
-      if (changes.alerts !== undefined) {
-        configureAlerts(changes.alerts)
-        if (active?.client === client) {
-          active.opts.alerts = { ...active.opts.alerts, ...changes.alerts }
-        }
-      }
-    },
-    destroy() {
-      if (destroyed) return
-      destroyed = true
-      for (const dispose of disposers.splice(0)) dispose()
-      // Clears toasts and every pending timer; nothing may fire after destroy.
-      toast.destroy()
-      // Before the inbox, whose destroy runs reset listeners: this is no sign-out.
-      push.destroy()
-      inbox.destroy()
-      preferences.reset()
-      if (active?.client === client) setActive(null)
-    },
-  }
-  setActive({ client, opts: { ...opts }, warned: false })
-  return client
-}
-
-/** The client `initNotifications` created, or null before it ran (or after `destroy()`). */
-export function getNotificationsClient(): NotificationsClient | null {
-  return active?.client ?? null
+  active = { ...made, warned: false }
+  setActiveClient(made.client)
+  return made.client
 }

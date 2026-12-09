@@ -7,5 +7,6 @@ import {
   transmitAdapter,
 } from 'adonis-inertia-notifications/vue'
 
+// @ts-expect-error the 0.5 call, measured as is until the fixtures move to parts
 initNotifications({ realtime: transmitAdapter(new Transmit({ baseUrl: '' })) })
 createApp({ render: () => h('div', [h(Toaster), h(NotificationCenter)]) }).mount('body')

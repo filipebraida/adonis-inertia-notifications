@@ -1,14 +1,11 @@
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
 import { NotificationHoursEditor, NotificationsProvider } from '../../../src/client/react/index.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { fakeBindings, type RecordedRequest, initAll } from '../helpers.ts'
 import { BASE, ok, prop, tick } from '../inbox_setup.ts'
 import { digestTable, hours } from './digest_fixtures.ts'
 
@@ -27,7 +24,7 @@ function create() {
     }
     return ok({ items: [], nextCursor: null, counts: { unread: 0, unseen: 0, at: 1 } })
   })
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   const answer = async (call: Call, res: HttpResponseLike) => {
     await act(async () => {
       call.resolve(res)

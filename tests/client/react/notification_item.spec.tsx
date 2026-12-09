@@ -4,10 +4,7 @@ import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   ItemGroup,
   NotificationItem,
@@ -20,7 +17,7 @@ import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
 import type { ActionData, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const NOW = Date.parse('2026-12-01T10:05:00.000Z')
@@ -52,7 +49,7 @@ async function boot(allowedActions?: string[]) {
       ? ok({ change: { action: req.url.split('/').pop(), ids: [ID1] }, counts: counts(0, 0, 9) })
       : { status: 404, headers: {}, data: {} }
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await act(async () => {
     bindings.emitPage({ inbox: prop(allowedActions ? { allowedActions } : {}) })
   })

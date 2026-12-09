@@ -3,7 +3,7 @@ import { test } from '@japa/runner'
 
 import { InboxHttp, InboxTimeoutError } from '../../src/client/core/http.ts'
 import { SECOND_REREAD_MS } from '../../src/client/core/inbox_store.ts'
-import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../src/client/core/init.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import {
@@ -14,7 +14,7 @@ import {
   receives,
 } from '../../src/client/core/preferences_store.ts'
 import type { PreferencesResponse } from '../../src/wire.ts'
-import { fakeBindings, fakeClock, type RecordedRequest } from './helpers.ts'
+import { fakeBindings, fakeClock, type RecordedRequest, initAll } from './helpers.ts'
 import { BASE, ok, prop, tick } from './inbox_setup.ts'
 
 interface Call {
@@ -966,7 +966,7 @@ test.group('initNotifications | preferences', (group) => {
       }
       return { status: 404, headers: {}, data: {} }
     })
-    const notifications = initNotifications(bindings, { crossTab: false })
+    const notifications = initAll(bindings, { crossTab: false })
     const toasts = () =>
       notifications.toast.store
         .getSnapshot()

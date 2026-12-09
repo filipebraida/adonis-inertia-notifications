@@ -3,7 +3,7 @@
 // object and one warning.
 import type { ActionData } from '../../wire.js'
 import { runAction as runActionWith } from './actions.js'
-import { getNotificationsClient } from './init.js'
+import { getNotificationsClient } from './active_client.js'
 import type {
   ActionClick,
   PromiseMessages,
@@ -22,8 +22,8 @@ let warnedAction = false
 
 /** Calls `fn` on the active client, or warns once and returns `fallback`. */
 function viaClient<T>(fn: (api: ToastApi) => T, fallback: T): T {
-  const client = getNotificationsClient()
-  if (client) return fn(client.toast)
+  const api = getNotificationsClient()?.toast
+  if (api) return fn(api)
   if (!warnedToast) {
     warnedToast = true
     console.warn('[adonis-inertia-notifications] toast called before initNotifications(); ignored')
@@ -82,8 +82,8 @@ export const toast: ToastFunction = Object.assign(
     dismiss: (id?: string, reason?: ToastCloseReason) =>
       viaClient((api) => api.dismiss(id, reason), undefined),
     promise<T>(p: Promise<T> | (() => Promise<T>), msgs: PromiseMessages<T>): PromiseToast<T> {
-      const client = getNotificationsClient()
-      if (client) return client.toast.promise(p, msgs)
+      const api = getNotificationsClient()?.toast
+      if (api) return api.promise(p, msgs)
       viaClient(noop, undefined)
       let result: Promise<T>
       try {
@@ -98,8 +98,8 @@ export const toast: ToastFunction = Object.assign(
       msgs: TrackMessages,
       visit?: V
     ): V & VisitCallbacks {
-      const client = getNotificationsClient()
-      if (client) return client.toast.track(msgs, visit)
+      const api = getNotificationsClient()?.toast
+      if (api) return api.track(msgs, visit)
       viaClient(noop, undefined)
       const own = (visit ?? {}) as Partial<VisitCallbacks>
       return {

@@ -133,9 +133,6 @@ test.group('Import graph', () => {
     'core/preferences_store',
     'ui/inbox_header',
   ]
-  // `initNotifications` still builds every store: the snapshot reaches the list only
-  // through it, until init composes the parts the app passes.
-  const throughInit: Record<string, string[]> = { 'core/inbox_snapshot': [core('init')] }
 
   test('{$self} does not reach the list')
     .with(consumers)
@@ -143,16 +140,7 @@ test.group('Import graph', () => {
       assertNoPath(
         assert,
         resolve(ROOT, 'src/client', `${name}.ts`),
-        named('inbox_list', 'inbox_store'),
-        throughInit[name]
+        named('inbox_list', 'inbox_store')
       )
     })
-
-  test('the snapshot reaches the list only through init', ({ assert }) => {
-    const path = pathTo(resolve(CORE, 'inbox_snapshot.ts'), named('inbox_list', 'inbox_store'))
-    assert.deepEqual(
-      path?.slice(0, 2).map((file) => relative(CORE, file)),
-      ['inbox_snapshot.ts', 'init.ts']
-    )
-  })
 })

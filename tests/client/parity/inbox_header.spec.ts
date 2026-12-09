@@ -2,16 +2,13 @@
 import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { inboxTabId } from '../../../src/client/ui/inbox_header.ts'
 import { setTranslations } from '../../../src/client/ui/translations.ts'
 import { snoozeTime } from '../../../src/client/ui/inbox_item.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupFrameworks, frameworks, type Framework } from './driver.ts'
 import { canonical, withKeyboardBrowser } from './dom.ts'
@@ -43,7 +40,7 @@ async function boot(
       ? ok({ items, nextCursor: null, counts: c })
       : ok({ change: { action: 'read', ids: [] }, counts: c })
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await fw.act(() => {
     bindings.emitPage({ inbox: prop({ counts: c, ...over }) })
   })
@@ -480,7 +477,7 @@ function scenarios(fw: Framework) {
   }) => {
     const bindings = fakeBindings()
     bindings.respond(() => ok({ items: [], nextCursor: null, counts: fullCounts(5) }))
-    const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
     void client.inbox.view('center').load({ tab: 'gone', category: 'billing' })
     const { tab, tabs } = await mount(fw)
     assert.deepEqual(
@@ -734,7 +731,7 @@ function pauseScenarios(fw: Framework) {
     await click(menuButton()!)
     const tomorrow = menu()!.querySelector<HTMLElement>('[data-inbox-pause-option="tomorrow"]')!
     // The store's estimate of the server's clock moves a day on (no Date is faked).
-    const inbox = getNotificationsClient()!.inbox
+    const inbox = getNotificationsClient()!.inbox!
     const later = inbox.serverNow() + 24 * HOUR + 60_000
     inbox.serverNow = () => later
     await fw.act(async () => {

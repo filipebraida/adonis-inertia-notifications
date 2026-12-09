@@ -3,10 +3,7 @@ import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 import { KeepAlive, defineComponent, h, ref, withModifiers } from 'vue'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   ItemGroup,
   NotificationItem,
@@ -16,7 +13,7 @@ import {
 } from '../../../src/client/vue/index.ts'
 import type { ActionData, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupVue, flush, hydrateVue, mountVue, renderVueToString } from './harness.ts'
 
@@ -53,7 +50,7 @@ async function boot() {
       ? ok({ change: { action: req.url.split('/').pop(), ids: [ID1] }, counts: counts(0, 0, 9) })
       : { status: 404, headers: {}, data: {} }
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   bindings.emitPage({ inbox: prop() })
   await flush()
   const posts = () => bindings.requests.filter((r) => r.method === 'post').map((r) => r.url)

@@ -1,6 +1,6 @@
 import type { InboxSharedProp } from '../../wire.js'
 import { serverSharedState, type InboxSharedState } from './inbox_counts.js'
-import { getNotificationsClient, readInboxProp } from './init.js'
+import { getNotificationsClient } from './active_client.js'
 
 /** What the server render and the browser's hydration both start from. */
 export interface InboxSnapshot {
@@ -20,7 +20,22 @@ export interface NotificationsPage {
   props: Record<string, unknown>
 }
 
-export { readInboxProp }
+/**
+ * The prop as the client store reads it: an object with a url, or `null`
+ * (logged out, which clears the inbox). Anything else is `undefined`: a
+ * page that does not share the prop carries no information.
+ */
+export function readInboxProp(
+  props: Record<string, unknown> | undefined,
+  name: string
+): InboxSharedProp | null | undefined {
+  const value = props?.[name]
+  if (value === null) return null
+  if (typeof value !== 'object' || typeof (value as { url?: unknown }).url !== 'string') {
+    return undefined
+  }
+  return value as InboxSharedProp
+}
 
 /**
  * The provider's snapshot of a page. `now` falls back to `counts.at`. Returns

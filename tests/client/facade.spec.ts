@@ -1,8 +1,8 @@
 import { test } from '@japa/runner'
 
-import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../src/client/core/init.ts'
 import type { ActionData } from '../../src/wire.ts'
-import { fakeBindings } from './helpers.ts'
+import { fakeBindings, initAll } from './helpers.ts'
 
 type Facade = typeof import('../../src/client/core/facade.ts')
 
@@ -43,7 +43,7 @@ const action = (url: string): ActionData => ({
 
 function boot() {
   const bindings = fakeBindings()
-  const client = initNotifications(bindings, { crossTab: false })
+  const client = initAll(bindings, { crossTab: false })
   return { bindings, client }
 }
 

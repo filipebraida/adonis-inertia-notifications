@@ -19,9 +19,9 @@ import {
 } from '../../../src/client/ui/notification_center.ts'
 import { icons } from '../../../src/client/ui/icons.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
-import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import {
   BASE as INBOX_BASE,
   counts as inboxCounts,
@@ -1484,7 +1484,7 @@ test.group('notification center | the panel session', (group) => {
       return { status: 500, headers: {}, data: {} }
     })
     const adapter = fakeAdapter()
-    const client = initNotifications(bindings, { crossTab: false, realtime: adapter })
+    const client = initAll(bindings, { crossTab: false, realtime: adapter })
     bindings.emitPage({ inbox: inboxProp({ channel: CHANNEL }) })
     await tick()
     let at = 1

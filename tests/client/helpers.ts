@@ -4,6 +4,20 @@ import type {
   PageSource,
   RequestFailure,
 } from '../../src/client/core/inertia.ts'
+import {
+  initNotifications,
+  legacyParts,
+  type LegacyClient,
+  type LegacyOptions,
+} from '../../src/client/core/init.ts'
+
+export type { LegacyOptions }
+
+/** The whole 0.5 client on `bindings`, every store as a part. */
+export function initAll(bindings: InertiaBindings, opts: LegacyOptions = {}): LegacyClient {
+  const client = initNotifications(bindings, { flashKey: opts.flashKey, parts: legacyParts(opts) })
+  return client as LegacyClient
+}
 
 export interface RecordedRequest {
   method: 'get' | 'post' | 'delete'

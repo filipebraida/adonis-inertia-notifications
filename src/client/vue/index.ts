@@ -239,7 +239,7 @@ export type { ToastPosition } from '../../wire.js'
  * Starts the notifications client on Inertia's own router and http client. Call it before
  * `createInertiaApp`, or the first page's props are missed.
  */
-export function initNotifications(opts?: InitOptions): NotificationsClient {
+export function initNotifications(opts: InitOptions): NotificationsClient {
   return initCore(createInertiaBindings(router, http), opts)
 }
 

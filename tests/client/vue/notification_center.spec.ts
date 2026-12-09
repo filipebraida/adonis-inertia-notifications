@@ -3,10 +3,7 @@ import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 import { KeepAlive, defineComponent, h, isRef, ref, withModifiers, type VNode } from 'vue'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
   NotificationItem,
@@ -14,7 +11,7 @@ import {
 } from '../../../src/client/vue/index.ts'
 import type { InboxCounts, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupVue, flush, mountVue } from './harness.ts'
 
@@ -79,7 +76,7 @@ async function boot(pages: Array<{ items: InboxItem[]; nextCursor: string | null
     }
     return ok({ change: { action: 'read', ids: [] }, counts: c })
   })
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   bindings.emitPage({ inbox: prop({ counts: c, channel: CHANNEL }) })
   await flush()
   return { bindings, client }

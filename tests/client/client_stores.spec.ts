@@ -5,12 +5,8 @@ import {
   resolveClientStores,
   type ClientStores,
 } from '../../src/client/core/client_stores.ts'
-import {
-  activeClient,
-  getNotificationsClient,
-  initNotifications,
-} from '../../src/client/core/init.ts'
-import { fakeBindings } from './helpers.ts'
+import { activeClient, getNotificationsClient } from '../../src/client/core/init.ts'
+import { fakeBindings, initAll } from './helpers.ts'
 
 function withoutWindow<T>(fn: () => T): T {
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')!
@@ -33,15 +29,15 @@ test.group('resolveClientStores', (group) => {
   })
 
   test('the active client wins over a held one', ({ assert }) => {
-    const first = initNotifications(fakeBindings(), { crossTab: false })
+    const first = initAll(fakeBindings(), { crossTab: false })
     first.destroy()
-    const second = initNotifications(fakeBindings(), { crossTab: false })
+    const second = initAll(fakeBindings(), { crossTab: false })
     assert.strictEqual(resolveClientStores(first), second)
     assert.strictEqual(resolveClientStores(null), second)
   })
 
   test('a held client is kept after destroy()', ({ assert }) => {
-    const client = initNotifications(fakeBindings(), { crossTab: false })
+    const client = initAll(fakeBindings(), { crossTab: false })
     const held = resolveClientStores(null)
     client.destroy()
     assert.strictEqual(resolveClientStores(held), client)
@@ -68,18 +64,18 @@ test.group('resolveClientStores', (group) => {
     assert.isNull(activeClient.getSnapshot())
     let calls = 0
     const stop = activeClient.subscribe(() => calls++)
-    const first = initNotifications(fakeBindings(), { crossTab: false })
+    const first = initAll(fakeBindings(), { crossTab: false })
     assert.strictEqual(activeClient.getSnapshot(), first)
     assert.equal(calls, 1)
     // A repeated call returns the same client: no change.
-    initNotifications(fakeBindings(), { crossTab: false })
+    initAll(fakeBindings(), { crossTab: false })
     assert.equal(calls, 1)
     first.destroy()
     assert.isNull(activeClient.getSnapshot())
     assert.equal(calls, 2)
     first.destroy()
     assert.equal(calls, 2)
-    const second = initNotifications(fakeBindings(), { crossTab: false })
+    const second = initAll(fakeBindings(), { crossTab: false })
     assert.strictEqual(activeClient.getSnapshot(), second)
     assert.equal(calls, 3)
     stop()
@@ -89,7 +85,7 @@ test.group('resolveClientStores', (group) => {
 
   // Fails if a server render could see a browser's client through the signal.
   test('activeClient on the server: always null', ({ assert }) => {
-    initNotifications(fakeBindings(), { crossTab: false })
+    initAll(fakeBindings(), { crossTab: false })
     assert.isNull(activeClient.getServerSnapshot())
   })
 })

@@ -5,10 +5,7 @@ import { StrictMode, type ReactNode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
   NotificationList,
@@ -17,7 +14,7 @@ import {
 } from '../../../src/client/react/index.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings, type FakeBindings, type RecordedRequest } from '../helpers.ts'
+import { fakeBindings, type FakeBindings, type RecordedRequest, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const CHANNEL = 'notifications/users/1'
@@ -193,7 +190,7 @@ async function boot({
     return { status: 404, headers: {}, data: {} }
   })
   const adapter = fakeAdapter()
-  const client = initCore(bindings, { realtime: adapter, crossTab: false })
+  const client = initAll(bindings, { realtime: adapter, crossTab: false })
   const inboxProp = prop({ counts: c, channel: CHANNEL, ...SHARED, ...shared })
   const emit = () => act(async () => bindings.emitPage({ inbox: inboxProp }))
   if (hydrate) await emit()
@@ -238,7 +235,7 @@ const key = (target: HTMLElement, k: string) =>
     fireEvent.keyDown(target, { key: k })
   })
 
-const view = (name = 'page') => getNotificationsClient()!.inbox.view(name).store.getSnapshot()
+const view = (name = 'page') => getNotificationsClient()!.inbox!.view(name).store.getSnapshot()
 
 test.group('NotificationList', (group) => {
   let restore: Array<() => void> = []
@@ -1109,7 +1106,7 @@ test.group('NotificationList', (group) => {
         warnings.filter((w) => String(w[0]).includes('inbox prop')),
         []
       )
-      assert.isTrue(getNotificationsClient()!.inbox.store.getSnapshot().signedOut)
+      assert.isTrue(getNotificationsClient()!.inbox!.store.getSnapshot().signedOut)
     } finally {
       console.warn = original
     }
@@ -1530,7 +1527,7 @@ test.group('NotificationList', (group) => {
     m.view.unmount()
     await settle()
     // A popstate after leaving loads nothing.
-    const before = getNotificationsClient()!.inbox.view('page').store.getSnapshot()
+    const before = getNotificationsClient()!.inbox!.view('page').store.getSnapshot()
     await act(async () => window.dispatchEvent(new PopStateEvent('popstate')))
     assert.isFalse(before.loaded && view().loading)
   })

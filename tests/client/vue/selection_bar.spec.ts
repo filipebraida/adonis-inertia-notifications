@@ -3,10 +3,7 @@ import { test } from '@japa/runner'
 import { fireEvent } from '@testing-library/dom'
 import { KeepAlive, defineComponent, h, isRef, ref } from 'vue'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   ItemGroup,
   SelectionBar,
@@ -15,7 +12,7 @@ import {
   useSelection,
 } from '../../../src/client/vue/index.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { ID1, ID2, counts, item, ok, prop } from '../inbox_setup.ts'
 import { cleanupVue, flush, mountVue } from './harness.ts'
 
@@ -35,7 +32,7 @@ async function boot() {
       ? ok({ items: [item(ID1), item(ID2), item(ID3)], nextCursor: null, counts: counts(3, 3, 1) })
       : ok({ change: { action: 'read', ids: [] }, counts: counts(3, 3, 1) })
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   bindings.emitPage({ inbox: prop() })
   await client.inbox.view('center').load()
   await flush()

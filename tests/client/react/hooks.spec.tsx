@@ -3,10 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode, useEffect } from 'react'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient, legacyParts } from '../../../src/client/core/init.ts'
 import {
   initNotifications,
   runAction,
@@ -16,7 +13,7 @@ import {
 } from '../../../src/client/react/index.ts'
 import type { ActionData } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const CHANNEL = 'notifications/users/1'
@@ -73,7 +70,7 @@ function boot() {
       : { status: 404, headers: {}, data: {} }
   )
   const adapter = fakeAdapter()
-  const client = initCore(bindings, { realtime: adapter, crossTab: false })
+  const client = initAll(bindings, { realtime: adapter, crossTab: false })
   return { bindings, adapter, client }
 }
 
@@ -403,9 +400,9 @@ test.group('React hooks', (group) => {
   })
 
   test('initNotifications binds to the Inertia router and http client', ({ assert }) => {
-    const client = initNotifications({ crossTab: false })
+    const client = initNotifications({ parts: legacyParts({ crossTab: false }) })
     assert.strictEqual(getNotificationsClient(), client)
-    assert.strictEqual(initNotifications({ crossTab: false }), client)
+    assert.strictEqual(initNotifications({ parts: legacyParts({ crossTab: false }) }), client)
     client.destroy()
     assert.isNull(getNotificationsClient())
   })

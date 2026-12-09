@@ -22,7 +22,7 @@ import {
   type ToastActions,
 } from '../core/bound_actions.js'
 import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
-import { activeClient } from '../core/init.js'
+import { activeClient } from '../core/active_client.js'
 import type { InboxView } from '../core/inbox_store.js'
 import type { ExternalStore } from '../core/store.js'
 

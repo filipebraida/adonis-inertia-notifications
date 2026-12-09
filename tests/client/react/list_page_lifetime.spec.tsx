@@ -1,13 +1,10 @@
 import { test } from '@japa/runner'
 import { act, cleanup, render } from '@testing-library/react'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { NotificationList } from '../../../src/client/react/index.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 
 /**
@@ -30,7 +27,7 @@ test.group('NotificationList | lifetimes', (group) => {
         ? ok({ items: [item(ID1)], nextCursor: null, counts: counts(1, 1) })
         : { status: 500, headers: {}, data: {} }
     )
-    const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
     await act(async () => bindings.emitPage({ inbox: prop({ counts: counts(1, 1) }) }))
     const view = render(<NotificationList view="first" syncUrl={false} />)
     await act(async () => {

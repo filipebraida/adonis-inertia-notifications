@@ -2,16 +2,13 @@
 import { test } from '@japa/runner'
 import { fireEvent, within } from '@testing-library/dom'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { setToastLocked } from '../../../src/client/core/toast_store.ts'
 import { toast } from '../../../src/client/core/facade.ts'
 import { iconClass } from '../../../src/client/ui/classes.ts'
 import { setIconResolver } from '../../../src/client/ui/icon_resolver.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, prop } from '../inbox_setup.ts'
 import { cleanupFrameworks, frameworks, type Framework } from './driver.ts'
 
@@ -25,7 +22,7 @@ const tick = (ms = 0) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function boot() {
   const bindings = fakeBindings()
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   return { bindings, client }
 }
 
@@ -34,7 +31,7 @@ const region = () => document.querySelector<HTMLElement>('section[data-toaster]'
 /** The newest open toast with this title, found through the store. */
 const item = (title: string) => {
   const found = getNotificationsClient()!
-    .toast.store.getSnapshot()
+    .toast!.store.getSnapshot()
     .toasts.findLast((t) => t.title === title)
   if (!found) throw new Error(`no toast titled ${title}`)
   return document.querySelector<HTMLElement>(`li[data-toast-id="${found.id}"]`)!
@@ -481,7 +478,7 @@ function scenarios(fw: Framework) {
     const lists = [...region().querySelectorAll<HTMLElement>('ol[data-toast-list]')]
     const titles = new Map(
       getNotificationsClient()!
-        .toast.store.getSnapshot()
+        .toast!.store.getSnapshot()
         .toasts.map((t) => [t.id, t.title])
     )
     assert.deepEqual(
@@ -518,7 +515,7 @@ function scenarios(fw: Framework) {
     assert,
   }) => {
     boot()
-    getNotificationsClient()!.toast.configure({ limit: 10 })
+    getNotificationsClient()!.toast!.configure({ limit: 10 })
     await fw.mount('Toaster', {})
     await show(() => {
       toast.success('Typed', { duration: null })

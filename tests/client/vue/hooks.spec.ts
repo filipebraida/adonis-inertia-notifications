@@ -15,10 +15,7 @@ import {
   type PropType,
 } from 'vue'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient, legacyParts } from '../../../src/client/core/init.ts'
 import { MISSING_INIT } from '../../../src/client/core/client_stores.ts'
 import { serverViewState } from '../../../src/client/core/inbox_store.ts'
 import {
@@ -33,7 +30,7 @@ import {
 } from '../../../src/client/vue/index.ts'
 import type { InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, counts, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupVue, flush, mountVue, renderVueToString } from './harness.ts'
 
@@ -78,7 +75,7 @@ function boot() {
       : { status: 404, headers: {}, data: {} }
   )
   const adapter = fakeAdapter()
-  const client = initCore(bindings, { realtime: adapter, crossTab: false })
+  const client = initAll(bindings, { realtime: adapter, crossTab: false })
   return { bindings, adapter, client }
 }
 
@@ -693,9 +690,9 @@ test.group('Vue composables', (group) => {
   })
 
   test('initNotifications binds to the Inertia router and http client of Vue', ({ assert }) => {
-    const client = initNotifications({ crossTab: false })
+    const client = initNotifications({ parts: legacyParts({ crossTab: false }) })
     assert.strictEqual(getNotificationsClient(), client)
-    assert.strictEqual(initNotifications({ crossTab: false }), client)
+    assert.strictEqual(initNotifications({ parts: legacyParts({ crossTab: false }) }), client)
     client.destroy()
     assert.isNull(getNotificationsClient())
   })

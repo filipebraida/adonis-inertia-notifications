@@ -3,10 +3,7 @@ import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   InboxHeader,
   inboxTabId,
@@ -16,7 +13,7 @@ import {
 } from '../../../src/client/react/index.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, item, ok, prop, tick } from '../inbox_setup.ts'
 
 const fullCounts = (unread: number): InboxCounts => ({
@@ -35,7 +32,7 @@ async function boot(over: Partial<InboxSharedProp> = {}, items: InboxItem[] = [i
       ? ok({ items, nextCursor: null, counts: c })
       : ok({ change: { action: 'read', ids: [] }, counts: c })
   )
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   await act(async () => {
     bindings.emitPage({ inbox: prop({ counts: c, ...over }) })
   })
@@ -480,7 +477,7 @@ test.group('InboxHeader', (group) => {
   }) => {
     const bindings = fakeBindings()
     bindings.respond(() => ok({ items: [], nextCursor: null, counts: fullCounts(5) }))
-    const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+    const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
     // Before the shared prop: the view sits on a tab nothing offers.
     void client.inbox.view('center').load({ tab: 'gone', category: 'billing' })
     const { tab, tabs } = mount()
@@ -838,7 +835,7 @@ test.group('InboxHeader | pause', (group) => {
     await act(async () => fireEvent.click(menuButton()!))
     const tomorrow = menu()!.querySelector<HTMLElement>('[data-inbox-pause-option="tomorrow"]')!
     // The store's clock moves a day on while the menu stays as rendered.
-    const inbox = getNotificationsClient()!.inbox
+    const inbox = getNotificationsClient()!.inbox!
     const later = inbox.serverNow() + 24 * HOUR + 60_000
     inbox.serverNow = () => later
     await act(async () => {

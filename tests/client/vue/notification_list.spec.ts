@@ -12,10 +12,7 @@ import {
   type PropType,
 } from 'vue'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   NotificationItem,
   NotificationList,
@@ -25,7 +22,7 @@ import {
 import type { InboxHeaderRenderProps } from '../../../src/client/vue/inbox_header.ts'
 import type { InboxCounts, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings } from '../helpers.ts'
+import { fakeBindings, initAll } from '../helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop } from '../inbox_setup.ts'
 import { cleanupVue, flush, mountVue } from './harness.ts'
 
@@ -70,7 +67,7 @@ async function boot(pages: Answer[] = [], shared: Record<string, unknown> = {}) 
     if (opts.replace) window.history.replaceState({ page: 'inertia' }, '', url)
     else window.history.pushState({ page: 'inertia' }, '', url)
   }
-  const client = initCore(bindings, { realtime: fakeAdapter(), crossTab: false })
+  const client = initAll(bindings, { realtime: fakeAdapter(), crossTab: false })
   const inboxProp = prop({ counts: c, channel: CHANNEL, ...shared })
   bindings.emitPage({ inbox: inboxProp })
   await flush()

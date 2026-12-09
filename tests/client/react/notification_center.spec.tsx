@@ -5,11 +5,7 @@ import { StrictMode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
-import {
-  getNotificationsClient,
-  initNotifications as initCore,
-  type InitOptions,
-} from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
   NotificationItem,
@@ -19,7 +15,7 @@ import {
 } from '../../../src/client/react/index.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings, type RecordedRequest } from '../helpers.ts'
+import { fakeBindings, type RecordedRequest, initAll, type LegacyOptions } from '../helpers.ts'
 import { refreshAfterLoss } from '../../../src/client/core/inbox_store.ts'
 import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
@@ -170,7 +166,7 @@ async function boot({
   shared?: Partial<InboxSharedProp>
   pages?: ListAnswer[]
   items?: Record<string, InboxItem>
-  init?: InitOptions
+  init?: LegacyOptions
 } = {}) {
   const bindings = fakeBindings()
   const c = shared.counts ?? countsOf(5)
@@ -196,7 +192,7 @@ async function boot({
     return { status: 404, headers: {}, data: {} }
   })
   const adapter = fakeAdapter()
-  const client = initCore(bindings, { realtime: adapter, crossTab: false, ...init })
+  const client = initAll(bindings, { realtime: adapter, crossTab: false, ...init })
   await act(async () => {
     bindings.emitPage({ inbox: prop({ counts: c, channel: CHANNEL, ...shared }) })
   })
@@ -520,7 +516,7 @@ test.group('NotificationCenter', (group) => {
     await settle()
     assert.isNotNull(m.panel().querySelector('[data-inbox-action-error]'))
     await act(async () => m.panel().hidePopover())
-    assert.isNull(getNotificationsClient()!.inbox.store.getSnapshot().actionError)
+    assert.isNull(getNotificationsClient()!.inbox!.store.getSnapshot().actionError)
     assert.isNull(m.panel().querySelector('[data-inbox-action-error]'))
   })
 
@@ -795,7 +791,7 @@ test.group('NotificationCenter', (group) => {
     )
     assert.isNull(m.panel().querySelector('[data-inbox-read-all]'))
     assert.isNull(m.panel().querySelector('[data-inbox-menu-button]'))
-    await act(async () => getNotificationsClient()!.inbox.view('center').reload())
+    await act(async () => getNotificationsClient()!.inbox!.view('center').reload())
     await settle()
     assert.include(m.itemEl(ID1).textContent, 'Snoozed until')
     await key(m.itemEl(ID1), 'h')
@@ -1161,7 +1157,7 @@ test.group('NotificationCenter', (group) => {
     const scroller = m.scroller()
     scroller.scrollTop = 200
     await act(async () => fireEvent.scroll(scroller))
-    assert.isTrue(getNotificationsClient()!.inbox.view('center').store.getSnapshot().holding)
+    assert.isTrue(getNotificationsClient()!.inbox!.view('center').store.getSnapshot().holding)
 
     await act(async () =>
       adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
@@ -1180,7 +1176,7 @@ test.group('NotificationCenter', (group) => {
     assert.equal(scroller.scrollTop, 0)
     assert.isNull(m.scroller().querySelector('[data-inbox-show-new]'))
     assert.strictEqual(document.activeElement, m.itemEl(ID0))
-    assert.isFalse(getNotificationsClient()!.inbox.view('center').store.getSnapshot().holding)
+    assert.isFalse(getNotificationsClient()!.inbox!.view('center').store.getSnapshot().holding)
   })
 
   test('another tab starts at the top and stops holding', async ({ assert }) => {
@@ -1189,7 +1185,7 @@ test.group('NotificationCenter', (group) => {
     await openPanel(m)
     m.scroller().scrollTop = 200
     await act(async () => fireEvent.scroll(m.scroller()))
-    const view = () => getNotificationsClient()!.inbox.view('center').store.getSnapshot()
+    const view = () => getNotificationsClient()!.inbox!.view('center').store.getSnapshot()
     assert.isTrue(view().holding)
     await act(async () => fireEvent.click(m.panel().querySelector('[data-inbox-tab="unread"]')!))
     await settle()
@@ -1219,7 +1215,7 @@ test.group('NotificationCenter', (group) => {
     await openPanel(m)
     m.scroller().scrollTop = 200
     await act(async () => fireEvent.scroll(m.scroller()))
-    const view = () => getNotificationsClient()!.inbox.view('center').store.getSnapshot()
+    const view = () => getNotificationsClient()!.inbox!.view('center').store.getSnapshot()
     assert.isTrue(view().holding)
     await act(async () => m.panel().hidePopover())
     assert.isFalse(view().holding)
@@ -1507,7 +1503,7 @@ test.group('NotificationCenter | views, failures with the panel closed, custom i
     restore.reverse().forEach((fn) => fn())
   })
 
-  const store = (name: string) => getNotificationsClient()!.inbox.view(name).store.getSnapshot()
+  const store = (name: string) => getNotificationsClient()!.inbox!.view(name).store.getSnapshot()
   const panels = () => [...document.querySelectorAll<HTMLElement>('[data-inbox-panel]')]
 
   test('two bells with a view each keep their own tab, list and held arrivals', async ({
@@ -1538,7 +1534,7 @@ test.group('NotificationCenter | views, failures with the panel closed, custom i
       gets().map((r) => r.url),
       [BASE, `${BASE}?filter=unread`]
     )
-    getNotificationsClient()!.inbox.view('mobile').holdArrivals(true)
+    getNotificationsClient()!.inbox!.view('mobile').holdArrivals(true)
     assert.isFalse(store('center').holding)
   })
 
