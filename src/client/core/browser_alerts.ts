@@ -149,9 +149,10 @@ export interface AlertsEnvironment {
   wallNow?: () => number
   /**
    * The push worker's registration while active: system notifications are
-   * shown through it, else with `new Notification(...)`.
+   * shown through it, else with `new Notification(...)`. `undefined` (no push
+   * at all) shows it with the constructor at once.
    */
-  registration?: () => Promise<AlertsRegistration | undefined>
+  registration?: () => Promise<AlertsRegistration | undefined> | undefined
   /**
    * The generic title while the server's `push.preview` is `'generic'`,
    * else `null`; a notification then shows it alone, as a push does. Read at each arrival.
@@ -551,15 +552,16 @@ export function connectBrowserAlerts(
           }
         : { tag: pushTagOf(item) }
     const title = generic ?? item.title
-    if (!env.registration) return showConstructed(Ctor, item, title, shownOptions)
+    // Without push it is shown now, so a change heard in the same run finds it.
+    const lookup = env.registration?.()
+    if (lookup === undefined) return showConstructed(Ctor, item, title, shownOptions)
     const shownIn = generation
     const fallback = () => {
       if (shownIn === generation && desktopNotifications) {
         showConstructed(Ctor, item, title, shownOptions)
       }
     }
-    void env
-      .registration()
+    void lookup
       .then((registration) => {
         // Another user, or alerts off, while it was looked up.
         if (shownIn !== generation || !desktopNotifications) return

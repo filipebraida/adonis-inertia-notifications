@@ -36,8 +36,7 @@ export function alerts(options?: AlertsOptions): NotificationsPart<'alerts'> {
         browser = connectBrowserAlerts(inbox, changes, {
           // Through the push worker's registration when active, so a click goes the way of a
           // push. Looked up each time: the push part may start after this one.
-          registration: () =>
-            ctx.has('push') ? ctx.get('push').registration() : Promise.resolve(undefined),
+          registration: () => (ctx.has('push') ? ctx.get('push').registration() : undefined),
           // `push.preview: 'generic'` covers the page's own notification too.
           genericTitle: () => genericTitleOf(counts.lastPage()?.prop?.push),
         })

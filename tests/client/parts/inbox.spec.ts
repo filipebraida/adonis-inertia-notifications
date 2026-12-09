@@ -2,6 +2,11 @@ import { test } from '@japa/runner'
 
 import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
 import { counts } from '../../../src/client/parts/counts.ts'
+import { InboxHttp } from '../../../src/client/core/http.ts'
+import { createInboxCounts } from '../../../src/client/core/inbox_counts.ts'
+import { createInboxItems } from '../../../src/client/core/inbox_items.ts'
+import { createInboxList } from '../../../src/client/core/inbox_list.ts'
+import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
 import { allParts } from '../../../src/client/parts/all.ts'
 import { inbox } from '../../../src/client/parts/inbox.ts'
 import { item } from '../../../src/client/parts/item.ts'
@@ -133,5 +138,32 @@ test.group('inbox part | destroy', (group) => {
     const loads = [client.inbox!.view().load(), client.inbox!.view('other').load()]
     client.destroy()
     assert.isTrue(await settles(Promise.all(loads)))
+  })
+
+  // The inbox part stopped on its own (a rollback), the counts still running.
+  test('a list stopped alone ignores the answer it was waiting for, and loads no more', async ({
+    assert,
+  }) => {
+    const bindings = fakeBindings()
+    let answer: (res: HttpResponseLike) => void = () => {}
+    bindings.respond(() => new Promise((resolve) => (answer = resolve)))
+    const http = new InboxHttp(bindings, { baseUrl: () => BASE, uid: () => null })
+    const c = createInboxCounts(http)
+    const i = createInboxItems(c, http)
+    const list = createInboxList(c, i, http)
+    c.api.hydrate(prop({ counts: countsOf(1, 1) }))
+    const loading = list.api.view().load()
+    assert.lengthOf(bindings.requests, 1)
+
+    list.destroy()
+    answer(ok({ items: [itemOf(ID2)], nextCursor: null, counts: countsOf(1, 1) }))
+    await loading
+    assert.deepEqual(list.api.view().store.getSnapshot().items, [])
+
+    await list.api.view().load()
+    assert.lengthOf(bindings.requests, 1)
+    // Let go of the item: another list may take it.
+    assert.doesNotThrow(() => createInboxList(c, i, http))
+    c.api.destroy()
   })
 })

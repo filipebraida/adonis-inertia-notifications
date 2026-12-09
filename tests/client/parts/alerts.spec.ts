@@ -143,3 +143,61 @@ test.group('alerts part | the push worker', (group) => {
     assert.deepEqual(shown, ['Invoice 42 paid'])
   })
 })
+
+test.group('alerts part | without push', (group) => {
+  const originalNotification = globalThis.Notification
+  /** The system notifications shown, and whether each was closed. */
+  const notifications: Array<{ title: string; closed: boolean }> = []
+  group.each.setup(() => {
+    notifications.length = 0
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    Object.defineProperty(navigator, 'locks', { value: new FakeLockManager(), configurable: true })
+    globalThis.Notification = class extends EventTarget {
+      static permission = 'granted'
+      entry: { title: string; closed: boolean }
+      constructor(title: string) {
+        super()
+        this.entry = { title, closed: false }
+        notifications.push(this.entry)
+      }
+      close() {
+        this.entry.closed = true
+      }
+    } as unknown as typeof Notification
+  })
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+    delete (document as unknown as Record<string, unknown>).visibilityState
+    delete (navigator as unknown as Record<string, unknown>).locks
+    globalThis.Notification = originalNotification
+  })
+
+  // A read heard in the very run that told the arrival: the notification
+  // must already be tracked, or nothing closes it.
+  test('an arrival read in the same run closes its system notification', async ({ assert }) => {
+    const bindings = fakeBindings()
+    bindings.respond((req) => {
+      if (req.url === `${BASE}/${ID1}`) return ok({ item: itemOf(ID1) })
+      return { status: 404, headers: {}, data: {} }
+    })
+    const adapter = fakeAdapter()
+    const { client } = boot([counts(), item(), alerts(), realtime(adapter)], bindings)
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    await tick()
+    // Ahead of the alerts' own listener: read elsewhere at once, its message
+    // landing in the run that told the arrival.
+    client.item!.onArrival((arrived) => {
+      adapter.emit(CHANNEL, {
+        event: 'changed',
+        change: { action: 'read', ids: [arrived.id] },
+        counts: countsOf(1, 1, 2),
+      })
+    })
+    client.configure({ alerts: { desktopNotifications: true } })
+    await tick()
+    adapter.emit(CHANNEL, { event: 'arrived', id: ID1, counts: countsOf(2, 2, 1) })
+    await tick(5)
+    await tick(5)
+    assert.deepEqual(notifications, [{ title: 'Invoice 42 paid', closed: true }])
+  })
+})
