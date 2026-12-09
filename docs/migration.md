@@ -197,8 +197,9 @@ Measured gzipped, with the peer dependencies left out (`react`,
 | Toasts only | 25 KB | 19.7 KB | 20.9 KB |
 | First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 36.1 KB | 37.2 KB |
 
-The barrels (`/react`, `/vue`) give the same sizes when your bundler drops
-unused exports; the entries per part make sure of it.
+The barrels (`/react`, `/vue`) give the same sizes, within 0.2 KB, when
+your bundler drops unused exports; the entries per part make sure of it.
+`npm run size` measures the apps both ways.
 
 To measure them yourself, in a clone of the repository:
 
