@@ -521,6 +521,21 @@ const ENTRIES: Entry[] = [
   ...frameworkEntries('vue'),
 ]
 
+// The types that come with the parts, which /client, /react and /vue all export.
+const PART_TYPES = [
+  'AllPartsOptions',
+  'ArrivalToastsOption',
+  'ArrivalToastsOptions',
+  'CountsOptions',
+  'InitOptions',
+  'NotificationsClient',
+  'NotificationsPart',
+  'PartContext',
+  'PartName',
+  'RealtimePartOptions',
+  'RuntimeOptions',
+  'ToastsOptions',
+]
 const ROOT = fileURLToPath(BASE_URL)
 const PKG = JSON.parse(readFileSync(`${ROOT}package.json`, 'utf8'))
 const PART_NAMES: PartName[] = [
@@ -576,6 +591,32 @@ test.group('one entry per part', () => {
       }
     }
   })
+
+  test('the framework barrels export the part types of /client', ({ assert }) => {
+    const files = ['core', 'react', 'vue'].map((layer) => `${ROOT}src/client/${layer}/index.ts`)
+    const program = ts.createProgram(files, {
+      module: ts.ModuleKind.NodeNext,
+      moduleResolution: ts.ModuleResolutionKind.NodeNext,
+      target: ts.ScriptTarget.ESNext,
+      jsx: ts.JsxEmit.ReactJSX,
+      noEmit: true,
+      skipLibCheck: true,
+      allowImportingTsExtensions: true,
+    })
+    const checker = program.getTypeChecker()
+    const exported = (file: string) => {
+      const symbol = checker.getSymbolAtLocation(program.getSourceFile(file)!)!
+      return checker.getExportsOfModule(symbol).map((s) => s.name)
+    }
+    const core = exported(files[0])
+    for (const file of files.slice(1)) {
+      const names = exported(file)
+      for (const type of PART_TYPES) {
+        assert.include(core, type)
+        assert.include(names, type, `${file}: ${type}`)
+      }
+    }
+  }).timeout(60_000)
 
   test('{$self.subpath} exports exactly its values')
     .with(ENTRIES)

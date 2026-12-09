@@ -38,6 +38,16 @@ export {
   toasts,
 } from '../core/index.js'
 export type {
+  AllPartsOptions,
+  ArrivalToastsOptions,
+  CountsOptions,
+  NotificationsPart,
+  PartContext,
+  PartName,
+  RealtimePartOptions,
+  ToastsOptions,
+} from '../core/index.js'
+export type {
   AlertsOptions,
   BatchControl,
   BatchControlActions,
