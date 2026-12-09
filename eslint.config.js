@@ -5,4 +5,9 @@ import { configPkg } from '@adonisjs/eslint-config'
 const withTsx = (config) =>
   config.files?.includes('**/*.ts') ? { ...config, files: [...config.files, '**/*.tsx'] } : config
 
-export default [{ ignores: ['build', 'coverage', 'playground', 'examples'] }, ...configPkg().map(withTsx)]
+export default [
+  { ignores: ['build', 'coverage', 'playground', 'examples'] },
+  ...configPkg().map(withTsx),
+  // The size fixtures are named after the report rows (`react-first-screen`).
+  { files: ['size/fixtures/*.ts'], rules: { '@unicorn/filename-case': 'off' } },
+]

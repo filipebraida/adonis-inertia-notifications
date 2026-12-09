@@ -2,5 +2,5 @@
   "extends": "./tsconfig.json",
   // The declarations `pnpm compile` ships: everything `tsc --noEmit` checks,
   // except the build's own config and the tests, which are not part of the package.
-  "exclude": ["build", "node_modules", "coverage", "playground", "examples", "tests", "tsdown.config.ts"]
+  "exclude": ["build", "node_modules", "coverage", "playground", "examples", "tests", "size", "tsdown.config.ts"]
 }
