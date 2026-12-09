@@ -31,7 +31,7 @@ export type { RealtimePartOptions } from '../parts/realtime.js'
 export { toasts } from '../parts/toasts.js'
 export type { ToastsOptions } from '../parts/toasts.js'
 export type { ArrivalToastsOption } from './arrival_toasts.js'
-// Alerts are turned on by `initNotifications({ alerts })`; ask the permission from a click.
+// Alerts are the `alerts()` part, or `allParts({ alerts })`; ask the permission from a click.
 export { requestNotificationPermission } from './browser_alerts.js'
 export type { AlertsOptions } from './browser_alerts.js'
 export type {
