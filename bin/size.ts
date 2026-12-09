@@ -14,7 +14,8 @@ export interface Measure {
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGE = 'adonis-inertia-notifications'
-const PEERS = /^(react|react-dom|vue|@inertiajs\/[^/]+)(\/|$)/
+// tailwind-merge is a peer too: Tailwind apps already bundle it.
+const PEERS = /^(react|react-dom|vue|tailwind-merge|@inertiajs\/[^/]+)(\/|$)/
 
 const gzip = (code: string) => gzipSync(code).length
 

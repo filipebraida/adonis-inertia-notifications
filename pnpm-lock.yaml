@@ -11,9 +11,6 @@ importers:
       '@inertiaui/vanilla':
         specifier: ^1.9.1
         version: 1.9.1
-      tailwind-merge:
-        specifier: ^3.7.1
-        version: 3.7.1
       tailwindcss:
         specifier: ^4.1.0
         version: 4.3.5
@@ -150,6 +147,9 @@ importers:
       supertest:
         specifier: ^7.3.2
         version: 7.3.2(supports-color@10.2.2)
+      tailwind-merge:
+        specifier: ^3.7.1
+        version: 3.7.1
       tempura:
         specifier: 0.4.1
         version: 0.4.1

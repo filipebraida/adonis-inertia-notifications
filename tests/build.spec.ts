@@ -320,7 +320,11 @@ test.group('build output', (group) => {
     assert,
   }) => {
     const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
-    assert.property(pkg.dependencies, 'tailwind-merge')
+    // A peer: Tailwind apps already bundle it, so components share their copy.
+    assert.notProperty(pkg.dependencies, 'tailwind-merge')
+    assert.equal(pkg.peerDependencies['tailwind-merge'], '^3.7.1')
+    assert.isTrue(pkg.peerDependenciesMeta['tailwind-merge']?.optional)
+    assert.property(pkg.devDependencies, 'tailwind-merge')
     assert.property(pkg.dependencies, '@inertiaui/vanilla')
     // The icon resolver and the translations are public from the core entry.
     const core = await import(pathToFileURL(join(OUT_DIR, 'src/client/core/index.js')).href)
