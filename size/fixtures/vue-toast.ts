@@ -1,7 +1,14 @@
 import { createApp, h } from 'vue'
-import { Toaster, initNotifications, toast } from 'adonis-inertia-notifications/vue'
+import { toasts } from 'adonis-inertia-notifications/client/toasts'
+import {
+  NotificationsProvider,
+  Toaster,
+  initNotifications,
+  toast,
+} from 'adonis-inertia-notifications/vue/toaster'
 
-// @ts-expect-error the 0.5 call, measured as is until the fixtures move to parts
-initNotifications()
-createApp({ render: () => h(Toaster) }).mount('body')
+initNotifications({ parts: [toasts()] })
+createApp({
+  render: () => h(NotificationsProvider, null, { default: () => h(Toaster) }),
+}).mount('body')
 toast('Saved')

@@ -1,15 +1,35 @@
 import { Transmit } from '@adonisjs/transmit-client'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import { arrivalToasts } from 'adonis-inertia-notifications/client/arrival-toasts'
+import { counts } from 'adonis-inertia-notifications/client/counts'
+import { crossTab } from 'adonis-inertia-notifications/client/cross-tab'
+import { item } from 'adonis-inertia-notifications/client/item'
+import { realtime, transmitAdapter } from 'adonis-inertia-notifications/client/realtime'
+import { toasts } from 'adonis-inertia-notifications/client/toasts'
+import { useCounts } from 'adonis-inertia-notifications/react/counts'
 import {
-  NotificationCenter,
+  NotificationsProvider,
   Toaster,
   initNotifications,
-  transmitAdapter,
-} from 'adonis-inertia-notifications/react'
+} from 'adonis-inertia-notifications/react/toaster'
 
-// @ts-expect-error the 0.5 call, measured as is until the fixtures move to parts
-initNotifications({ realtime: transmitAdapter(new Transmit({ baseUrl: '' })) })
+initNotifications({
+  parts: [
+    toasts(),
+    counts(),
+    item(),
+    realtime(transmitAdapter(new Transmit({ baseUrl: '' }))),
+    arrivalToasts(),
+    crossTab(),
+  ],
+})
+
+function Bell() {
+  const { counts: current } = useCounts()
+  return createElement('span', null, current.unread)
+}
+
 createRoot(document.body).render(
-  createElement('div', null, createElement(Toaster), createElement(NotificationCenter))
+  createElement(NotificationsProvider, null, createElement(Toaster), createElement(Bell))
 )

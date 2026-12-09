@@ -1,12 +1,36 @@
 import { Transmit } from '@adonisjs/transmit-client'
 import { createApp, h } from 'vue'
+import { arrivalToasts } from 'adonis-inertia-notifications/client/arrival-toasts'
+import { counts } from 'adonis-inertia-notifications/client/counts'
+import { crossTab } from 'adonis-inertia-notifications/client/cross-tab'
+import { item } from 'adonis-inertia-notifications/client/item'
+import { realtime, transmitAdapter } from 'adonis-inertia-notifications/client/realtime'
+import { toasts } from 'adonis-inertia-notifications/client/toasts'
+import { useCounts } from 'adonis-inertia-notifications/vue/counts'
 import {
-  NotificationCenter,
+  NotificationsProvider,
   Toaster,
   initNotifications,
-  transmitAdapter,
-} from 'adonis-inertia-notifications/vue'
+} from 'adonis-inertia-notifications/vue/toaster'
 
-// @ts-expect-error the 0.5 call, measured as is until the fixtures move to parts
-initNotifications({ realtime: transmitAdapter(new Transmit({ baseUrl: '' })) })
-createApp({ render: () => h('div', [h(Toaster), h(NotificationCenter)]) }).mount('body')
+initNotifications({
+  parts: [
+    toasts(),
+    counts(),
+    item(),
+    realtime(transmitAdapter(new Transmit({ baseUrl: '' }))),
+    arrivalToasts(),
+    crossTab(),
+  ],
+})
+
+const Bell = {
+  setup() {
+    const { counts: current } = useCounts()
+    return () => h('span', null, current.value.unread)
+  },
+}
+
+createApp({
+  render: () => h(NotificationsProvider, null, { default: () => [h(Toaster), h(Bell)] }),
+}).mount('body')
