@@ -27,6 +27,7 @@ const REACT_ONLY = ['ReactIconResolver']
 const VUE_ONLY = [
   'VueIconResolver',
   'UseNotifications',
+  'UseCounts',
   'UseToasts',
   'UseNotificationLabels',
   'ItemSlotProps',

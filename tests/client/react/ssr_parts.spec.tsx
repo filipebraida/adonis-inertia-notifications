@@ -5,15 +5,31 @@ import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
 import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
-import { NotificationCenter, Toaster } from '../../../src/client/react/index.ts'
+import {
+  NotificationCenter,
+  NotificationsProvider,
+  Toaster,
+  useCounts,
+} from '../../../src/client/react/index.ts'
 import { allParts } from '../../../src/client/parts/all.ts'
 import { fakeBindings } from '../helpers.ts'
+import { counts as countsOf, prop } from '../inbox_setup.ts'
 
 /**
  * A server render has no client: each component stands on an inert copy of
  * the one part it reads, and the browser's client, with every part, hydrates
  * that markup as is.
  */
+
+/** A bell of the app's own, on the counts alone. */
+function Bell() {
+  const { counts, signedOut, ready } = useCounts()
+  return (
+    <span data-bell="" data-ready={String(ready)} data-signed-out={String(signedOut)}>
+      {counts.unseen}
+    </span>
+  )
+}
 
 /** Runs `fn` as if on a server: no `window` and no `document` globals. */
 function withoutWindow<T>(fn: () => T): T {
@@ -60,6 +76,7 @@ test.group('React server render without a client', (group) => {
   const cases: Array<[string, () => ReactNode]> = [
     ['Toaster', () => <Toaster />],
     ['NotificationCenter', () => <NotificationCenter />],
+    ['useCounts', () => <Bell />],
   ]
 
   for (const [name, tree] of cases) {
@@ -77,4 +94,20 @@ test.group('React server render without a client', (group) => {
       assert.deepEqual(errors, [])
     })
   }
+
+  test('useCounts in the provider: the server shows the count of the page, and hydration keeps it', async ({
+    assert,
+  }) => {
+    const page = { url: '/', props: { inbox: prop({ counts: countsOf(4, 4, 1) }) } }
+    const tree = () => (
+      <NotificationsProvider page={page}>
+        <Bell />
+      </NotificationsProvider>
+    )
+    const html = withoutWindow(() => renderToString(tree()))
+    assert.include(html, 'data-ready="true"')
+    assert.include(html, '>4</span>')
+    assert.isNull(getNotificationsClient())
+    assert.deepEqual(await hydrate(html, tree()), [])
+  })
 })

@@ -4,6 +4,7 @@
 import type { Ref } from 'vue'
 
 import type {
+  UseCounts,
   UseNotifications,
   UsePreferences,
   UsePush,
@@ -16,7 +17,8 @@ export function readonlyFields(
   notifications: UseNotifications,
   toasts: UseToasts,
   preferences: UsePreferences,
-  push: UsePush
+  push: UsePush,
+  counts: UseCounts
 ) {
   // @ts-expect-error read-only
   notifications.items = ref
@@ -28,4 +30,6 @@ export function readonlyFields(
   preferences.status = ref
   // @ts-expect-error read-only
   push.status = ref
+  // @ts-expect-error read-only
+  counts.ready = ref
 }

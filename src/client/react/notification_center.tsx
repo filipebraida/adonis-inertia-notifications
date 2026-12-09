@@ -3,66 +3,33 @@
 import {
   useCallback,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
   type KeyboardEvent,
-  type MouseEvent,
   type ReactNode,
 } from 'react'
-import { createPortal } from 'react-dom'
 
 import type { InboxCounts } from '../../wire.js'
-import { actionErrorAnnounced } from '../core/action_error_toasts.js'
-import { isModifiedClick } from '../core/toast_store.js'
+import { inertCounts } from '../core/inert/counts.js'
+import { requirePart } from '../core/part_lookup.js'
+import { BELL_LABEL_KEYS, bellKind, bellLabel } from '../ui/bell.js'
+import { badgeText } from '../ui/badge_text.js'
+import { supportsPopover } from '../ui/dom.js'
 import { cn } from '../ui/cn.js'
-import {
-  inboxTabId,
-  type InboxHeaderLabels,
-  type InboxScope,
-  type InboxTabProps,
-  type SelectionBarLabels,
-} from '../ui/inbox_header.js'
+import type { InboxHeaderLabels, InboxTabProps, SelectionBarLabels } from '../ui/inbox_header.js'
 import type { InboxItemLabels, SnoozeOption } from '../ui/inbox_item.js'
-import {
-  badgeText,
-  bellKind,
-  bellLabel,
-  CENTER_LABEL_KEYS,
-  createCenterSession,
-  createNotificationCenterController,
-  handleListKeydown,
-  keepFocus,
-  listLabel,
-  supportsPopover,
-  type InboxListLabels,
-  type Placement,
-} from '../ui/notification_center.js'
-import { rovingRows } from '../ui/roving_rows.js'
+import type { InboxListLabels, Placement } from '../ui/notification_center.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses } from '../ui/classes.js'
-import { inertInbox } from '../core/inert/inbox.js'
-import { useClientBindings, useClientPart } from './use_part.js'
-import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
-import {
-  ActionErrorBanner,
-  InboxListBody,
-  useEventHandler,
-  useListKeyHandlers,
-  useMinuteClock,
-  usePageVisible,
-  useSeenTracking,
-  useShallowStable,
-  useTailVerification,
-  type InboxListRenderProps,
-} from './inbox_list.js'
+import type { InboxHeaderRenderProps } from './inbox_header.js'
+import type { InboxListRenderProps } from './inbox_list.js'
+import { NotificationCenterPanel } from './notification_center_panel.js'
 import type { NotificationItemProps } from './notification_item.js'
-import { useLabels, useLocale } from './notifications_provider.js'
+import { useLabels, useLocale } from './provided.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
-import { SelectionBar } from './selection_bar.js'
-import { useNotifications } from './use_notifications.js'
-import { useSelection } from './use_selection.js'
+import { useSharedState } from './use_counts.js'
+import { useClientPart } from './use_part.js'
 
 export type {
   InboxListEmptyProps as NotificationCenterEmptyProps,
@@ -184,38 +151,28 @@ const NO_CLASSES: NotificationCenterClasses = {}
  * renders only in the browser, in a portal that follows the bell into an
  * open modal dialog. Without the Popover API the bell links to `href`.
  */
-export function NotificationCenter({
-  view: viewName = DEFAULT_CENTER_VIEW,
-  href,
-  badge = 'count',
-  count = 'unseen',
-  maxCount = 99,
-  group = true,
-  placement = 'bottom-end',
-  open: openProp,
-  onOpenChange,
-  labels: labelsProp,
-  classes: classesProp,
-  icons: iconsProp,
-  iconResolver,
-  locale: localeProp,
-  onItemClick,
-  onAction,
-  renderItem,
-  renderEmpty,
-  renderLoading,
-  renderError,
-  renderTrigger,
-  renderBadge,
-  renderHeader,
-  renderTab,
-  renderFooter,
-  snooze: snoozeProp,
-}: NotificationCenterProps) {
-  const inbox = useClientPart('inbox', 'NotificationCenter', inertInbox)
-  const bindings = useClientBindings()
-  const state = useNotifications({ view: viewName })
-  const selection = useSelection(viewName)
+export function NotificationCenter(props: NotificationCenterProps) {
+  const {
+    view: viewName = DEFAULT_CENTER_VIEW,
+    href,
+    badge = 'count',
+    count = 'unseen',
+    maxCount = 99,
+    group = true,
+    placement = 'bottom-end',
+    labels: labelsProp,
+    classes: classesProp,
+    icons,
+    iconResolver: resolver,
+    locale: localeProp,
+    renderTrigger,
+    renderBadge,
+  } = props
+  // The panel reads the list: a client without it fails here, on the first render.
+  const inboxHeld = useRef(false)
+  inboxHeld.current = requirePart('inbox', inboxHeld.current, 'NotificationCenter')
+  const counts = useClientPart('counts', 'NotificationCenter', inertCounts)
+  const shared = useSharedState(counts)
 
   const hydrated = useSyncExternalStore(
     subscribeNothing,
@@ -224,13 +181,6 @@ export function NotificationCenter({
   )
   // False on the server and during hydration, so both renders agree.
   const popover = useSyncExternalStore(subscribeNothing, supportsPopover, () => true)
-  // Never placed by React: the controller appends it, and moves it into a modal dialog. `null` on
-  // the server.
-  const [host] = useState(() =>
-    typeof window === 'undefined' || typeof document === 'undefined'
-      ? null
-      : document.createElement('div')
-  )
 
   const id = useId()
   const ids = {
@@ -241,162 +191,25 @@ export function NotificationCenter({
   }
 
   const [open, setOpen] = useState(false)
-  // Ticks while the panel is open and the page is in front.
-  const visible = usePageVisible()
-  const now = useMinuteClock(open && visible)
-
-  // Items are memoized: keep these inputs stable.
-  const labels = useLabels(useShallowStable(labelsProp), CENTER_LABEL_KEYS)
+  const labels = useLabels(labelsProp, BELL_LABEL_KEYS)
   const locale = useLocale(localeProp)
-  const classes = useShallowStable(classesProp) ?? NO_CLASSES
-  const icons = useShallowStable(iconsProp)
-  // Called while rendering, so not wrapped in `useEventHandler`: that would lag a render.
-  const resolver = iconResolver
-  const itemClick = useEventHandler(onItemClick)
-  const action = useEventHandler(onAction)
-  // Called from clicks only, so one stable function serves the memoized items.
-  const snooze = useEventHandler(snoozeProp)
+  const classes = classesProp ?? NO_CLASSES
 
   const trigger = useRef<HTMLElement | null>(null)
-  const panel = useRef<HTMLDivElement | null>(null)
-  const scroller = useRef<HTMLDivElement | null>(null)
-  const sentinel = useRef<HTMLDivElement | null>(null)
   const bellRef = useCallback((el: HTMLElement | null) => {
     trigger.current = el
   }, [])
-
-  // What the controller's callbacks read: the latest render's values.
-  const latest = useRef({ state, selection, onOpenChange, placement, inbox, bindings })
-  useLayoutEffect(() => {
-    latest.current = { state, selection, onOpenChange, placement, inbox, bindings }
-  })
-
-  // While open, the panel holds arrival toasts and claims failed actions:
-  // its banner tells them instead.
-  const [session] = useState(() =>
-    createCenterSession({
-      get inbox() {
-        return latest.current.inbox
-      },
-      read: () => {
-        const current = latest.current
-        return {
-          loaded: current.state.loaded,
-          loading: current.state.loading,
-          actionError: current.state.actionError,
-          load: current.state.load,
-          clearActionError: current.state.clearActionError,
-          clearSelection: current.selection.clear,
-          onOpenChange: current.onOpenChange,
-        }
-      },
-    })
-  )
-  // Reads only refs and state setters, so one function serves every render.
-  const changeOpen = useCallback(
-    (next: boolean) => {
-      setOpen(next)
-      session.change(next)
-    },
-    [session]
-  )
-
-  const [controller] = useState(() =>
-    createNotificationCenterController({
-      trigger: () => trigger.current,
-      panel: () => panel.current,
-      host: () => host,
-      placement: () => latest.current.placement,
-      onOpenChange: changeOpen,
-      onEnd: () => void latest.current.state.loadMore(),
-      // Arrivals wait behind the "N new" button while the list is scrolled away from its top.
-      onScrolledChange: (scrolled) => latest.current.state.holdArrivals(scrolled),
-      onNavigate: (listener) => latest.current.bindings.onPage(() => listener()),
-    })
-  )
-
-  useLayoutEffect(() => {
-    if (!host || !hydrated) return
-    const dispose = controller.mount()
-    const element = panel.current
-    const stop = element ? keepFocus(element) : () => {}
-    const stopRows = element ? rovingRows(element) : () => {}
-    return () => {
-      stopRows()
-      stop()
-      dispose()
-      host.remove()
-      session.dispose()
-    }
-  }, [host, hydrated, controller, session])
-
-  // The `open` prop opens or closes the panel.
-  useLayoutEffect(() => {
-    if (!hydrated) return
-    if (openProp === true) controller.open()
-    else if (openProp === false) controller.close()
-  }, [openProp, hydrated, controller])
-
-  useLayoutEffect(() => controller.place(), [placement, controller])
-
-  // Another tab or category starts at the top, with the held arrivals shown.
-  const scopeKey = `${state.filter}|${state.tab ?? ''}|${state.category ?? ''}`
-  const shownScope = useRef(scopeKey)
-  useLayoutEffect(() => {
-    if (shownScope.current === scopeKey) return
-    shownScope.current = scopeKey
-    controller.scrollToTop()
-  }, [scopeKey, controller])
-
-  // The sentinel comes and goes with the list's state: watched again after each change.
-  const hasItems = state.items.length > 0
-  useLayoutEffect(
-    () => controller.observe(open ? sentinel.current : null),
-    [state.items, state.nextCursor, state.error, state.loading, hasItems, open, controller]
-  )
-
-  const itemRef = useSeenTracking(inbox, () => scroller.current, open)
-  // Rows that may hold changes missed while realtime was down are read
-  // again once the first of them scrolls into view.
-  useTailVerification(
-    inbox.view(viewName),
-    state.verifyFrom,
-    state.items,
-    group,
-    () => scroller.current,
-    () => scroller.current,
-    open
-  )
-  const keyHandlers = useListKeyHandlers(state, selection)
-
-  const close = useCallback(() => controller.close(), [controller])
-  const showPending = useCallback(() => {
-    latest.current.state.showPending()
-    controller.scrollToTop({ focusFirst: true })
-  }, [controller])
-  // After a batch or a clear, the bar leaves with the focused button: focus goes back to the list.
-  const focusList = useCallback(() => {
-    const root = panel.current
-    const target = root?.querySelector<HTMLElement>('[data-inbox-item]') ?? root ?? null
-    target?.focus({ preventScroll: true })
-  }, [])
-
-  const onPanelKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (controller.handleKeydown(event.nativeEvent)) {
-      event.stopPropagation()
-      return
-    }
-    handleListKeydown(event.nativeEvent, keyHandlers, panel.current)
-  }
+  // The panel's Escape handling, once it is there.
+  const keys = useRef<((event: globalThis.KeyboardEvent) => boolean) | null>(null)
   const onBellKeyDown = (event: KeyboardEvent<HTMLElement>) => {
-    if (controller.handleKeydown(event.nativeEvent)) event.stopPropagation()
+    if (keys.current?.(event.nativeEvent)) event.stopPropagation()
   }
 
-  const badgeCount = state.counts[count]
+  const badgeCount = shared.counts[count]
   // The first render uses the server's snapshot, so a pause that ended before hydration clears
   // afterwards.
-  const paused = state.pausedUntil !== null
-  const bellName = bellLabel(state.counts, {
+  const paused = shared.pausedUntil !== null
+  const bellName = bellLabel(shared.counts, {
     count,
     max: maxCount,
     locale,
@@ -405,7 +218,7 @@ export function NotificationCenter({
   })
   const shownBadge = badge !== 'none' && badgeCount > 0
   const bellContent = renderTrigger ? (
-    renderTrigger({ open, count: badgeCount, counts: state.counts })
+    renderTrigger({ open, count: badgeCount, counts: shared.counts })
   ) : (
     <>
       <Icon
@@ -485,117 +298,23 @@ export function NotificationCenter({
     )
   }
 
-  const scope: InboxScope = { filter: state.filter, tab: state.tab, category: state.category }
-  const header = (
-    <InboxHeader
-      variant="panel"
-      view={viewName}
-      titleId={ids.title}
-      idPrefix={ids.tabs}
-      listId={ids.list}
-      open={open}
-      maxCount={maxCount}
-      locale={locale}
-      labels={labels}
-      classes={classes}
-      icons={icons}
-      iconResolver={resolver}
-      renderTab={renderTab}
-      renderHeader={renderHeader && ((props) => renderHeader({ ...props, close }))}
-    />
-  )
-
-  const footer = renderFooter
-    ? renderFooter({ href, close })
-    : href !== undefined && (
-        <a
-          href={href}
-          data-inbox-view-all=""
-          className={cn(styles.footerClass, classes.footer)}
-          onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-            // A modified click is the browser's.
-            if (event.defaultPrevented || isModifiedClick(event)) return
-            event.preventDefault()
-            bindings.visit(href, {})
-          }}
-        >
-          {listLabel(labels, 'viewAll')}
-        </a>
-      )
-
-  const panelElement = (
-    <div
-      id={ids.panel}
-      ref={panel}
-      popover="auto"
-      role="dialog"
-      aria-labelledby={ids.title}
-      tabIndex={-1}
-      data-inbox-panel=""
-      className={cn(styles.panelClass, classes.panel)}
-      onKeyDown={onPanelKeyDown}
-    >
-      <div className={styles.panelBodyClass}>
-        {header}
-        <ActionErrorBanner
-          // A failure a toast already told (the panel was closed) is not told again.
-          error={actionErrorAnnounced(state.actionError) ? null : state.actionError}
-          onDismiss={state.clearActionError}
-          labels={labels}
-        />
-        <div
-          id={ids.list}
-          ref={scroller}
-          data-inbox-scroller=""
-          // The header's tabs control it (a custom header row keeps them).
-          role="tabpanel"
-          aria-labelledby={inboxTabId(ids.tabs, scope)}
-          aria-busy={state.loading || undefined}
-          className={styles.scrollerClass}
-        >
-          <InboxListBody
-            state={state}
-            selection={selection}
-            now={now}
-            group={group}
-            locale={locale}
-            labels={labels}
-            classes={classes}
-            icons={icons}
-            iconResolver={resolver}
-            onItemClick={itemClick}
-            onAction={action}
-            itemRef={itemRef}
-            sentinelRef={sentinel}
-            onShowPending={showPending}
-            snooze={snooze}
-            renderItem={renderItem}
-            renderEmpty={renderEmpty}
-            renderLoading={renderLoading}
-            renderError={renderError}
-          />
-        </div>
-        <SelectionBar
-          view={viewName}
-          selected={selection.selected}
-          onChange={selection.onChange}
-          onDone={focusList}
-          labels={labels}
-          classes={classes}
-          icons={icons}
-          iconResolver={resolver}
-          snooze={snooze}
-          locale={locale}
-        />
-        {footer}
-      </div>
-    </div>
-  )
-
   return (
     <div data-inbox="" className={styles.centerClass}>
       {bell}
-      {host && hydrated && popover && createPortal(panelElement, host)}
+      {hydrated && popover && (
+        <NotificationCenterPanel
+          {...props}
+          view={viewName}
+          maxCount={maxCount}
+          group={group}
+          placement={placement}
+          ids={ids}
+          trigger={trigger}
+          shown={open}
+          onShownChange={setOpen}
+          keys={keys}
+        />
+      )}
     </div>
   )
 }

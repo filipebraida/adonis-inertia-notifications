@@ -2,7 +2,7 @@
 // under the same name (checked by `pnpm typecheck`), apart from the icon
 // resolver each framework names after itself (`ReactIconResolver`,
 // `VueIconResolver`), and the Vue composables' return types (`UseNotifications`,
-// `UseToasts`, `UseNotificationLabels`, Vue only), and the `item` slot's payload
+// `UseCounts`, `UseToasts`, `UseNotificationLabels`, Vue only), and the `item` slot's payload
 // (`ItemSlotProps`, Vue only). `tests/client/vue/exports.spec.ts` keeps this list
 // complete; nothing is pending.
 import type {
@@ -152,6 +152,7 @@ import type {
   TranslationOverrides,
   TranslationParams,
   TranslationValue,
+  UseCounts,
   UseNotificationLabels,
   UseNotifications,
   UseNotificationsOptions,
@@ -312,6 +313,7 @@ export type VueParity = [
   TranslationOverrides,
   TranslationParams,
   TranslationValue,
+  UseCounts,
   UseNotificationLabels,
   UseNotifications,
   UseNotificationsOptions,

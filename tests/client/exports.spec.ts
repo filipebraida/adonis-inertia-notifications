@@ -306,6 +306,7 @@ test.group('public exports', () => {
       'trans',
       'transmitAdapter',
       'unreadCount',
+      'useCounts',
       'useNotificationLabels',
       'useNotifications',
       'usePreferences',

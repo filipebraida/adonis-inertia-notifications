@@ -11,7 +11,7 @@ import { inertCounts } from '../core/inert/counts.js'
 import { inertPreferences } from '../core/inert/preferences.js'
 import type { ExternalStore } from '../core/store.js'
 import { startsFromServer, useLocale } from './provider.js'
-import { useSharedState } from './use_notifications.js'
+import { useSharedState } from './use_counts.js'
 import { following, inSetup, useClient, useExternalStore, whileActive } from './use_store.js'
 
 /** The preferences of the signed-in user, one read-only ref per field, and the actions that change them. */

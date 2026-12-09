@@ -11,7 +11,7 @@ import { inertCounts } from '../core/inert/counts.js'
 import { inertPreferences } from '../core/inert/preferences.js'
 import { useClientPart } from './use_part.js'
 import { useLocale } from './notifications_provider.js'
-import { useSharedState } from './use_notifications.js'
+import { useSharedState } from './use_counts.js'
 
 /** The preferences of the signed-in user, and the actions that change them. */
 export interface UsePreferences extends PreferencesState {

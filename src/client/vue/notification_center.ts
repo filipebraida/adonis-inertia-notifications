@@ -4,14 +4,12 @@
 // `v-model:open` replaces `open` and `onOpenChange`, and the `item-click` and `action` events
 // replace `onItemClick` and `onAction`.
 import {
-  Teleport,
   defineComponent,
   h,
   onMounted,
   ref,
   shallowRef,
   useId,
-  watch,
   type PropType,
   type SlotsType,
   type VNode,
@@ -19,54 +17,25 @@ import {
 } from 'vue'
 
 import type { InboxCounts, InboxItem } from '../../wire.js'
-import { actionErrorAnnounced } from '../core/action_error_toasts.js'
-import { isModifiedClick } from '../core/toast_store.js'
-import { inertInbox } from '../core/inert/inbox.js'
+import { inertCounts } from '../core/inert/counts.js'
+import { requirePart } from '../core/part_lookup.js'
+import { badgeText } from '../ui/badge_text.js'
+import { BELL_LABEL_KEYS, bellKind, bellLabel } from '../ui/bell.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses } from '../ui/classes.js'
 import { cn } from '../ui/cn.js'
-import {
-  inboxTabId,
-  type InboxHeaderLabels,
-  type InboxScope,
-  type InboxTabProps,
-  type SelectionBarLabels,
-} from '../ui/inbox_header.js'
+import { supportsPopover } from '../ui/dom.js'
+import type { InboxHeaderLabels, InboxTabProps, SelectionBarLabels } from '../ui/inbox_header.js'
 import type { InboxItemLabels, SnoozeOption } from '../ui/inbox_item.js'
-import {
-  badgeText,
-  bellKind,
-  bellLabel,
-  CENTER_LABEL_KEYS,
-  createCenterSession,
-  createNotificationCenterController,
-  handleListKeydown,
-  keepFocus,
-  listLabel,
-  supportsPopover,
-  type InboxListLabels,
-  type Placement,
-} from '../ui/notification_center.js'
-import { rovingRows } from '../ui/roving_rows.js'
-import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
-import {
-  ActionErrorBanner,
-  InboxListBody,
-  useListKeyHandlers,
-  useMinuteClock,
-  usePageVisible,
-  useSeenTracking,
-  useTailVerification,
-  type InboxListEmptyProps,
-  type InboxListErrorProps,
-} from './inbox_list.js'
+import type { InboxListLabels, Placement } from '../ui/notification_center.js'
+import type { InboxHeaderRenderProps } from './inbox_header.js'
+import type { InboxListEmptyProps, InboxListErrorProps } from './inbox_list.js'
 import type { ItemSlotProps } from './item_group.js'
-import { forwardedSlots, Icon, type IconValue, type VueIconResolver } from './parts.js'
-import { startsFromServer, useLabels, useLocale } from './provider.js'
-import { SelectionBar } from './selection_bar.js'
-import { useNotifications } from './use_notifications.js'
-import { useSelection } from './use_selection.js'
-import { useClient, useInboxView, whileActive } from './use_store.js'
+import { NotificationCenterPanel, type CenterKeys } from './notification_center_panel.js'
+import { Icon, type IconValue, type VueIconResolver } from './parts.js'
+import { startsFromServer, useLabels, useLocale } from './provided.js'
+import { useSharedState } from './use_counts.js'
+import { useClient } from './use_store.js'
 
 export type {
   InboxListEmptyProps as NotificationCenterEmptyProps,
@@ -171,7 +140,7 @@ export interface NotificationCenterProps {
 }
 
 /** The center's slots, in place of React's render props of the same names. */
-interface NotificationCenterSlots {
+export interface NotificationCenterSlots {
   /** Replaces the content of the bell button (the icon and the badge). */
   trigger?: (props: NotificationCenterTriggerProps) => VNode[]
   /** Replaces the badge. */
@@ -230,24 +199,16 @@ export const NotificationCenter = defineComponent({
   },
   slots: Object as SlotsType<NotificationCenterSlots>,
   setup(props, { emit, slots }) {
+    // The panel reads the list: a client without it fails here, on the first render.
+    requirePart('inbox', false, 'NotificationCenter')
     const client = useClient()
-    const inbox = client.part('inbox', inertInbox, 'NotificationCenter')
-    const state = useNotifications({ view: () => props.view })
-    const selection = useSelection(() => props.view)
-    // Resolved again after a `<KeepAlive>` activation (`useInboxView`).
-    const view = useInboxView(client, inbox, () => props.view)
+    const shared = useSharedState(client.part('counts', inertCounts, 'NotificationCenter'))
 
     // The server's and the hydration's render: no panel, and the Popover API
     // taken as there (read once mounted), so both draw the same bell.
     const fromServer = startsFromServer()
     const hydrated = ref(false)
     const popover = ref(fromServer ? true : supportsPopover())
-    // Created here, never placed by Vue: the controller appends it and moves
-    // it into a modal dialog around the bell. `null` on the server.
-    const host =
-      typeof window === 'undefined' || typeof document === 'undefined'
-        ? null
-        : document.createElement('div')
 
     const id = useId()
     const ids = {
@@ -258,197 +219,38 @@ export const NotificationCenter = defineComponent({
     }
 
     const isOpen = ref(false)
-    // Ticks while the panel is open and the page is in front.
-    const visible = usePageVisible()
-    const now = useMinuteClock(() => isOpen.value && visible.value)
     // The texts: this bell's own, then the provider's, then the global ones.
-    const labels = useLabels(() => props.labels, CENTER_LABEL_KEYS)
+    const labels = useLabels(() => props.labels, BELL_LABEL_KEYS)
     const locale = useLocale(() => props.locale)
 
     const trigger = shallowRef<HTMLElement | null>(null)
-    const panel = shallowRef<HTMLElement | null>(null)
-    const scroller = shallowRef<HTMLElement | null>(null)
-    const sentinel = shallowRef<HTMLElement | null>(null)
-    const sentinelRef = (el: unknown) => {
-      const next = el instanceof HTMLElement ? el : null
-      if (sentinel.value !== next) sentinel.value = next
-    }
+    // The panel's Escape handling, once it is there.
+    const keys: CenterKeys = { handle: null }
 
-    // The arrival toasts' hold while this panel is open, and its claim on
-    // failed actions: the open panel's banner tells them, so no toast does.
-    const session = createCenterSession({
-      get inbox() {
-        return inbox.value
-      },
-      read: () => ({
-        loaded: state.loaded.value,
-        loading: state.loading.value,
-        actionError: state.actionError.value,
-        load: state.load,
-        clearActionError: state.clearActionError,
-        clearSelection: selection.clear,
-        onOpenChange: (next) => emit('update:open', next),
-      }),
-    })
-    const changeOpen = (next: boolean) => {
-      isOpen.value = next
-      session.change(next)
-    }
-    const controller = createNotificationCenterController({
-      trigger: () => trigger.value,
-      panel: () => panel.value,
-      host: () => host,
-      placement: () => props.placement,
-      onOpenChange: changeOpen,
-      onEnd: () => void state.loadMore(),
-      // Arrivals wait behind the "N new" button while the list is scrolled away from its top.
-      onScrolledChange: (scrolled) => state.holdArrivals(scrolled),
-      onNavigate: (listener) => client.bindings.value.onPage(() => listener()),
-    })
-
-    // The controller and focus keeper, while the panel is in the page (mount or `<KeepAlive>`
-    // activation to unmount or deactivation); that also removes the host and releases the session.
-    const live = ref(false)
-    const wired = ref(0)
-    let unwire: (() => void) | null = null
-    const unwirePanel = () => {
-      unwire?.()
-      unwire = null
-    }
     onMounted(() => {
       hydrated.value = true
       popover.value = supportsPopover()
     })
-    whileActive(() => {
-      live.value = true
-      return () => {
-        live.value = false
-        unwirePanel()
-        host?.remove()
-        session.dispose()
-      }
-    })
-    watch(
-      [live, panel],
-      ([on, element]) => {
-        if (!on) return
-        unwirePanel()
-        if (!host || !element) return
-        const dispose = controller.mount()
-        const stop = keepFocus(element)
-        const stopRows = rovingRows(element)
-        unwire = () => {
-          stopRows()
-          stop()
-          dispose()
-        }
-        wired.value++
-      },
-      { flush: 'post' }
-    )
 
-    // The `open` prop opens or closes the panel, once it is wired.
-    watch(
-      [() => props.open, wired],
-      ([wanted]) => {
-        if (unwire === null) return
-        if (wanted === true) controller.open()
-        else if (wanted === false) controller.close()
-      },
-      { flush: 'post' }
-    )
-
-    watch(
-      () => props.placement,
-      () => controller.place(),
-      { flush: 'post' }
-    )
-
-    // Another tab or category starts at the top, with the held arrivals shown.
-    watch(
-      () => `${state.filter.value}|${state.tab.value ?? ''}|${state.category.value ?? ''}`,
-      () => controller.scrollToTop(),
-      { flush: 'post' }
-    )
-
-    // The sentinel comes and goes with the list's state: watched again after each change.
-    watch(
-      [state.items, state.nextCursor, state.error, state.loading, isOpen, sentinel],
-      () => controller.observe(isOpen.value ? sentinel.value : null),
-      { flush: 'post' }
-    )
-
-    const itemRef = useSeenTracking(
-      () => inbox.value,
-      () => scroller.value,
-      () => isOpen.value
-    )
-    // Rows that may hold changes missed while realtime was down are read
-    // again once the first of them scrolls into view.
-    useTailVerification(
-      () => view.value,
-      () => state.verifyFrom.value,
-      () => state.items.value,
-      () => props.group,
-      () => scroller.value,
-      () => scroller.value,
-      () => isOpen.value
-    )
-    const keyHandlers = useListKeyHandlers(state, selection)
-
-    const close = () => controller.close()
-    // The slots handed to the header and the list: the same while the app's are
-    // (`forwardedSlots`), so a render of the center alone does not render them.
-    const forwardHeader = forwardedSlots()
-    const forwardList = forwardedSlots()
-    let headerOf: { slot: unknown; row: (row: InboxHeaderRenderProps) => VNode[] } | null = null
-    const headerRow = (slot: NotificationCenterSlots['header']) => {
-      if (!slot) return undefined
-      if (headerOf?.slot !== slot) {
-        headerOf = { slot, row: (row) => slot({ ...row, close }) }
-      }
-      return headerOf.row
-    }
-    const showPending = () => {
-      state.showPending()
-      controller.scrollToTop({ focusFirst: true })
-    }
-    // After a batch or a clear, the bar leaves with the focused button: focus goes back to the
-    // list.
-    const focusList = () => {
-      const root = panel.value
-      const target = root?.querySelector<HTMLElement>('[data-inbox-item]') ?? root ?? null
-      target?.focus({ preventScroll: true })
-    }
-
-    // Escape first (the controller stops it there), then the list's keys.
-    const onPanelKeydown = (event: KeyboardEvent) => {
-      if (controller.handleKeydown(event)) return
-      handleListKeydown(event, keyHandlers.value, panel.value)
-    }
-    const onBellKeydown = (event: KeyboardEvent) => void controller.handleKeydown(event)
-
-    const itemClick = (event: MouseEvent, item: InboxItem) => emit('itemClick', event, item)
-    const action = (event: MouseEvent, item: InboxItem, index: number) =>
-      emit('action', event, item, index)
-    const visitAll = (event: MouseEvent) => {
-      // A plain click visits through Inertia; a modified one is the browser's.
-      if (event.defaultPrevented || isModifiedClick(event) || props.href === undefined) return
-      event.preventDefault()
-      client.bindings.value.visit(props.href, {})
+    const onBellKeydown = (event: KeyboardEvent) => void keys.handle?.(event)
+    const toPanel = {
+      'onUpdate:open': (next: boolean) => emit('update:open', next),
+      'onItemClick': (event: MouseEvent, item: InboxItem) => emit('itemClick', event, item),
+      'onAction': (event: MouseEvent, item: InboxItem, index: number) =>
+        emit('action', event, item, index),
     }
 
     return () => {
       const classes = props.classes ?? NO_CLASSES
       const icons = props.icons
       const resolver = props.iconResolver
-      const counts = state.counts.value
+      const counts = shared.value.counts
       const maxCount = props.maxCount
 
       const badgeCount = counts[props.count]
       // "Paused" on the first render is the server's (its snapshot judges the
       // pause by the counts' stamp); the live store takes over once mounted.
-      const paused = state.pausedUntil.value !== null
+      const paused = shared.value.pausedUntil !== null
       const bellName = bellLabel(counts, {
         count: props.count,
         max: maxCount,
@@ -551,132 +353,37 @@ export const NotificationCenter = defineComponent({
       }
 
       const children: VNodeChild[] = [bell]
-      if (host && hydrated.value && popover.value) {
-        const scope: InboxScope = {
-          filter: state.filter.value,
-          tab: state.tab.value,
-          category: state.category.value,
-        }
-        const headerSlots = forwardHeader({ tab: slots.tab, header: headerRow(slots.header) })
-        const header = h(
-          InboxHeader,
-          {
-            variant: 'panel',
+      if (hydrated.value && popover.value) {
+        children.push(
+          h(NotificationCenterPanel, {
             view: props.view,
-            titleId: ids.title,
-            idPrefix: ids.tabs,
-            listId: ids.list,
-            open: isOpen.value,
+            href: props.href,
             maxCount,
-            locale: locale.value,
-            labels: labels.value,
-            classes,
+            group: props.group,
+            placement: props.placement,
+            open: props.open,
+            labels: props.labels,
+            classes: props.classes,
             icons,
             iconResolver: resolver,
-          },
-          headerSlots
+            locale: props.locale,
+            snooze: props.snooze,
+            ids,
+            trigger,
+            shown: isOpen,
+            keys,
+            appSlots: {
+              header: slots.header,
+              tab: slots.tab,
+              footer: slots.footer,
+              item: slots.item,
+              empty: slots.empty,
+              loading: slots.loading,
+              error: slots.error,
+            },
+            ...toPanel,
+          })
         )
-
-        const listSlots = forwardList({
-          item: slots.item,
-          empty: slots.empty,
-          loading: slots.loading,
-          error: slots.error,
-        })
-
-        const footer: VNodeChild[] = slots.footer
-          ? slots.footer({ href: props.href, close })
-          : props.href !== undefined
-            ? [
-                h(
-                  'a',
-                  {
-                    'href': props.href,
-                    'data-inbox-view-all': '',
-                    'class': cn(styles.footerClass, classes.footer),
-                    'onClick': visitAll,
-                  },
-                  listLabel(labels.value, 'viewAll')
-                ),
-              ]
-            : []
-
-        const actionError = state.actionError.value
-        const panelElement = h(
-          'div',
-          {
-            'id': ids.panel,
-            'ref': panel,
-            'popover': 'auto',
-            'role': 'dialog',
-            'aria-labelledby': ids.title,
-            'tabindex': -1,
-            'data-inbox-panel': '',
-            'class': cn(styles.panelClass, classes.panel),
-            'onKeydown': onPanelKeydown,
-          },
-          [
-            h('div', { class: styles.panelBodyClass }, [
-              header,
-              h(ActionErrorBanner, {
-                // A failure a toast already told (the panel was closed) is not told again.
-                error: actionErrorAnnounced(actionError) ? null : (actionError as Error | null),
-                labels: labels.value,
-                onDismiss: state.clearActionError,
-              }),
-              h(
-                'div',
-                {
-                  'id': ids.list,
-                  'ref': scroller,
-                  'data-inbox-scroller': '',
-                  // The header's tabs control it (a custom header row keeps them).
-                  'role': 'tabpanel',
-                  'aria-labelledby': inboxTabId(ids.tabs, scope),
-                  'aria-busy': state.loading.value || undefined,
-                  'class': styles.scrollerClass,
-                },
-                [
-                  h(
-                    InboxListBody,
-                    {
-                      state,
-                      selection,
-                      now: now.value,
-                      group: props.group,
-                      locale: locale.value,
-                      labels: labels.value,
-                      classes,
-                      icons,
-                      iconResolver: resolver,
-                      itemRef,
-                      sentinelRef,
-                      snooze: props.snooze,
-                      onItemClick: itemClick,
-                      onAction: action,
-                      onShowPending: showPending,
-                    },
-                    listSlots
-                  ),
-                ]
-              ),
-              h(SelectionBar, {
-                'view': props.view,
-                'selected': selection.selected.value,
-                'onUpdate:selected': selection.onChange,
-                'onDone': focusList,
-                'labels': labels.value,
-                'classes': classes,
-                'icons': icons,
-                'iconResolver': resolver,
-                'snooze': props.snooze,
-                'locale': locale.value,
-              }),
-              ...footer,
-            ]),
-          ]
-        )
-        children.push(h(Teleport, { to: host }, [panelElement]))
       }
 
       return h('div', { 'data-inbox': '', 'class': styles.centerClass }, children)

@@ -1,13 +1,5 @@
 // Adapted from inertiaui/notifications (vue/src/useNotifications.ts), MIT, © Protone Media B.V.
-import {
-  computed,
-  inject,
-  toValue,
-  watch,
-  type MaybeRefOrGetter,
-  type Ref,
-  type ShallowRef,
-} from 'vue'
+import { computed, inject, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
 
 import {
   sharedActionsOf,
@@ -19,13 +11,12 @@ import {
   DEFAULT_VIEW,
   serverViewState,
   type InboxApi,
-  type InboxSharedState,
   type InboxState,
   type InboxViewInitial,
 } from '../core/inbox_store.js'
 import { inertInbox } from '../core/inert/inbox.js'
-import type { ExternalStore } from '../core/store.js'
-import { startsFromServer, useFirstRender, useInboxSnapshot, VIEW_INITIAL } from './provider.js'
+import { startsFromServer, useFirstRender, VIEW_INITIAL } from './provider.js'
+import { useSharedState } from './use_counts.js'
 import {
   following,
   inSetup,
@@ -36,6 +27,7 @@ import {
 } from './use_store.js'
 
 export type { InboxActions, InboxSharedActions, InboxViewActions } from '../core/bound_actions.js'
+export { useSharedState } from './use_counts.js'
 
 export interface UseNotificationsOptions {
   /**
@@ -125,16 +117,4 @@ export function useSharedActions(
     sharedActions.set(client, actions)
   }
   return actions
-}
-
-/** Internal (components): the shared state, with the provider's snapshot as the first render's. */
-export function useSharedState(
-  counts: Readonly<Ref<{ store: ExternalStore<InboxSharedState> }>>
-): Readonly<ShallowRef<InboxSharedState>> {
-  const snapshot = useInboxSnapshot()
-  const fromServer = startsFromServer()
-  const store = () => counts.value.store
-  return useExternalStore(store, () =>
-    fromServer ? (snapshot?.shared ?? store().getServerSnapshot()) : store().getSnapshot()
-  )
 }

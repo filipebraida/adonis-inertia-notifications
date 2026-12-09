@@ -211,4 +211,29 @@ test.group('Import graph', () => {
         ['push_store.ts', 'inert/push.ts'].includes(relative(CORE, file))
       )
     })
+
+  // A bell on the counts alone pays for no list, push or preferences code.
+  test('{$self} reaches no list, push or preferences module')
+    .with(['react/use_counts.ts', 'vue/use_counts.ts'])
+    .run(({ assert }, name) => {
+      assertNoPath(
+        assert,
+        resolve(ROOT, 'src/client', name),
+        named('inbox_list', 'inbox_store', 'push_store', 'preferences_store')
+      )
+    })
+
+  // The center's bell reads the counts; only its panel, a module of its own, reads the list.
+  test('{$self} reaches the list only through its panel')
+    .with([
+      ['react/notification_center.tsx', 'react/notification_center_panel.tsx'],
+      ['vue/notification_center.ts', 'vue/notification_center_panel.ts'],
+    ] as const)
+    .run(({ assert }, [trigger, panel]) => {
+      const start = resolve(ROOT, 'src/client', trigger)
+      const through = resolve(ROOT, 'src/client', panel)
+      assert.include(importsOf(start), through)
+      assert.isNotNull(pathTo(start, named('inbox_list')))
+      assertNoPath(assert, start, named('inbox_list', 'inbox_store'), [through])
+    })
 })

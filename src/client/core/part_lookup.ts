@@ -76,6 +76,19 @@ export function usePart<K extends ClientPartName>(
   throw new Error(client ? missingPart(component, name) : MISSING_INIT)
 }
 
+/**
+ * Throws when the active client lacks `name`. For a component that reads
+ * the part only further down (the center's bell, whose panel reads the
+ * list), so the setup mistake still names the part on the first render.
+ * `held`: the component found it before, so a new client without it is
+ * left to the part's own lookup, as `usePart` does.
+ */
+export function requirePart(name: ClientPartName, held: boolean, component: string): true {
+  const client = getNotificationsClient()
+  if (client && !client[FIELDS[name]] && !held) throw new Error(missingPart(component, name))
+  return true
+}
+
 /** The bindings `runAction` visits through, held as `usePart` holds a part. */
 export function useBindings(held: InertiaBindings | null): InertiaBindings {
   const client = getNotificationsClient()

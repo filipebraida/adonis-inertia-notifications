@@ -863,6 +863,46 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
     )
   })
 
+  test(`${fw.name}: the panel tells the counts it is open; arrival toasts wait for it to close`, async ({
+    assert,
+  }) => {
+    const { adapter, client } = await boot(fw, {
+      items: { [ID0]: row(ID0, { title: 'Ping', toast: 'success' }) },
+    })
+    const panelOpen = () => client.counts!.store.getSnapshot().panelOpen
+    const toasts = () =>
+      client.toast.store.getSnapshot().toasts.filter((t) => t.state !== 'closing')
+    const m = await mount(fw)
+    assert.isFalse(panelOpen())
+
+    await openPanel(m)
+    assert.isTrue(panelOpen())
+    await fw.act(() =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(6, 6, 2) })
+    )
+    await settle()
+    assert.deepEqual(toasts(), [])
+    // The bell still follows the counts while the panel is open.
+    assert.equal(m.bell().querySelector('[data-inbox-badge]')!.textContent, '6')
+
+    await closePanel(m)
+    assert.isFalse(panelOpen())
+    await fw.act(() =>
+      adapter.emit(CHANNEL, { event: 'arrived', id: ID0, counts: countsOf(7, 7, 3) })
+    )
+    await settle()
+    assert.deepEqual(
+      toasts().map((t) => t.id),
+      [ID0]
+    )
+
+    // Unmounted while open, the panel lets go.
+    await openPanel(m)
+    assert.isTrue(panelOpen())
+    await m.view.unmount()
+    assert.isFalse(panelOpen())
+  })
+
   test(`${fw.name}: an arrival toast's action with a result completes the row in the panel`, async ({
     assert,
   }) => {

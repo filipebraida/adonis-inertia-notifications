@@ -102,6 +102,7 @@ export type {
   InboxViewActions,
   UseNotificationsOptions,
 } from './use_notifications.js'
+export { useCounts } from './use_counts.js'
 export { useToasts } from './use_toasts.js'
 export type { ToastActions } from './use_toasts.js'
 export { Toaster } from './toaster.js'
