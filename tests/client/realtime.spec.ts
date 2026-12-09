@@ -8,6 +8,7 @@ import {
   startPolling,
   transmitAdapter,
 } from '../../src/client/core/realtime.ts'
+import { connectAnnouncements } from '../../src/client/core/announcements.ts'
 import type { InboxCounts } from '../../src/wire.ts'
 import { BASE, ID1, ID2, counts, inboxWith, item, ok, prop, tick } from './inbox_setup.ts'
 import { fakeAdapter } from './fake_adapter.ts'
@@ -1246,6 +1247,19 @@ const TENANT = 'notifications/tenants/org-1/announcements'
 const announcing = (channels: string[], over: object = {}) =>
   prop({ channel: 'notifications/users/1', announcements: { channels, spread: 1000 }, ...over })
 
+/** The owner channel and the announcement channels, as the realtime and announcements parts keep them. */
+function connectBoth(
+  api: ReturnType<typeof inboxWith>['api'],
+  adapter: ReturnType<typeof fakeAdapter>
+) {
+  const offOwner = connectRealtime(api, adapter)
+  const offAnnouncements = connectAnnouncements(api, adapter)
+  return () => {
+    offOwner()
+    offAnnouncements()
+  }
+}
+
 test.group('connectRealtime | announcements', () => {
   // Fails if the announcement channels are not subscribed, or their messages
   // do not reach `receiveAnnouncement` (or reach `receive`).
@@ -1261,7 +1275,7 @@ test.group('connectRealtime | announcements', () => {
     }
     api.hydrate(announcing([GENERAL, TENANT]))
     const adapter = fakeAdapter()
-    const dispose = connectRealtime(api, adapter)
+    const dispose = connectBoth(api, adapter)
     assert.sameMembers(adapter.log, ['+notifications/users/1', `+${GENERAL}`, `+${TENANT}`])
 
     const msg = { event: 'announcement', id: ID1, action: 'published' }
@@ -1290,7 +1304,7 @@ test.group('connectRealtime | announcements', () => {
     const { api } = inboxWith()
     api.receiveAnnouncement = async () => {}
     const adapter = fakeAdapter()
-    const dispose = connectRealtime(api, adapter)
+    const dispose = connectBoth(api, adapter)
     api.hydrate(announcing([GENERAL, TENANT]))
     adapter.log.length = 0
     const other = 'notifications/tenants/org-2/announcements'
@@ -1310,7 +1324,7 @@ test.group('connectRealtime | announcements', () => {
     const { api } = inboxWith()
     api.receiveAnnouncement = async () => {}
     const adapter = fakeAdapter()
-    const dispose = connectRealtime(api, adapter)
+    const dispose = connectBoth(api, adapter)
     api.hydrate(announcing([GENERAL]))
     api.hydrate(announcing([GENERAL], { revision: 'r2' }))
     assert.deepEqual(adapter.log, ['+notifications/users/1', `+${GENERAL}`])
@@ -1326,7 +1340,7 @@ test.group('connectRealtime | announcements', () => {
     for (const p of [announcing([]), prop({ channel: 'notifications/users/1' })]) {
       const { api } = inboxWith()
       const adapter = fakeAdapter()
-      const dispose = connectRealtime(api, adapter)
+      const dispose = connectBoth(api, adapter)
       api.hydrate(p)
       assert.deepEqual(adapter.log, ['+notifications/users/1'])
       assert.deepEqual(api.store.getSnapshot().announcementChannels, [])

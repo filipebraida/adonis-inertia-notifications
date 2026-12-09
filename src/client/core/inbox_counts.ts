@@ -527,6 +527,13 @@ export interface CountsInternal {
   onCatchUp(fn: () => Array<Promise<void>>): () => void
   /** The store is being destroyed, after the counts stopped their timers. */
   onDestroy(fn: () => void): () => void
+  /**
+   * The last prop the store took as the server's word (`null`: signed out), for a
+   * part that joins later. `undefined` before any.
+   */
+  lastProp(): InboxSharedProp | null | undefined
+  /** Whether a page event reached `hydrate()`, not only the rendered page's prop. */
+  pageSeen(): boolean
 }
 
 export interface InboxCountsApi {
@@ -783,6 +790,11 @@ export function createInboxCounts(http: InboxHttp, options: InboxApiOptions = {}
 
   // Whether the shared prop says announcements are on (its `announcements` key).
   let announcementsOn = false
+
+  // What a part added later starts from: the last prop taken (`null` after a
+  // logout) and whether a page event came, not just a rendered prop.
+  let lastProp: InboxSharedProp | null | undefined
+  let pageSeen = false
 
   function emit(msg: RealtimeMessage) {
     for (const fn of changeListeners.list()) callListener(fn, msg)
@@ -1152,6 +1164,7 @@ export function createInboxCounts(http: InboxHttp, options: InboxApiOptions = {}
     hydrate(prop, opts = {}) {
       if (destroyed) return
       const rendered = opts.rendered === true
+      if (!rendered) pageSeen = true
       const s = get()
       const source = opts.source ?? 'server'
       const info: HydrateInfo = {
@@ -1171,6 +1184,7 @@ export function createInboxCounts(http: InboxHttp, options: InboxApiOptions = {}
         return
       }
       if (prop === null) {
+        lastProp = null
         reset()
         runHydrate('before', info)
         // `pendingActions` also locks the actions still running; they release it
@@ -1201,6 +1215,7 @@ export function createInboxCounts(http: InboxHttp, options: InboxApiOptions = {}
       // The identity key, the channel and the url: when any changes this is someone
       // else's inbox, even if both revisions match (two users without notifications
       // both have none). Nothing of the previous one may survive.
+      lastProp = prop
       const switched = s.ready && !info.same
       info.switched = switched
       if (switched) reset()
@@ -1415,6 +1430,8 @@ export function createInboxCounts(http: InboxHttp, options: InboxApiOptions = {}
     onRealtime: realtimeHooks.add,
     onCatchUp: catchUpHooks.add,
     onDestroy: destroyHooks.add,
+    lastProp: () => lastProp,
+    pageSeen: () => pageSeen,
   }
   return { api, internal }
 }

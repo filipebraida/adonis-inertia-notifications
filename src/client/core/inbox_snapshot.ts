@@ -66,6 +66,6 @@ export function inboxSnapshot(
  */
 export function primeClientFromPage(prop: InboxSharedProp | null | undefined): void {
   if (typeof window === 'undefined' || !prop) return
-  const inbox = getNotificationsClient()?.inbox
-  if (inbox && !inbox.store.getSnapshot().ready) inbox.hydrate(prop, { rendered: true })
+  const counts = getNotificationsClient()?.counts
+  if (counts && !counts.store.getSnapshot().ready) counts.hydrate(prop, { rendered: true })
 }

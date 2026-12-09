@@ -1136,7 +1136,8 @@ test.group('browser alerts | teardown', () => {
     await writeFile(
       script,
       `
-const { initNotifications, legacyParts } = await import(${JSON.stringify(pathToFileURL(join(root, 'src/client/core/init.ts')).href)})
+const { initNotifications } = await import(${JSON.stringify(pathToFileURL(join(root, 'src/client/core/init.ts')).href)})
+const { allParts } = await import(${JSON.stringify(pathToFileURL(join(root, 'src/client/parts/all.ts')).href)})
 const alerts = await import(${JSON.stringify(pathToFileURL(join(root, 'src/client/core/browser_alerts.ts')).href)})
 const bindings = {
   onFlash: () => () => {}, onPage: () => () => {}, onHttpResponse: () => () => {},
@@ -1144,7 +1145,7 @@ const bindings = {
   visit() {}, request: async () => ({ status: 404, headers: {}, data: {} }),
 }
 const on = { titleCount: true, appBadge: true, desktopNotifications: true, sound: true }
-const client = initNotifications(bindings, { parts: legacyParts({ crossTab: false, alerts: on }) })
+const client = initNotifications(bindings, { parts: allParts({ crossTab: false, alerts: on }) })
 client.configure({ alerts: { ...on, sound: '/x.mp3' } })
 alerts.connectBrowserAlerts(client.inbox, on).configure(on)
 const query = await navigator.locks.query()

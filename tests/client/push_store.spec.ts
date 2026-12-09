@@ -49,7 +49,7 @@ import {
   type FakeBindings,
   type RecordedRequest,
   initAll,
-  type LegacyOptions,
+  type AllOptions,
 } from './helpers.ts'
 import { BASE, counts, item, ok, prop } from './inbox_setup.ts'
 
@@ -1212,7 +1212,7 @@ test.group('push store | initNotifications', (group) => {
   const CHANNEL = 'inbox/user-1'
 
   /** A client on a page of user 1, with the browser `b` and the push routes answering as the package's. */
-  async function boot(b: Browser, push: InboxPushSettings | null, opts: LegacyOptions = {}) {
+  async function boot(b: Browser, push: InboxPushSettings | null, opts: AllOptions = {}) {
     setPushEnvironment(b.env)
     const bindings = fakeBindings()
     const pushRequests: RecordedRequest[] = []

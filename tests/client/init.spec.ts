@@ -1,12 +1,7 @@
 import { test } from '@japa/runner'
 
-import {
-  getNotificationsClient,
-  initNotifications,
-  legacyParts,
-  type LegacyClient,
-  type LegacyOptions,
-} from '../../src/client/core/init.ts'
+import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
+import { allParts } from '../../src/client/parts/all.ts'
 import { runItemAction } from '../../src/client/core/actions.ts'
 import {
   actionErrorAnnounced,
@@ -17,7 +12,7 @@ import { openPanel } from '../../src/client/core/arrival_toasts.ts'
 import { TOASTS_HEADER, TRANSMIT_UID_HEADER, type InboxItem } from '../../src/wire.ts'
 import { fakeAdapter } from './fake_adapter.ts'
 import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'
-import { fakeBindings } from './helpers.ts'
+import { fakeBindings, type AllOptions, type FullClient } from './helpers.ts'
 import { BASE, ID1, counts, item, ok, prop, tick } from './inbox_setup.ts'
 
 const CHANNEL = 'notifications/users/1'
@@ -39,9 +34,10 @@ function routedBindings(base = BASE) {
 const toastFixture = { id: 't1', type: 'success', title: 'Saved', duration: null }
 
 /** Most tests keep the real BroadcastChannel out: happy-dom's one clashes with Node's. */
-function init(bindings = routedBindings(), opts: LegacyOptions = {}) {
-  const parts = legacyParts({ crossTab: false, ...opts })
-  return initNotifications(bindings, { flashKey: opts.flashKey, parts }) as LegacyClient
+function init(bindings = routedBindings(), opts: AllOptions = {}) {
+  const { flashKey, ...options } = opts
+  const parts = allParts({ crossTab: false, ...options })
+  return initNotifications(bindings, { flashKey, parts }) as FullClient
 }
 
 function captureWarnings() {
@@ -109,8 +105,8 @@ test.group('initNotifications | sources', (group) => {
     )
   })
 
-  test('maxToasts caps the visible toasts; the rest wait in the queue', ({ assert }) => {
-    const client = init(routedBindings(), { maxToasts: 2 })
+  test('toasts.limit caps the visible toasts; the rest wait in the queue', ({ assert }) => {
+    const client = init(routedBindings(), { toasts: { limit: 2 } })
     client.toast.info('a')
     client.toast.info('b')
     client.toast.info('c')
@@ -121,9 +117,8 @@ test.group('initNotifications | sources', (group) => {
     assert.equal(client.toast.store.getSnapshot().queued, 1)
   })
 
-  test('toasts settings reach the store; toasts.limit wins over maxToasts', ({ assert }) => {
+  test('toasts settings reach the store', ({ assert }) => {
     const client = init(routedBindings(), {
-      maxToasts: 5,
       toasts: { limit: 1, overflow: 'drop-oldest', defaultDuration: 1234 },
     })
     client.toast.info('a')
@@ -225,11 +220,11 @@ test.group('initNotifications | singleton', (group) => {
 
   test('a second call returns the same client', ({ assert }) => {
     assert.isNull(getNotificationsClient())
-    const client = initNotifications(fakeBindings(), { parts: legacyParts({ crossTab: false }) })
+    const client = initNotifications(fakeBindings(), { parts: allParts({ crossTab: false }) })
     assert.strictEqual(getNotificationsClient(), client)
     const { warnings, restore } = captureWarnings()
     try {
-      const again = { parts: legacyParts({ crossTab: false }) }
+      const again = { parts: allParts({ crossTab: false }) }
       assert.strictEqual(initNotifications(fakeBindings(), again), client)
       assert.lengthOf(warnings, 0)
     } finally {
@@ -238,10 +233,10 @@ test.group('initNotifications | singleton', (group) => {
   })
 
   test('different options on a later call are ignored with one warning', ({ assert }) => {
-    const client = init(routedBindings(), { maxToasts: 3 })
+    const client = init(routedBindings(), { toasts: { limit: 3 } })
     const { warnings, restore } = captureWarnings()
     try {
-      assert.strictEqual(init(routedBindings(), { maxToasts: 1 }), client)
+      assert.strictEqual(init(routedBindings(), { toasts: { limit: 1 } }), client)
       assert.strictEqual(init(routedBindings(), { poll: 1000 }), client)
       assert.lengthOf(warnings, 1)
     } finally {
@@ -378,13 +373,13 @@ test.group('initNotifications | realtime and fallbacks', (group) => {
     globalThis.BroadcastChannel = FakeBroadcastChannel as unknown as typeof BroadcastChannel
     FakeBroadcastChannel.reset()
     try {
-      const client = initNotifications(fakeBindings(), { parts: legacyParts() })
+      const client = initNotifications(fakeBindings(), { parts: allParts() })
       const [channel] = [...FakeBroadcastChannel.instances]
       assert.equal(channel.name, 'adonis-inertia-notifications')
       client.destroy()
       assert.isTrue(channel.closed)
 
-      initNotifications(fakeBindings(), { parts: legacyParts({ crossTab: false }) })
+      initNotifications(fakeBindings(), { parts: allParts({ crossTab: false }) })
       assert.equal(FakeBroadcastChannel.instances.size, 0)
     } finally {
       globalThis.BroadcastChannel = original
@@ -527,7 +522,7 @@ test.group('initNotifications | arrival toasts', (group) => {
   group.each.teardown(() => getNotificationsClient()?.destroy())
 
   /** A client whose arriving item is `over` applied to the fixture (unread, unseen). */
-  async function arrive(opts: LegacyOptions = {}, over: Partial<InboxItem> = {}) {
+  async function arrive(opts: AllOptions = {}, over: Partial<InboxItem> = {}) {
     const bindings = fakeBindings()
     let current = item(ID1, over)
     bindings.respond((req) => {
@@ -1451,7 +1446,7 @@ test.group('initNotifications | browser alerts', (group) => {
     } as typeof add
     try {
       // What the client attaches by itself (the store's own wake-up on visibility).
-      const run = (opts: LegacyOptions) => {
+      const run = (opts: AllOptions) => {
         listened.length = 0
         const bindings = routedBindings()
         const client = init(bindings, opts)

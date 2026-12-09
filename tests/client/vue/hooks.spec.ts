@@ -15,7 +15,8 @@ import {
   type PropType,
 } from 'vue'
 
-import { getNotificationsClient, legacyParts } from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
+import { allParts } from '../../../src/client/parts/all.ts'
 import { MISSING_INIT } from '../../../src/client/core/client_stores.ts'
 import { serverViewState } from '../../../src/client/core/inbox_store.ts'
 import {
@@ -690,9 +691,9 @@ test.group('Vue composables', (group) => {
   })
 
   test('initNotifications binds to the Inertia router and http client of Vue', ({ assert }) => {
-    const client = initNotifications({ parts: legacyParts({ crossTab: false }) })
+    const client = initNotifications({ parts: allParts({ crossTab: false }) })
     assert.strictEqual(getNotificationsClient(), client)
-    assert.strictEqual(initNotifications({ parts: legacyParts({ crossTab: false }) }), client)
+    assert.strictEqual(initNotifications({ parts: allParts({ crossTab: false }) }), client)
     client.destroy()
     assert.isNull(getNotificationsClient())
   })

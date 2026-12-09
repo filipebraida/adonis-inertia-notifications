@@ -338,22 +338,14 @@ export function createInboxList(
   itemsPart: ItemsHandle,
   http: InboxHttp,
   options: InboxApiOptions = {}
-): { api: InboxListApi } {
+): { api: InboxListApi; destroy(): void } {
+  const internal = countsPart.internal
   const {
     get,
     setCounts,
     takeAnswerCounts,
     clock,
     rearm,
-    onReset,
-    onHydrate,
-    onAnswer,
-    onRefresh,
-    addReceiveStage,
-    addWakeSource,
-    onRealtime,
-    onCatchUp,
-    onDestroy,
     epoch,
     destroyed,
     realtimeLive,
@@ -377,12 +369,27 @@ export function createInboxList(
   } = itemsPart.internal
   const views = new Map<string, ViewCtl>()
 
+  // What the list hooks into the counts, let go of by `destroy()`.
+  const offs: Array<() => void> = []
+  const track =
+    <A extends unknown[]>(add: (...args: A) => () => void) =>
+    (...args: A) => {
+      offs.push(add(...args))
+    }
+  const onReset = track(internal.onReset)
+  const onHydrate = track(internal.onHydrate)
+  const onAnswer = track(internal.onAnswer)
+  const onRefresh = track(internal.onRefresh)
+  const onRealtime = track(internal.onRealtime)
+  const onCatchUp = track(internal.onCatchUp)
+  const onDestroy = track(internal.onDestroy)
+
   const defer = options.defer ?? ((fn: () => void) => void setTimeout(fn, 0))
 
   // Whether a page event reached the store yet. A part that hydrates after the first
   // one (a Suspense boundary, a lazy chunk) missed whatever happened since the page
   // loaded.
-  let pageSeen = false
+  let pageSeen = internal.pageSeen()
 
   /**
    * Arrivals without realtime, told by the `latest` mark of the counts. The largest
@@ -407,7 +414,7 @@ export function createInboxList(
 
   // The newest ids of the shared prop, the bound of "mark all" when no list is
   // loaded yet. Not state: nothing renders it.
-  let latestIds: string[] = []
+  let latestIds: string[] = internal.lastProp()?.latestIds ?? []
 
   const vget = (v: ViewCtl) => v.core.get()
   const vpatch = (v: ViewCtl, next: Partial<InboxViewState>) => v.core.set({ ...vget(v), ...next })
@@ -1627,7 +1634,7 @@ export function createInboxList(
     },
   }
 
-  itemsPart.internal.attach(lists)
+  offs.push(itemsPart.internal.attach(lists))
 
   // ---- what the item and the lists hook into the counts -------------------
 
@@ -1655,52 +1662,54 @@ export function createInboxList(
   })
   onRefresh((opts, markTail) => (opts.list === false ? [] : reloadLoaded(markTail)))
 
-  addWakeSource({
-    // The loaded rows' snoozes: an own one the server has not counted yet, a row
-    // listed with a time gone by. Stuck rows aside.
-    target() {
-      let target: number | null = null
-      for (const item of snoozedRows()) {
-        if (!stuckRow(item)) target = earliest(target, parseTime(item.snoozedUntil))
-      }
-      return target
-    },
-    before() {
-      // An announcement's snooze ends in place, under its id, and nothing
-      // tells it: the loaded rows come back here.
-      const returned = endAnnouncementSnoozes()
-      const visibleBefore = new Map(liveViews().map((v) => [v, v.visible]))
-      return { returned, visibleBefore }
-    },
-    after({ returned, visibleBefore }) {
-      // With realtime, a list that never held a returning announcement learns of it
-      // only from the counts: more rows visible than it was read with, beyond those
-      // brought back above. Only while announcements are on.
-      const visible = get().counts.visible
-      if (realtimeLive() && announcementsOn() && typeof visible === 'number') {
-        for (const [v, read] of visibleBefore) {
-          if (vget(v).loaded && read !== undefined && visible > read + returned) {
-            void reloadInBackground(v)
+  offs.push(
+    internal.addWakeSource({
+      // The loaded rows' snoozes: an own one the server has not counted yet, a row
+      // listed with a time gone by. Stuck rows aside.
+      target() {
+        let target: number | null = null
+        for (const item of snoozedRows()) {
+          if (!stuckRow(item)) target = earliest(target, parseTime(item.snoozedUntil))
+        }
+        return target
+      },
+      before() {
+        // An announcement's snooze ends in place, under its id, and nothing
+        // tells it: the loaded rows come back here.
+        const returned = endAnnouncementSnoozes()
+        const visibleBefore = new Map(liveViews().map((v) => [v, v.visible]))
+        return { returned, visibleBefore }
+      },
+      after({ returned, visibleBefore }) {
+        // With realtime, a list that never held a returning announcement learns of it
+        // only from the counts: more rows visible than it was read with, beyond those
+        // brought back above. Only while announcements are on.
+        const visible = get().counts.visible
+        if (realtimeLive() && announcementsOn() && typeof visible === 'number') {
+          for (const [v, read] of visibleBefore) {
+            if (vget(v).loaded && read !== undefined && visible > read + returned) {
+              void reloadInBackground(v)
+            }
           }
         }
-      }
-    },
-    settle(_prepared, now) {
-      // The loaded rows the wake left due: a row the server cannot wake stops
-      // counting after a few.
-      const due = new Set<string>()
-      for (const item of snoozedRows()) {
-        const until = parseTime(item.snoozedUntil)
-        if (until === null || until > now) continue
-        due.add(item.id)
-        const entry = stuck.get(item.id)
-        if (entry && entry.until === item.snoozedUntil) entry.wakes++
-        else stuck.set(item.id, { until: item.snoozedUntil!, wakes: 1 })
-      }
-      for (const id of [...stuck.keys()]) if (!due.has(id)) stuck.delete(id)
-    },
-    reset: () => stuck.clear(),
-  })
+      },
+      settle(_prepared, now) {
+        // The loaded rows the wake left due: a row the server cannot wake stops
+        // counting after a few.
+        const due = new Set<string>()
+        for (const item of snoozedRows()) {
+          const until = parseTime(item.snoozedUntil)
+          if (until === null || until > now) continue
+          due.add(item.id)
+          const entry = stuck.get(item.id)
+          if (entry && entry.until === item.snoozedUntil) entry.wakes++
+          else stuck.set(item.id, { until: item.snoozedUntil!, wakes: 1 })
+        }
+        for (const id of [...stuck.keys()]) if (!due.has(id)) stuck.delete(id)
+      },
+      reset: () => stuck.clear(),
+    })
+  )
 
   // The messages say what arrives from now on: what was heard before is caught
   // up first (`catchUpBeforeLive`).
@@ -1712,65 +1721,69 @@ export function createInboxList(
   })
   onCatchUp(() => settleArrivals({ force: true }))
 
-  addReceiveStage(
-    {
-      // A relay from another tab or a realtime message: fewer visible rows
-      // lower what the lists were read with (see `lowerVisible`).
-      filter(msg) {
-        lowerVisible(msg.counts.visible)
-        return msg
-      },
-      // What the lists held when the message came, before the item side took it.
-      prepare: () => collectKnown(),
-      apply(msg, _received, known) {
-        const work: Array<Promise<void>> = []
-        for (const v of liveViews()) {
-          if (v.buffered !== null) hold(v, { msg, known })
-          else work.push(applyToView(v, { msg, known }))
-        }
-        return work
-      },
-      // Once the item side announced it: what the message says arrived.
-      settle(msg, received, known) {
-        const work: Array<Promise<void>> = []
-        // An unsnooze or unarchive made outside this store names a row no list holds.
-        // The rise of `visible` says it is back; the lists read with fewer rows reload
-        // once, as without realtime (`hear`).
-        const visible = received.counts.visible
-        if (
-          realtimeLive() &&
-          msg.event === 'changed' &&
-          (msg.change.action === 'unsnooze' || msg.change.action === 'unarchive') &&
-          msg.change.ids.some((id) => !known.has(id)) &&
-          typeof visible === 'number' &&
-          (heardVisible === undefined || visible > heardVisible) &&
-          liveViews().some((v) => vget(v).loaded && behind(v, undefined, visible))
-        ) {
-          heardVisible = visible
-          work.push(...settleArrivals())
-        }
-        // Its counts may name an announcement nothing told (their broadcast
-        // off): the lists reload for it, as for an answer's (`hear`).
-        if (realtimeLive() && untold(received.counts.latest)) {
-          if (newerMark(received.counts.latest, heardLatest ?? null)) {
-            heardLatest = received.counts.latest
+  offs.push(
+    internal.addReceiveStage(
+      {
+        // A relay from another tab or a realtime message: fewer visible rows
+        // lower what the lists were read with (see `lowerVisible`).
+        filter(msg) {
+          lowerVisible(msg.counts.visible)
+          return msg
+        },
+        // What the lists held when the message came, before the item side took it.
+        prepare: () => collectKnown(),
+        apply(msg, _received, known) {
+          const work: Array<Promise<void>> = []
+          for (const v of liveViews()) {
+            if (v.buffered !== null) hold(v, { msg, known })
+            else work.push(applyToView(v, { msg, known }))
           }
-          work.push(...settleArrivals())
-        }
-        return work
+          return work
+        },
+        // Once the item side announced it: what the message says arrived.
+        settle(msg, received, known) {
+          const work: Array<Promise<void>> = []
+          // An unsnooze or unarchive made outside this store names a row no list holds.
+          // The rise of `visible` says it is back; the lists read with fewer rows reload
+          // once, as without realtime (`hear`).
+          const visible = received.counts.visible
+          if (
+            realtimeLive() &&
+            msg.event === 'changed' &&
+            (msg.change.action === 'unsnooze' || msg.change.action === 'unarchive') &&
+            msg.change.ids.some((id) => !known.has(id)) &&
+            typeof visible === 'number' &&
+            (heardVisible === undefined || visible > heardVisible) &&
+            liveViews().some((v) => vget(v).loaded && behind(v, undefined, visible))
+          ) {
+            heardVisible = visible
+            work.push(...settleArrivals())
+          }
+          // Its counts may name an announcement nothing told (their broadcast
+          // off): the lists reload for it, as for an answer's (`hear`).
+          if (realtimeLive() && untold(received.counts.latest)) {
+            if (newerMark(received.counts.latest, heardLatest ?? null)) {
+              heardLatest = received.counts.latest
+            }
+            work.push(...settleArrivals())
+          }
+          return work
+        },
       },
-    },
-    10
+      10
+    )
   )
-  addReceiveStage(
-    {
-      prepare(msg) {
-        if (msg.event === 'arrived' && (toldLatest === undefined || msg.id > toldLatest)) {
-          toldLatest = msg.id
-        }
+  offs.push(
+    internal.addReceiveStage(
+      {
+        prepare(msg) {
+          if (msg.event === 'arrived' && (toldLatest === undefined || msg.id > toldLatest)) {
+            toldLatest = msg.id
+          }
+        },
       },
-    },
-    30
+      30
+    )
   )
 
   onHydrate((h) => {
@@ -1938,5 +1951,10 @@ export function createInboxList(
       waiting?.done.forEach((resolve) => resolve())
     }
   })
-  return { api }
+  return {
+    api,
+    destroy() {
+      for (const off of offs.splice(0)) off()
+    },
+  }
 }

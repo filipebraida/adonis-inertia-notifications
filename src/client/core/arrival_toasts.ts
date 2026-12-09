@@ -75,21 +75,28 @@ export function arrivalToast(
   return { title, options: { id: item.id, type, ...content } }
 }
 
-interface PanelTracker {
-  open(): () => void
-}
-
-/** The open-panel count of each connected inbox (the notification center's panels). */
-const trackers = new WeakMap<InboxItemsApi, PanelTracker>()
+/** The panels open over each inbox, by its counts' store, which every api over it shares. */
+const openPanels = new WeakMap<object, number>()
 
 /**
- * Tells the arrival toasts that a panel showing the inbox's items is open:
- * the toasts on screen close (except one whose action still runs) and no
- * new one shows until every panel released it. Returns the release, safe to
- * call more than once; a no-op for an inbox without arrival toasts.
+ * Tells the arrival toasts that a panel showing the inbox's items is open
+ * (`panelOpen`): the toasts on screen close (except one whose action still
+ * runs) and no new one shows until every panel released it. Takes the
+ * counts, the item or the whole inbox. Returns the release, safe to call more
+ * than once.
  */
-export function openPanel(inbox: InboxItemsApi): () => void {
-  return trackers.get(inbox)?.open() ?? (() => {})
+export function openPanel(inbox: Pick<InboxCountsApi, 'store' | 'setPanelOpen'>): () => void {
+  const key = inbox.store
+  openPanels.set(key, (openPanels.get(key) ?? 0) + 1)
+  inbox.setPanelOpen(true)
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    const left = Math.max(0, (openPanels.get(key) ?? 0) - 1)
+    openPanels.set(key, left)
+    if (left === 0) inbox.setPanelOpen(false)
+  }
 }
 
 /**
@@ -112,7 +119,7 @@ export function connectArrivalToasts(
   toast: ToastApi,
   mode: () => ArrivalToastsOption
 ): () => void {
-  let panels = 0
+  const panelOpen = () => inbox.store.getSnapshot().panelOpen
   // A run that settles after another user signed in must not act on their inbox.
   let generation = 0
   // The toasts followed, by id. `view`: the toast has the fallback "View"
@@ -145,7 +152,7 @@ export function connectArrivalToasts(
     }
     // An open panel already shows the item. Exception: an open toast with
     // other content belongs to a message this one replaced (`key()`).
-    if (!open && panels > 0) return
+    if (!open && panelOpen()) return
     shown.set(item.id, entry)
     toast.show(content.title, content.options)
   })
@@ -154,7 +161,7 @@ export function connectArrivalToasts(
   const stopServer = onServerToast(toast, (id) => {
     const listed = listedItem(inbox, id)
     if (!listed) return
-    if (panels > 0) {
+    if (panelOpen()) {
       toast.dismiss(id)
       return
     }
@@ -279,25 +286,20 @@ export function connectArrivalToasts(
   const stopToastSync = toast.store.subscribe(sync)
   const stopInboxSync = inbox.store.subscribe(sync)
 
-  const tracker: PanelTracker = {
-    open() {
-      panels++
-      // A toast whose action still runs stays.
-      for (const id of [...shown.keys()]) {
-        const open = openToast(id)
-        if (open && open.pendingAction !== null) continue
-        shown.delete(id)
-        if (open) toast.dismiss(id)
-      }
-      let released = false
-      return () => {
-        if (released) return
-        released = true
-        panels = Math.max(0, panels - 1)
-      }
-    },
-  }
-  trackers.set(inbox, tracker)
+  // A panel opening closes the toasts it shows; one whose action still runs stays.
+  let wasOpen = panelOpen()
+  const stopPanel = inbox.store.subscribe(() => {
+    const open = panelOpen()
+    if (open === wasOpen) return
+    wasOpen = open
+    if (!open) return
+    for (const id of [...shown.keys()]) {
+      const shownToast = openToast(id)
+      if (shownToast && shownToast.pendingAction !== null) continue
+      shown.delete(id)
+      if (shownToast) toast.dismiss(id)
+    }
+  })
 
   return () => {
     stopArrivals()
@@ -310,7 +312,7 @@ export function connectArrivalToasts(
     stopReplace()
     stopSnooze()
     stopReset()
-    if (trackers.get(inbox) === tracker) trackers.delete(inbox)
+    stopPanel()
     shown.clear()
   }
 }

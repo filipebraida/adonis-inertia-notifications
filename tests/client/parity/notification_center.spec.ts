@@ -8,7 +8,7 @@ import { inboxTabId } from '../../../src/client/ui/inbox_header.ts'
 import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings, type RecordedRequest, initAll, type LegacyOptions } from '../helpers.ts'
+import { fakeBindings, type RecordedRequest, initAll, type AllOptions } from '../helpers.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
 import { cleanupFrameworks, frameworks, type Framework, type ProviderProps } from './driver.ts'
 import { markupOf } from './dom.ts'
@@ -158,7 +158,7 @@ async function boot(
     shared?: Partial<InboxSharedProp>
     pages?: ListAnswer[]
     items?: Record<string, InboxItem>
-    init?: LegacyOptions
+    init?: AllOptions
   } = {}
 ) {
   const bindings = fakeBindings()

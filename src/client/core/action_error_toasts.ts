@@ -10,8 +10,11 @@ export const ACTION_ERROR_TOAST_ID = 'inbox:update-failed'
 /** The id of the preference-save-failed toast; repeats replace it. */
 export const PREFERENCES_ERROR_TOAST_ID = 'inbox:preferences-save-failed'
 
-/** How many surfaces on screen show `actionError` themselves, per inbox. */
-const claims = new WeakMap<InboxCountsApi, number>()
+/**
+ * How many surfaces on screen show `actionError` themselves, per inbox: by its
+ * counts' store, which the counts, the item and the whole inbox share.
+ */
+const claims = new WeakMap<object, number>()
 
 /** The failures a toast already told the user about. */
 const announced = new WeakSet<object>()
@@ -24,13 +27,14 @@ const announced = new WeakSet<object>()
  * `<NotificationList>` and an open `<NotificationCenter>` claim it. A custom
  * list that renders `actionError` should call this in an effect.
  */
-export function claimActionErrors(inbox: InboxCountsApi): () => void {
-  claims.set(inbox, (claims.get(inbox) ?? 0) + 1)
+export function claimActionErrors(inbox: Pick<InboxCountsApi, 'store'>): () => void {
+  const key = inbox.store
+  claims.set(key, (claims.get(key) ?? 0) + 1)
   let released = false
   return () => {
     if (released) return
     released = true
-    claims.set(inbox, Math.max(0, (claims.get(inbox) ?? 0) - 1))
+    claims.set(key, Math.max(0, (claims.get(key) ?? 0) - 1))
   }
 }
 
@@ -43,9 +47,14 @@ export function actionErrorAnnounced(error: unknown): boolean {
  * Shows an error toast (`inbox_update_failed`) when an inbox action fails
  * while nothing on screen would say so, such as an action run from an
  * arrival toast with the panel closed. Load failures and automatic actions
- * raise nothing. Returns the disposer.
+ * raise nothing. `toast` may be a lookup, read at each failure (`null`: no
+ * toasts, nothing shows). Returns the disposer.
  */
-export function connectActionErrorToasts(inbox: InboxCountsApi, toast: ToastApi): () => void {
+export function connectActionErrorToasts(
+  inbox: InboxCountsApi,
+  toast: ToastApi | (() => ToastApi | null)
+): () => void {
+  const toasts = typeof toast === 'function' ? toast : () => toast
   let last = inbox.store.getSnapshot().actionError
   return inbox.store.subscribe(() => {
     const error = inbox.store.getSnapshot().actionError
@@ -59,12 +68,14 @@ export function connectActionErrorToasts(inbox: InboxCountsApi, toast: ToastApi)
       announced.has(previous) &&
       isRetiredFailure(previous)
     ) {
-      toast.dismiss(ACTION_ERROR_TOAST_ID)
+      toasts()?.dismiss(ACTION_ERROR_TOAST_ID)
       return
     }
-    if (error === null || (claims.get(inbox) ?? 0) > 0) return
+    if (error === null || (claims.get(inbox.store) ?? 0) > 0) return
+    const current = toasts()
+    if (!current) return
     announced.add(error)
-    toast.error(trans('inbox_update_failed'), { id: ACTION_ERROR_TOAST_ID })
+    current.error(trans('inbox_update_failed'), { id: ACTION_ERROR_TOAST_ID })
   })
 }
 

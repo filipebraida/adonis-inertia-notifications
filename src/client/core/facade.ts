@@ -18,12 +18,24 @@ import type {
 } from './toast_store.js'
 
 let warnedToast = false
+let warnedPart = false
 let warnedAction = false
 
 /** Calls `fn` on the active client, or warns once and returns `fallback`. */
 function viaClient<T>(fn: (api: ToastApi) => T, fallback: T): T {
-  const api = getNotificationsClient()?.toast
+  const client = getNotificationsClient()
+  const api = client?.toast
   if (api) return fn(api)
+  if (client) {
+    // A client without the toasts part: a setup the app chose, said once.
+    if (!warnedPart) {
+      warnedPart = true
+      console.warn(
+        `[adonis-inertia-notifications] toast() needs the "toasts" part: add toasts() from 'adonis-inertia-notifications/client/toasts'`
+      )
+    }
+    return fallback
+  }
   if (!warnedToast) {
     warnedToast = true
     console.warn('[adonis-inertia-notifications] toast called before initNotifications(); ignored')

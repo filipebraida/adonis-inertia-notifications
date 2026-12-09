@@ -16,12 +16,14 @@ import {
   SECOND_REREAD_MS,
   WAKE_RETRY_MAX_MS,
   WAKE_RETRY_MS,
+  aliasCounts,
   callListener,
   earliest,
   parseTime,
   toError,
   type CountsHandle,
   type InboxApiOptions,
+  type InboxCountsApi,
   type InboxPage,
 } from './inbox_counts.js'
 import {
@@ -476,6 +478,26 @@ export function aliasItems(alias: object, items: ItemsHandle) {
   if (probe) probes.set(alias, probe)
   const setter = pendingSetters.get(items.api)
   if (setter) pendingSetters.set(alias, setter)
+}
+
+const joined = new WeakMap<ItemsHandle, InboxCountsApi & InboxItemsApi>()
+
+/**
+ * The counts and the item as one object, which every function above and those of
+ * the counts take. One per item store, so what is keyed by it stays the same.
+ */
+export function countsWithItem(
+  counts: CountsHandle,
+  items: ItemsHandle
+): InboxCountsApi & InboxItemsApi {
+  let both = joined.get(items)
+  if (!both) {
+    both = { ...counts.api, ...items.api }
+    aliasCounts(both, counts)
+    aliasItems(both, items)
+    joined.set(items, both)
+  }
+  return both
 }
 
 /**
@@ -1820,6 +1842,12 @@ export function createInboxItems(
     api,
     internal: {
       attach(participant) {
+        // Two lists would each think they hold every listed row.
+        if (lists !== noList && lists !== participant) {
+          throw new Error(
+            '[adonis-inertia-notifications] this item store already has a list: one inbox part per client'
+          )
+        }
         lists = participant
         return () => {
           if (lists === participant) lists = noList

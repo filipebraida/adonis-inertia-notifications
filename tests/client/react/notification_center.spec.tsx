@@ -15,7 +15,7 @@ import {
 } from '../../../src/client/react/index.ts'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
-import { fakeBindings, type RecordedRequest, initAll, type LegacyOptions } from '../helpers.ts'
+import { fakeBindings, type RecordedRequest, initAll, type AllOptions } from '../helpers.ts'
 import { refreshAfterLoss } from '../../../src/client/core/inbox_store.ts'
 import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
 import { BASE, ID1, ID2, item, ok, prop, tick } from '../inbox_setup.ts'
@@ -166,7 +166,7 @@ async function boot({
   shared?: Partial<InboxSharedProp>
   pages?: ListAnswer[]
   items?: Record<string, InboxItem>
-  init?: LegacyOptions
+  init?: AllOptions
 } = {}) {
   const bindings = fakeBindings()
   const c = shared.counts ?? countsOf(5)

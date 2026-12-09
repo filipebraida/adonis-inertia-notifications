@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { StrictMode, useEffect } from 'react'
 import { renderToString } from 'react-dom/server'
 
-import { getNotificationsClient, legacyParts } from '../../../src/client/core/init.ts'
+import { getNotificationsClient } from '../../../src/client/core/init.ts'
+import { allParts } from '../../../src/client/parts/all.ts'
 import {
   initNotifications,
   runAction,
@@ -400,9 +401,9 @@ test.group('React hooks', (group) => {
   })
 
   test('initNotifications binds to the Inertia router and http client', ({ assert }) => {
-    const client = initNotifications({ parts: legacyParts({ crossTab: false }) })
+    const client = initNotifications({ parts: allParts({ crossTab: false }) })
     assert.strictEqual(getNotificationsClient(), client)
-    assert.strictEqual(initNotifications({ parts: legacyParts({ crossTab: false }) }), client)
+    assert.strictEqual(initNotifications({ parts: allParts({ crossTab: false }) }), client)
     client.destroy()
     assert.isNull(getNotificationsClient())
   })

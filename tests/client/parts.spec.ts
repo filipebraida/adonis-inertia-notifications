@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 
 import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
 import type { NotificationsPart, PartName } from '../../src/client/core/parts.ts'
+import { toasts as toastsPart } from '../../src/client/parts/toasts.ts'
 import { fakeBindings } from './helpers.ts'
 
 const NO_PARTS =
@@ -17,7 +18,6 @@ function fakePart(
   const part = {
     name,
     requires,
-    entry: `adonis-inertia-notifications/client/${name}`,
     setups: 0,
     setup() {
       part.setups++
@@ -162,7 +162,6 @@ test.group('parts registry', (group) => {
     const toasts: NotificationsPart = {
       name: 'toasts',
       requires: [],
-      entry: 'adonis-inertia-notifications/client/toasts',
       setup: () => ({ configure: (o) => void seen.push(o), destroy() {} }),
     }
     const client = initNotifications(fakeBindings(), { parts: [toasts] })
@@ -176,13 +175,11 @@ test.group('parts registry', (group) => {
     const toasts = {
       name: 'toasts',
       requires: [],
-      entry: 'adonis-inertia-notifications/client/toasts',
       setup: () => ({ api, destroy() {} }),
     } as unknown as NotificationsPart
     const arrival: NotificationsPart = {
       name: 'arrivalToasts',
       requires: ['toasts'],
-      entry: 'adonis-inertia-notifications/client/arrival-toasts',
       setup(ctx) {
         reached = ctx.has('toasts') && ctx.get('toasts')
         assert.isFalse(ctx.has('inbox'))
@@ -211,7 +208,6 @@ test.group('parts registry', (group) => {
     const failing: NotificationsPart = {
       name: 'arrivalToasts',
       requires: ['toasts'],
-      entry: 'adonis-inertia-notifications/client/arrival-toasts',
       setup() {
         throw new Error('boom')
       },
@@ -222,5 +218,36 @@ test.group('parts registry', (group) => {
     )
     assert.deepEqual(log, ['toasts', '-toasts'])
     assert.isNull(getNotificationsClient())
+  })
+
+  test('the missing part named in the message comes from its own entry, hyphenated', ({
+    assert,
+  }) => {
+    assert.throws(
+      () => initNotifications(fakeBindings(), { parts: [fakePart('counts', ['crossTab'], [])] }),
+      `[adonis-inertia-notifications] the "counts" part needs "crossTab": add crossTab() from 'adonis-inertia-notifications/client/cross-tab'`
+    )
+    assert.throws(
+      () =>
+        initNotifications(fakeBindings(), { parts: [fakePart('alerts', ['arrivalToasts'], [])] }),
+      `[adonis-inertia-notifications] the "alerts" part needs "arrivalToasts": add arrivalToasts() from 'adonis-inertia-notifications/client/arrival-toasts'`
+    )
+  })
+
+  test('after configure(), a repeated init with the configured values stays silent', ({
+    assert,
+  }) => {
+    const client = initNotifications(fakeBindings(), { parts: [toastsPart()] })
+    client.configure({ errorToasts: true })
+    const { warnings, restore } = captureWarnings()
+    try {
+      const again = initNotifications(fakeBindings(), {
+        parts: [toastsPart({ errorToasts: true })],
+      })
+      assert.strictEqual(again, client)
+      assert.lengthOf(warnings, 0)
+    } finally {
+      restore()
+    }
   })
 })

@@ -1,12 +1,15 @@
+import type { InboxSharedProp } from '../../wire.js'
 import type { ArrivalToastsOption } from './arrival_toasts.js'
 import type { AlertsOptions } from './browser_alerts.js'
 import type { ErrorToastsOption } from './error_toasts.js'
+import type { InboxHttp } from './http.js'
 import type { CountsHandle, InboxCountsApi } from './inbox_counts.js'
 import type { InboxItemsApi, ItemsHandle } from './inbox_items.js'
 import type { InboxApi } from './inbox_store.js'
-import type { InertiaBindings } from './inertia.js'
+import type { InertiaBindings, PageSource } from './inertia.js'
 import type { PreferencesStore } from './preferences_store.js'
 import type { PushStore } from './push_store.js'
+import type { RealtimeChannels } from './realtime.js'
 import type { ToastApi } from './toast_store.js'
 
 export type PartName =
@@ -22,12 +25,39 @@ export type PartName =
   | 'push'
   | 'alerts'
 
+/** A page's prop as the `counts` part took it. */
+export interface CountsPage {
+  /** `null`: signed out. */
+  prop: InboxSharedProp | null
+  source: PageSource
+}
+
+/** What the `counts` part hands to the parts that require it. */
+export interface CountsPartApi extends CountsHandle {
+  /** The requests of the counts, the item, the lists and the preferences. */
+  http: InboxHttp
+  /** Another client of the same routes, aborted on its own (push keeps its requests). */
+  createHttp(): InboxHttp
+  /** Where requests read the realtime connection's id from, so the server skips the echo. */
+  setUid(uid: () => string | null): void
+  /** Each page's prop, once the counts took it. Returns the function that stops it. */
+  onPage(listener: (page: CountsPage) => void): () => void
+  /** The last page whose prop the counts took, `null` before one. */
+  lastPage(): CountsPage | null
+}
+
+/** What the `item` part hands to the parts that require it. */
+export interface ItemPartApi extends ItemsHandle {
+  /** The counts and the item as one object (see `countsWithItem`). */
+  withCounts: InboxCountsApi & InboxItemsApi
+}
+
 /** What each part hands to the parts that require it (`undefined`: nothing). */
 export interface PartApis {
   toasts: ToastApi
-  counts: CountsHandle
-  item: ItemsHandle
-  realtime: undefined
+  counts: CountsPartApi
+  item: ItemPartApi
+  realtime: RealtimeChannels
   arrivalToasts: undefined
   crossTab: undefined
   announcements: undefined
@@ -70,8 +100,6 @@ export interface NotificationsPart<K extends PartName = PartName> {
   readonly name: K
   /** Parts that must start before this one. */
   readonly requires: readonly PartName[]
-  /** The package entry its factory comes from, e.g. 'adonis-inertia-notifications/client/item'. */
-  readonly entry: string
   /** The options the part was made with; a repeated `initNotifications()` compares them. */
   readonly options?: object
   setup(ctx: PartContext): PartSetup<K>

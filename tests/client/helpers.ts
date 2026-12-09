@@ -4,19 +4,22 @@ import type {
   PageSource,
   RequestFailure,
 } from '../../src/client/core/inertia.ts'
-import {
-  initNotifications,
-  legacyParts,
-  type LegacyClient,
-  type LegacyOptions,
-} from '../../src/client/core/init.ts'
+import { initNotifications, type NotificationsClient } from '../../src/client/core/init.ts'
+import { allParts, type AllPartsOptions } from '../../src/client/parts/all.ts'
 
-export type { LegacyOptions }
+/** The options of `initAll`: every part's, and the flash key. */
+export type AllOptions = AllPartsOptions & { flashKey?: string }
 
-/** The whole 0.5 client on `bindings`, every store as a part. */
-export function initAll(bindings: InertiaBindings, opts: LegacyOptions = {}): LegacyClient {
-  const client = initNotifications(bindings, { flashKey: opts.flashKey, parts: legacyParts(opts) })
-  return client as LegacyClient
+/** A client of every part: every store is there. */
+export type FullClient = NotificationsClient &
+  Required<
+    Pick<NotificationsClient, 'toast' | 'counts' | 'item' | 'inbox' | 'preferences' | 'push'>
+  >
+
+/** The whole client on `bindings`, every part (`allParts`). */
+export function initAll(bindings: InertiaBindings, opts: AllOptions = {}): FullClient {
+  const { flashKey, ...options } = opts
+  return initNotifications(bindings, { flashKey, parts: allParts(options) }) as FullClient
 }
 
 export interface RecordedRequest {

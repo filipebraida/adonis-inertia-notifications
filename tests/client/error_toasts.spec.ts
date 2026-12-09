@@ -5,11 +5,11 @@ import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import { getNotificationsClient } from '../../src/client/core/init.ts'
 import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
 import { TOASTS_HEADER } from '../../src/wire.ts'
-import { fakeBindings, initAll, type LegacyOptions } from './helpers.ts'
+import { fakeBindings, initAll, type AllOptions } from './helpers.ts'
 import { BASE, prop, tick } from './inbox_setup.ts'
 
 /** Error toasts are opt-in: on here unless a test says otherwise. */
-function init(opts: LegacyOptions = {}) {
+function init(opts: AllOptions = {}) {
   const bindings = fakeBindings()
   const client = initAll(bindings, { crossTab: false, errorToasts: true, ...opts })
   const shown = () =>
