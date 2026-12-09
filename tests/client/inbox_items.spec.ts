@@ -2,10 +2,16 @@ import { test } from '@japa/runner'
 
 import { InboxHttp } from '../../src/client/core/http.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
-import { createInboxCounts } from '../../src/client/core/inbox_counts.ts'
+import {
+  createInboxCounts,
+  type InboxApiOptions,
+  type InboxClock,
+} from '../../src/client/core/inbox_counts.ts'
 import {
   createInboxItems,
   listedItem,
+  onAnnouncementEnd,
+  type AnnouncementEnd,
   type ListChangeHandle,
   type ListParticipant,
   type OptimisticChange,
@@ -26,7 +32,10 @@ const change = (action: string, ids: string[], unread: number) =>
   ok({ change: { action, ids }, counts: counts(unread, unread) })
 
 /** Counts and item over fake bindings, with no list. */
-function itemsOnly(routes: Record<string, Route> = {}) {
+function itemsOnly(
+  routes: Record<string, Route> = {},
+  options: Pick<InboxApiOptions, 'clock' | 'random' | 'page'> = {}
+) {
   const bindings = fakeBindings()
   bindings.respond((req) => {
     const route = routes[`${req.method} ${req.url}`]
@@ -34,8 +43,8 @@ function itemsOnly(routes: Record<string, Route> = {}) {
     return typeof route === 'function' ? route(req) : route
   })
   const http = new InboxHttp(bindings, { baseUrl: () => BASE, uid: () => null })
-  const bell = createInboxCounts(http, { bindings })
-  const items = createInboxItems(bell, http, { bindings })
+  const bell = createInboxCounts(http, { bindings, ...options })
+  const items = createInboxItems(bell, http, { bindings, ...options })
   const urls = () => bindings.requests.map((r) => `${r.method} ${r.url}`)
   return { counts: bell, items, urls, unread: () => bell.api.store.getSnapshot().counts.unread }
 }
@@ -156,5 +165,103 @@ test.group('Inbox items | with a list stand-in', () => {
 
     await items.api.read(ID1)
     assert.deepEqual(list.calls, [])
+  })
+})
+
+/** A clock whose timers fire only when the test moves it. */
+function manualClock(start: number) {
+  let time = start
+  let next = 1
+  const timers = new Map<number, { at: number; fn: () => void }>()
+  const clock: InboxClock & { advance(ms: number): void } = {
+    now: () => time,
+    setTimer(fn, ms) {
+      const id = next++
+      timers.set(id, { at: time + ms, fn })
+      return id
+    },
+    clearTimer: (h) => void timers.delete(h as number),
+    advance(ms) {
+      const target = time + ms
+      for (;;) {
+        const due = [...timers.entries()]
+          .filter(([, t]) => t.at <= target)
+          .sort((a, b) => a[1].at - b[1].at || a[0] - b[0])[0]
+        if (!due) break
+        timers.delete(due[0])
+        time = due[1].at
+        due[1].fn()
+      }
+      time = target
+    },
+  }
+  return clock
+}
+
+test.group('Inbox items | arrivals with no list', () => {
+  // Fails if telling the arrival listeners needs the lists.
+  test('an arrival message reaches onArrival once, with the item', async ({ assert }) => {
+    const { counts: c, items } = itemsOnly({
+      [`get ${BASE}/${ID1}`]: ok({ item: item(ID1), counts: counts(4, 4, 1) }),
+    })
+    c.api.hydrate(prop({ counts: counts(3, 3) }))
+    const arrivals: InboxItem[] = []
+    items.api.onArrival((i) => arrivals.push(i))
+
+    await c.api.receive({ event: 'arrived', id: ID1, counts: counts(4, 4, 1) })
+    assert.deepEqual(
+      arrivals.map((i) => i.id),
+      [ID1]
+    )
+  })
+
+  // Fails if an announcement's end is watched only through the rows of a list.
+  test('an announcement received with no list still ends', async ({ assert }) => {
+    const start = Date.now() - 24 * 3_600_000
+    const end = start + 10_000
+    const ANN = '0192f1c0-7a3b-7c1e-9d4f-000000000005'
+    const clock = manualClock(start)
+    const told = { ...counts(4, 4, start + 1), nextExpiry: new Date(end).toISOString() }
+    const { counts: c, items } = itemsOnly(
+      {
+        [`get ${BASE}/${ANN}`]: ok({
+          item: item(ANN, {
+            type: 'announcement',
+            announcement: true,
+            expiresAt: new Date(end).toISOString(),
+          }),
+          counts: told,
+        }),
+      },
+      { clock, random: () => 0, page: null }
+    )
+    c.api.hydrate(
+      prop({
+        counts: counts(3, 3, start),
+        announcements: { channels: ['notifications/announcements'], spread: 1000 },
+      })
+    )
+    const arrivals: InboxItem[] = []
+    items.api.onArrival((i) => arrivals.push(i))
+    const ended: AnnouncementEnd[] = []
+    onAnnouncementEnd(items.api, (e) => ended.push(e))
+
+    const done = items.api.receiveAnnouncement({
+      event: 'announcement',
+      id: ANN,
+      action: 'published',
+    })
+    clock.advance(0)
+    await done
+    assert.deepEqual(
+      arrivals.map((i) => i.id),
+      [ANN]
+    )
+    assert.deepEqual(ended, [])
+
+    clock.advance(10_000)
+    assert.equal(ended.length, 1)
+    assert.deepEqual(ended[0].ids, [])
+    assert.isAtLeast(ended[0].through!, end)
   })
 })

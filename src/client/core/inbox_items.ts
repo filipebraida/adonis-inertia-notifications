@@ -1,20 +1,29 @@
 import type {
   ActionData,
+  AnnouncementMessage,
   ChangeResponse,
   InboxCounts,
   InboxItem,
   InboxResult,
+  ItemResponse,
   RealtimeMessage,
 } from '../../wire.js'
 import { isSafeUrl } from '../../url_rule.js'
 import { runAction } from './actions.js'
 import { InboxTimeoutError, type InboxHttp } from './http.js'
 import {
+  HIDDEN_SPREAD_MS,
+  MAX_TIMER_MS,
   SECOND_REREAD_MS,
+  WAKE_RETRY_MAX_MS,
+  WAKE_RETRY_MS,
   callListener,
+  earliest,
+  parseTime,
   toError,
   type CountsHandle,
   type InboxApiOptions,
+  type InboxPage,
 } from './inbox_counts.js'
 import {
   adjustCounts,
@@ -222,8 +231,15 @@ export interface ListParticipant {
   /** Takes an item out of every list; `tombstone` keeps it out. Whether any had it. */
   drop(id: string, opts: { tombstone: boolean }): boolean
   mute(group: string, muted: boolean): void
-  /** An arrival told outside a message (an announcement): the lists place it. */
-  arrived(id: string, opts: { archivable?: boolean }): Promise<void>
+  /**
+   * An arrival told outside a message (an announcement): the lists place it.
+   * `counts` came with it (fewer visible rows lower what the lists were read with);
+   * `refound`: its 404 is over, so a list that kept it out takes it again.
+   */
+  arrived(
+    id: string,
+    opts: { archivable?: boolean; counts?: InboxCounts; refound?: boolean }
+  ): Promise<void>
   /** Fetches these items again in every loaded list. */
   refetchLoaded(ids: string[]): Promise<void>
   reloadLoaded(markTail: boolean): Array<Promise<void>>
@@ -402,6 +418,21 @@ export interface InboxItemsApi {
    * with a modifier key is left to the browser; a prevented one does nothing.
    */
   open(item: InboxItem, event?: OpenClick): void
+  /**
+   * Called once per arrival received in real time, with the item (fetched once,
+   * shared by every view). Not for edits, quiet arrivals, items a page or `loadMore`
+   * brings, or replays. Returns a function that stops it.
+   */
+  onArrival(listener: (item: InboxItem) => void): () => void
+  /**
+   * Takes a message of an announcement channel (an id and what happened, no counts).
+   * `published` and `updated` wait a random time up to `announcementSpread`, then
+   * fetch the item: a 404 means it is not for this person; a 200 puts it in the
+   * lists like an arrival. `withdrawn` removes it at once, and the counts are read
+   * after the same wait. Messages within one wait share one fetch per id. Resolves
+   * when its requests are over.
+   */
+  receiveAnnouncement(msg: AnnouncementMessage): Promise<void>
 }
 
 type OwnAction = Exclude<IdAction, 'retract' | 'update'>
@@ -449,22 +480,6 @@ export interface ItemsInternal {
   wasNotFound(id: string): boolean
   /** Whether the id moved to the top under a new one. */
   isReplaced(id: string): boolean
-  /** What the announcements and their expiry, still with the lists, reach. */
-  arrivals: {
-    /** Announcements whose item is still being fetched, by id. */
-    announcing: Map<string, Set<{ cancelled: boolean }>>
-    /** Caches a fetch of the item that someone else started. */
-    cacheItem(id: string, fetched: Promise<InboxItem | null>): void
-    /** Drops that fetch from the cache, unless a newer one took its place. */
-    uncache(id: string, fetched: Promise<InboxItem | null>): void
-    /** Forgets a 404 of the item; whether there was one. */
-    forgetNotFound(id: string): boolean
-    dropAnnouncement(id: string): boolean
-    notifyEnded(ended: AnnouncementEnd): void
-    /** These items are gone: nothing announces them anymore. */
-    unannounce(ids: Iterable<string>): void
-    supersede(ids: Iterable<string>): void
-  }
 }
 
 export interface ItemsHandle {
@@ -507,10 +522,14 @@ export function createInboxItems(
     sleep,
     rearm,
     clock,
+    takeCounts,
+    refreshLists,
     onReset,
     addReceiveStage,
+    onRearm,
     onDestroy,
   } = countsPart.internal
+  const { serverNow } = countsPart.api
   let lists: ListParticipant = noList
 
   const replaceListeners = new Set<(moved: { id: string; replaces: string }) => void>()
@@ -518,6 +537,7 @@ export function createInboxItems(
   // Announcements gone from this person's center (withdrawn, out of their
   // audience, ended): the browser alerts close theirs.
   const endListeners = new Set<(ended: AnnouncementEnd) => void>()
+  const arrivalListeners = new Set<(item: InboxItem) => void>()
   function notifyEnded(ended: AnnouncementEnd) {
     for (const fn of [...endListeners]) callListener(fn, ended)
   }
@@ -1356,6 +1376,283 @@ export function createInboxItems(
     return false
   }
 
+  /**
+   * Tells the arrival listeners about a new item (once per message), after the views
+   * that are not loading a page show it.
+   */
+  async function announce(id: string) {
+    if (arrivalListeners.size === 0 || !get().ready) return
+    const token = { cancelled: false }
+    let tokens = announcing.get(id)
+    if (!tokens) announcing.set(id, (tokens = new Set()))
+    tokens.add(token)
+    const item = await fetchItem(id)
+    tokens.delete(token)
+    if (tokens.size === 0 && announcing.get(id) === tokens) announcing.delete(id)
+    if (!item || token.cancelled || destroyed()) return
+    for (const fn of [...arrivalListeners]) callListener(fn, item)
+  }
+
+  // ---- announcements -----------------------------------------------------
+  // Adapted from inertiaui/notifications (js/realtime.ts: the announcement
+  // spread; js/inbox.ts: `loadArrival` and `isExpired`), MIT, © Protone Media B.V.
+
+  const random = options.random ?? Math.random
+  const page: InboxPage | null =
+    options.page !== undefined ? options.page : typeof document === 'undefined' ? null : document
+  // Whether the current wait was drawn while the tab was hidden.
+  let waitHidden = false
+
+  // What the announcement messages of the current wait asked for, by id: the latest
+  // action, but a `published` stays over a later `updated`.
+  const announcementQueue = new Map<string, AnnouncementMessage['action']>()
+  let announcementTimer: unknown = null
+  let announcementWait: { promise: Promise<void>; resolve: () => void } | null = null
+  // The counts are read again at the end of the wait (a withdrawal, an expiry),
+  // unless a fetch in it brought fresher ones.
+  let announcementCounts = false
+  // A counts read of the wait that failed: read again after the wake's backoff, else
+  // the badge would keep counting what left.
+  let countsRetryTimer: unknown = null
+  let countsRetryStreak = 0
+
+  /** Starts the wait of the announcement messages, unless one runs. */
+  function awaitAnnouncements(): Promise<void> {
+    if (announcementWait !== null) return announcementWait.promise
+    let resolve!: () => void
+    const promise = new Promise<void>((r) => (resolve = r))
+    announcementWait = { promise, resolve }
+    const spread = get().announcementSpread
+    waitHidden = page?.visibilityState === 'hidden'
+    armAnnouncementTimer(drawWait(waitHidden ? Math.max(spread, HIDDEN_SPREAD_MS) : spread))
+    return promise
+  }
+
+  /** A random wait in `[0, window)` ms. */
+  function drawWait(window: number): number {
+    const draw = random()
+    return Math.floor((Number.isFinite(draw) ? Math.min(Math.max(draw, 0), 1) : 0) * window)
+  }
+
+  function armAnnouncementTimer(delay: number) {
+    announcementTimer = clock.setTimer(() => {
+      announcementTimer = null
+      void flushAnnouncements()
+    }, delay)
+  }
+
+  /**
+   * A tab brought to the front during a wait drawn hidden draws the rest of the wait
+   * again over the visible spread.
+   */
+  const onPageShown = () => {
+    if (page?.visibilityState === 'hidden' || !waitHidden || announcementTimer === null) return
+    waitHidden = false
+    clock.clearTimer(announcementTimer)
+    armAnnouncementTimer(drawWait(get().announcementSpread))
+  }
+  page?.addEventListener('visibilitychange', onPageShown)
+
+  /** Reads the counts of the wait again, after 5 s, then twice as long each time, up to 5 min. */
+  function retryCounts() {
+    if (countsRetryTimer !== null) return
+    countsRetryStreak++
+    const delay = Math.min(WAKE_RETRY_MS * 2 ** (countsRetryStreak - 1), WAKE_RETRY_MAX_MS)
+    countsRetryTimer = clock.setTimer(() => {
+      countsRetryTimer = null
+      if (destroyed()) return
+      announcementCounts = true
+      void awaitAnnouncements()
+    }, delay)
+  }
+
+  /** Ends the wait without its requests (another inbox, destroy). */
+  function cancelAnnouncements() {
+    if (announcementTimer !== null) clock.clearTimer(announcementTimer)
+    announcementTimer = null
+    if (countsRetryTimer !== null) clock.clearTimer(countsRetryTimer)
+    countsRetryTimer = null
+    countsRetryStreak = 0
+    announcementQueue.clear()
+    announcementCounts = false
+    const wait = announcementWait
+    announcementWait = null
+    wait?.resolve()
+  }
+
+  async function flushAnnouncements() {
+    const wait = announcementWait
+    announcementWait = null
+    const asked = [...announcementQueue]
+    announcementQueue.clear()
+    let countsDue = announcementCounts
+    announcementCounts = false
+    const startEpoch = epoch()
+    try {
+      // One after the other: the spread keeps tabs apart, not ids, and a burst of K
+      // would be K requests at one instant, each running the audiences.
+      const fetched: Array<'placed' | 'gone' | 'failed'> = []
+      for (const [id, action] of asked) {
+        if (action === 'withdrawn') continue
+        if (epoch() !== startEpoch || destroyed()) break
+        fetched.push(await fetchAnnouncement(id, action))
+      }
+      if (fetched.includes('gone')) countsDue = true
+      // A fetch that answered carries counts read after everything told
+      // in this wait: no other read is needed.
+      if (countsDue && !fetched.includes('placed') && epoch() === startEpoch && !destroyed()) {
+        if (await refreshLists({ list: false }, false)) countsRetryStreak = 0
+        else if (epoch() === startEpoch && !destroyed()) retryCounts()
+      }
+    } catch {
+      // Nothing of a fetch is worth an unhandled rejection: the next read
+      // catches up.
+    } finally {
+      wait?.resolve()
+    }
+  }
+
+  /**
+   * Fetches an announcement told in real time and places it in every view as an
+   * arrival would. `'gone'`: the server answered 404 (not for this person, or no
+   * longer), and an `updated` one it may have counted leaves. Nothing is remembered
+   * of a 404: a later edit may bring the person into its audience. Any other failure
+   * is silent.
+   */
+  async function fetchAnnouncement(
+    id: string,
+    action: 'published' | 'updated'
+  ): Promise<'placed' | 'gone' | 'failed'> {
+    const startEpoch = epoch()
+    // A fetch of it in flight is the older one, and asks again (this one).
+    supersede([id])
+    const response = http.item(id)
+    // Shared with whatever asks for the item meanwhile. A malformed answer (no
+    // `item`) reads as no copy, never a rejection.
+    const fetched: Promise<InboxItem | null> = response.then(
+      (res) =>
+        epoch() !== startEpoch || destroyed() || !isItem(res?.item)
+          ? null
+          : normalizeItem(res.item),
+      () => {
+        if (itemCache.get(id) === fetched) itemCache.delete(id)
+        return null
+      }
+    )
+    fetchStarts.set(fetched, muteSeq)
+    itemCache.set(id, fetched)
+    if (itemCache.size > MAX_CACHED) itemCache.delete(itemCache.keys().next().value!)
+    let res: ItemResponse
+    try {
+      res = await response
+    } catch (error) {
+      if (epoch() !== startEpoch || destroyed()) return 'failed'
+      if (typeof error === 'object' && error !== null && isNotFound(error)) {
+        // Not for me: nothing to undo for a new one; an edit took a listed
+        // (or counted) one away from me.
+        if (action === 'published') return dropAnnouncement(id) ? 'gone' : 'failed'
+        dropAnnouncement(id)
+        return 'gone'
+      }
+      return 'failed'
+    }
+    if (epoch() !== startEpoch || destroyed()) return 'failed'
+    if (!isItem(res?.item)) {
+      if (itemCache.get(id) === fetched) itemCache.delete(id)
+      return 'failed'
+    }
+    // A 404 an earlier reader got is over: an edit brought the person back into its
+    // audience.
+    const refound = notFound.delete(id)
+    // An answer without counts (a hand-written route) places the item only.
+    const hasCounts = typeof res.counts === 'object' && res.counts !== null
+    if (hasCounts) takeCounts(res.counts)
+    const work: Array<Promise<void>> = [
+      lists.arrived(id, {
+        archivable: true,
+        counts: hasCounts ? res.counts : undefined,
+        refound,
+      }),
+    ]
+    // Alerts, never a toast (`arrivalToast` gives none for an announcement); not for
+    // an edit, nor while paused or outside the person's hours.
+    if (action === 'published' && res.quiet !== true) work.push(announce(id))
+    await Promise.all(work)
+    if (destroyed()) return 'failed'
+    rearm()
+    return hasCounts ? 'placed' : 'failed'
+  }
+
+  // ---- the expiry timer --------------------------------------------------
+
+  let expiryTimer: unknown = null
+  let expiryFireAt: number | null = null
+  // The server time up to which ended announcements were dealt with: counts
+  // that still name an end at or before it (read before it) arm nothing.
+  let expiredThrough = -Infinity
+
+  /** When the next announcement ends: the counts' `nextExpiry` and the listed ones' ends. */
+  function expiryTarget(): number | null {
+    if (!get().ready) return null
+    let target = parseTime(get().counts.nextExpiry)
+    if (target !== null && target <= expiredThrough) target = null
+    return earliest(target, lists.announcementEnds())
+  }
+
+  /**
+   * Arms the timer for the next end of an announcement, by the server clock
+   * estimate. Every change of the counts and of the loaded rows calls it. Past the
+   * longest timeout it wakes up to arm again, closer. Never armed while nothing
+   * ends.
+   */
+  function armExpiry() {
+    if (destroyed() || (options.clock === undefined && typeof window === 'undefined')) return
+    const target = expiryTarget()
+    if (target === null) return disarmExpiry()
+    // A timer can sleep through its time (a laptop asleep): one whose time
+    // is gone by is armed again, as `armWake` does.
+    if (expiryTimer !== null && expiryFireAt === target && target > serverNow()) return
+    disarmExpiry()
+    expiryFireAt = target
+    const wait = Math.max(0, target - serverNow())
+    const clamped = wait > MAX_TIMER_MS
+    expiryTimer = clock.setTimer(
+      () => {
+        expiryTimer = null
+        expiryFireAt = null
+        if (clamped) armExpiry()
+        else expire()
+      },
+      Math.min(wait, MAX_TIMER_MS)
+    )
+  }
+
+  function disarmExpiry() {
+    if (expiryTimer !== null) clock.clearTimer(expiryTimer)
+    expiryTimer = null
+    expiryFireAt = null
+  }
+
+  /**
+   * Announcements ended: out of every list at once, and the counts read again after
+   * a random wait, as for a withdrawal. No list is read: what remains is right.
+   */
+  function expire() {
+    if (destroyed()) return
+    const now = serverNow()
+    const gone = lists.dropEnded(now)
+    unannounce(gone)
+    // Also those of no loaded list (an alert shown from a fetch): by their end.
+    notifyEnded({ ids: [], through: now })
+    const due = parseTime(get().counts.nextExpiry)
+    if (due !== null && due <= now) expiredThrough = Math.max(expiredThrough, now)
+    if (gone.length > 0 || (due !== null && due <= now)) {
+      announcementCounts = true
+      void awaitAnnouncements()
+    }
+    armExpiry()
+  }
+
   onReset(() => {
     itemCache.clear()
     notFound.clear()
@@ -1365,7 +1662,13 @@ export function createInboxItems(
     replaced.clear()
     changedAt.clear()
     groupMutes.clear()
+    cancelAnnouncements()
+    disarmExpiry()
+    expiredThrough = -Infinity
   }, 'items')
+
+  // The end of an announcement is watched on the same occasions as the wake.
+  onRearm(armExpiry)
 
   addReceiveStage(
     {
@@ -1403,14 +1706,19 @@ export function createInboxItems(
         // once and other tabs never relay arrivals.
         supersede([msg.id])
       },
+      // Replays never come through here, so they are never announced. A quiet
+      // arrival is counted and listed, but nobody is told.
+      apply: (msg) => (msg.event === 'arrived' && msg.quiet !== true ? [announce(msg.id)] : []),
     },
     20
   )
 
   onDestroy(() => {
+    page?.removeEventListener('visibilitychange', onPageShown)
     replaceListeners.clear()
     snoozeListeners.clear()
     endListeners.clear()
+    arrivalListeners.clear()
   })
 
   const api: InboxItemsApi = {
@@ -1468,6 +1776,24 @@ export function createInboxItems(
       if (event && isModifiedClick(event)) return
       event?.preventDefault()
       runAction(linkTo(href), options.bindings ?? null)
+    },
+    onArrival(listener) {
+      arrivalListeners.add(listener)
+      return () => {
+        arrivalListeners.delete(listener)
+      }
+    },
+    receiveAnnouncement(msg) {
+      if (destroyed() || !get().ready) return Promise.resolve()
+      const { id, action } = msg
+      if (action === 'withdrawn') {
+        dropAnnouncement(id)
+        announcementQueue.set(id, action)
+        announcementCounts = true
+      } else if (announcementQueue.get(id) !== 'published') {
+        announcementQueue.set(id, action)
+      }
+      return awaitAnnouncements()
     },
   }
   internals.set(api, {
@@ -1533,22 +1859,6 @@ export function createInboxItems(
       deleting,
       wasNotFound: (id) => notFound.has(id),
       isReplaced: (id) => replaced.has(id),
-      arrivals: {
-        announcing,
-        cacheItem(id, fetched) {
-          fetchStarts.set(fetched, muteSeq)
-          itemCache.set(id, fetched)
-          if (itemCache.size > MAX_CACHED) itemCache.delete(itemCache.keys().next().value!)
-        },
-        uncache(id, fetched) {
-          if (itemCache.get(id) === fetched) itemCache.delete(id)
-        },
-        forgetNotFound: (id) => notFound.delete(id),
-        dropAnnouncement,
-        notifyEnded,
-        unannounce,
-        supersede,
-      },
     },
   }
 }
