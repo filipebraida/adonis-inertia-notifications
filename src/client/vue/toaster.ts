@@ -45,7 +45,8 @@ import {
   type IconValue,
   type VueIconResolver,
 } from './parts.js'
-import { useNotificationLabels, useTranslate } from './provider.js'
+import { inertToasts } from '../core/inert/toasts.js'
+import { useNotificationLabels, useTranslate } from './provided.js'
 import { useClient, useExternalStore, whileActive } from './use_store.js'
 
 /** What the `toast` slot and the `components` receive to act on their toast. */
@@ -199,7 +200,7 @@ export const Toaster = defineComponent({
   setup(props, { slots, attrs }) {
     const client = useClient()
     // The current client's (a new one after a hot reload).
-    const current = computed(() => client.stores.value.toast)
+    const current = client.part('toasts', inertToasts, 'Toaster')
     const api: ToastApi = new Proxy({} as ToastApi, {
       get: (_, key) => Reflect.get(current.value, key),
     })

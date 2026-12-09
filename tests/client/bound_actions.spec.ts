@@ -37,19 +37,18 @@ test.group('bound actions', (group) => {
 
   test('the shared actions keep their identity per inbox', ({ assert }) => {
     const { client } = boot()
-    const a = sharedActionsOf(client)
-    assert.strictEqual(sharedActionsOf(client), a)
-    assert.strictEqual(sharedActionsOf({ ...client }), a)
+    const a = sharedActionsOf(client.inbox, client.bindings)
+    assert.strictEqual(sharedActionsOf(client.inbox, client.bindings), a)
     assert.strictEqual(a.read, client.inbox.read)
     assert.strictEqual(a.clearActionError, client.inbox.clearError)
     client.destroy()
     const other = boot().client
-    assert.notStrictEqual(sharedActionsOf(other), a)
+    assert.notStrictEqual(sharedActionsOf(other.inbox, other.bindings), a)
   })
 
   test("runAction visits through the client's bindings", ({ assert }) => {
     const { client, bindings } = boot()
-    sharedActionsOf(client).runAction(action('/there'))
+    sharedActionsOf(client.inbox, client.bindings).runAction(action('/there'))
     assert.deepEqual(
       bindings.visits.map((v) => v.url),
       ['/there']
@@ -85,8 +84,8 @@ test.group('bound actions', (group) => {
     assert,
   }) => {
     const { client } = boot()
-    const a = toastActionsOf(client)
-    assert.strictEqual(toastActionsOf({ ...client }), a)
+    const a = toastActionsOf(client.toast)
+    assert.strictEqual(toastActionsOf(client.toast), a)
     assert.strictEqual(a.success, client.toast.success)
     for (const name of ['store', 'clear', 'destroy', 'configure']) {
       assert.notProperty(a, name)

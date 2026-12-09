@@ -21,6 +21,7 @@ import {
 
 import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
 import { isModifiedClick } from '../core/toast_store.js'
+import { inertInbox } from '../core/inert/inbox.js'
 import { createChangeAnnouncer } from '../ui/announcer.js'
 import * as styles from '../ui/classes.js'
 import type { InboxHeaderClasses } from '../ui/classes.js'
@@ -177,6 +178,7 @@ export const InboxHeader = defineComponent({
   setup(props, { emit, slots }) {
     const state = useNotifications({ view: () => props.view })
     const client = useClient()
+    const inbox = client.part('inbox', inertInbox, 'InboxHeader')
     const snapshot = useInboxSnapshot()
     // `false` on the server and while hydrating, `true` once mounted.
     const hydrated = ref(!startsFromServer())
@@ -207,13 +209,7 @@ export const InboxHeader = defineComponent({
     // "Archive all" and the pause times, their ends from the store's estimate
     // of the server's clock; the menu shows only in the browser, after a click.
     const menuItems = () =>
-      headerMenu(
-        shared(),
-        scope.value,
-        client.stores.value.inbox.serverNow(),
-        labels.value,
-        locale.value
-      )
+      headerMenu(shared(), scope.value, inbox.value.serverNow(), labels.value, locale.value)
     const hasMenu = computed(() => menuItems() !== null)
 
     const menuButton = ref<HTMLButtonElement | null>(null)
@@ -268,7 +264,7 @@ export const InboxHeader = defineComponent({
       const until = state.pausedUntil.value
       if (until === null) return null
       const lineNow = hydrated.value
-        ? client.stores.value.inbox.serverNow()
+        ? inbox.value.serverNow()
         : (snapshot?.now ?? (state.counts.value.at > 0 ? state.counts.value.at : 0))
       const lineZone = hydrated.value ? undefined : snapshot?.timeZone
       return pausedLine(until, lineNow, labels.value, locale.value, lineZone)
@@ -366,7 +362,7 @@ export const InboxHeader = defineComponent({
     // end its item showed, unless the menu stayed open past it.
     const pause = (choice: PauseChoice) => {
       if (choice.preset !== 'tomorrow') return void state.pause(choice.preset)
-      const now = client.stores.value.inbox.serverNow()
+      const now = inbox.value.serverNow()
       void state.pause(
         choice.until.getTime() > now ? choice.until : pauseEnd('tomorrow', new Date(now))
       )

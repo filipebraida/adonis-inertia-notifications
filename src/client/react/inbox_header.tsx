@@ -39,7 +39,8 @@ import { badgeText } from '../ui/notification_center.js'
 import { focusQuietly, holdQuietFocus, releaseQuietFocus, supportsPopover } from '../ui/overlay.js'
 import * as styles from '../ui/classes.js'
 import type { InboxHeaderClasses } from '../ui/classes.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertInbox } from '../core/inert/inbox.js'
+import { useClientPart } from './use_part.js'
 import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
 import { Tooltip } from './tooltip.js'
@@ -165,8 +166,7 @@ export function InboxHeader({
   renderHeader,
 }: InboxHeaderProps) {
   const state = useNotifications({ view: viewName })
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
+  const inbox = useClientPart('inbox', 'InboxHeader', inertInbox)
   const snapshot = useContext(InboxSnapshotContext)
   // `false` on the server and while hydrating.
   const hydrated = useSyncExternalStore(
@@ -198,7 +198,7 @@ export function InboxHeader({
   const readable = canMarkAllRead(scope)
   const archivable = canArchiveAll(scope, state.allowedActions)
   // Pause ends are counted from the store's estimate of the server's clock.
-  const menuItems = headerMenu(state, scope, stores.inbox.serverNow(), labels, locale)
+  const menuItems = headerMenu(state, scope, inbox.serverNow(), labels, locale)
   const hasMenu = menuItems !== null
   const pauseLabelId = useId()
 
@@ -291,7 +291,7 @@ export function InboxHeader({
   // open past it: then the next one, which the server would not refuse as past.
   const pause = (choice: PauseChoice) => {
     if (choice.preset !== 'tomorrow') return void state.pause(choice.preset)
-    const now = stores.inbox.serverNow()
+    const now = inbox.serverNow()
     void state.pause(
       choice.until.getTime() > now ? choice.until : pauseEnd('tomorrow', new Date(now))
     )
@@ -308,7 +308,7 @@ export function InboxHeader({
   // The server's time (the counts' stamp) until hydrated, in the provider's
   // `timeZone` if any, then the store's estimate in the browser's zone.
   const lineNow = hydrated
-    ? stores.inbox.serverNow()
+    ? inbox.serverNow()
     : (snapshot?.now ?? (state.counts.at > 0 ? state.counts.at : 0))
   const lineZone = hydrated ? undefined : snapshot?.timeZone
   const pausedText =

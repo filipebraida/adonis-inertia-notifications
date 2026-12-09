@@ -1,12 +1,13 @@
 // Adapted from inertiaui/notifications (vue/src/useToasts.ts), MIT, © Protone Media B.V.
 import { computed, toValue, watch, type MaybeRefOrGetter, type Ref } from 'vue'
 
-import type { ToastActions } from '../core/bound_actions.js'
+import type { ToastActions } from '../core/toast_actions.js'
 import { attachToaster, type ToastState, type VisibleToast } from '../core/toast_store.js'
-import { startsFromServer } from './provider.js'
+import { inertToasts } from '../core/inert/toasts.js'
+import { startsFromServer } from './provided.js'
 import { inSetup, useClient, useExternalStore, whileActive } from './use_store.js'
 
-export type { ToastActions } from '../core/bound_actions.js'
+export type { ToastActions } from '../core/toast_actions.js'
 
 /** What `useToasts` returns: two read-only refs, and the toast functions. */
 export type UseToasts = {
@@ -23,7 +24,7 @@ export type UseToasts = {
 export function useToasts(name?: MaybeRefOrGetter<string | null | undefined>): UseToasts {
   inSetup('useToasts')
   const client = useClient()
-  const api = computed(() => client.stores.value.toast)
+  const api = client.part('toasts', inertToasts, 'useToasts()')
   const fromServer = startsFromServer()
   const state = useExternalStore(
     () => api.value.store,

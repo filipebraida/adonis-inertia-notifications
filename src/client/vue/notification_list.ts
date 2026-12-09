@@ -22,6 +22,7 @@ import {
 import type { InboxItem } from '../../wire.js'
 import { actionErrorAnnounced } from '../core/action_error_toasts.js'
 import type { InboxViewInitial } from '../core/inbox_store.js'
+import { inertInbox } from '../core/inert/inbox.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationListClasses } from '../ui/classes.js'
 import { cn } from '../ui/cn.js'
@@ -197,8 +198,9 @@ export const NotificationList = defineComponent({
   slots: Object as SlotsType<NotificationListSlots>,
   setup(props, { emit, slots }) {
     const client = useClient()
+    const inbox = client.part('inbox', inertInbox, 'NotificationList')
     const snapshot = useInboxSnapshot()
-    const shared = useSharedState(client.stores)
+    const shared = useSharedState(inbox)
 
     // `false` on the server and while hydrating, `true` after (and at once for a list the browser
     // mounts on its own).
@@ -256,10 +258,9 @@ export const NotificationList = defineComponent({
       },
     })
 
-    const inbox = computed(() => client.stores.value.inbox)
-    const bindings = computed(() => client.stores.value.bindings)
+    const bindings = client.bindings
     // Resolved again after a `<KeepAlive>` activation (`useInboxView`).
-    const view = useInboxView(client, () => props.view)
+    const view = useInboxView(client, inbox, () => props.view)
 
     // The texts: this list's own, then the provider's, then the global ones.
     const labels = useLabels(() => props.labels, CENTER_LABEL_KEYS)

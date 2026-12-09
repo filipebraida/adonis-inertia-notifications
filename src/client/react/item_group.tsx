@@ -4,7 +4,6 @@ import {
   memo,
   useCallback,
   useId,
-  useRef,
   useState,
   type MouseEvent,
   type ReactNode,
@@ -15,7 +14,8 @@ import type { InboxItem } from '../../wire.js'
 import { ITEM_LABEL_KEYS, itemLabel, type InboxGroup } from '../ui/inbox_item.js'
 import * as styles from '../ui/classes.js'
 import { sharedActionsOf } from '../core/bound_actions.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertInbox } from '../core/inert/inbox.js'
+import { useClientBindings, useClientPart } from './use_part.js'
 import { NotificationItem, type NotificationItemProps } from './notification_item.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 
@@ -71,8 +71,8 @@ export const ItemGroup = memo(function ItemGroupComponent({
   const locale = useLocale(given.locale)
   const shared =
     labels === given.labels && locale === given.locale ? given : { ...given, labels, locale }
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
+  const inbox = useClientPart('inbox', 'ItemGroup', inertInbox)
+  const bindings = useClientBindings()
 
   // Custom items are handled on the row, by attribute. The app's listeners
   // hear the click on its way down (capture) and may prevent it...
@@ -99,7 +99,7 @@ export const ItemGroup = memo(function ItemGroupComponent({
     const index = actionIndex(control, item)
     if (index === null) return
     // While an action of the item runs, swallow the click, as the built-in item does.
-    if (item.id in stores.inbox.store.getSnapshot().pendingActions) {
+    if (item.id in inbox.store.getSnapshot().pendingActions) {
       event.preventDefault()
       event.stopPropagation()
       return
@@ -110,7 +110,7 @@ export const ItemGroup = memo(function ItemGroupComponent({
   const onCustomClick = (item: InboxItem) => (event: MouseEvent<HTMLLIElement>) => {
     const control = customControl(event)
     if (!control || event.defaultPrevented) return
-    const actions = sharedActionsOf(stores)
+    const actions = sharedActionsOf(inbox, bindings)
     if (!control.hasAttribute('data-inbox-action')) return actions.open(item, event.nativeEvent)
     const index = actionIndex(control, item)
     // Synchronously, within the click: a new tab opened later would be blocked.

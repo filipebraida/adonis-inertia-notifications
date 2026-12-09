@@ -7,7 +7,9 @@ import {
   type PreferencesState,
   type PreferencesStore,
 } from '../core/preferences_store.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertCounts } from '../core/inert/counts.js'
+import { inertPreferences } from '../core/inert/preferences.js'
+import { useClientPart } from './use_part.js'
 import { useLocale } from './notifications_provider.js'
 import { useSharedState } from './use_notifications.js'
 
@@ -51,10 +53,11 @@ const serverState = () => SERVER_STATE
  * changes, keeping the old table shown meanwhile.
  */
 export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences {
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
-  const store = stores.preferences
-  const { preferences: enabled } = useSharedState(stores)
+  const store = useClientPart('preferences', 'usePreferences()', inertPreferences)
+  // `preferences` requires `counts`: a client with the one has the other.
+  const { preferences: enabled } = useSharedState(
+    useClientPart('counts', 'usePreferences()', inertCounts)
+  )
   const state = useSyncExternalStore(store.subscribe, store.getState, serverState)
 
   const given = opts.initial ?? null

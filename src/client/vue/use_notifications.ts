@@ -9,17 +9,31 @@ import {
   type ShallowRef,
 } from 'vue'
 
-import { viewActionsOf, type InboxActions } from '../core/bound_actions.js'
-import type { ClientStores } from '../core/client_stores.js'
+import {
+  sharedActionsOf,
+  viewActionsOf,
+  type InboxActions,
+  type InboxSharedActions,
+} from '../core/bound_actions.js'
 import {
   DEFAULT_VIEW,
   serverViewState,
+  type InboxApi,
   type InboxSharedState,
   type InboxState,
   type InboxViewInitial,
 } from '../core/inbox_store.js'
+import { inertInbox } from '../core/inert/inbox.js'
+import type { ExternalStore } from '../core/store.js'
 import { startsFromServer, useFirstRender, useInboxSnapshot, VIEW_INITIAL } from './provider.js'
-import { following, inSetup, useClient, useExternalStore, useInboxView } from './use_store.js'
+import {
+  following,
+  inSetup,
+  useClient,
+  useExternalStore,
+  useInboxView,
+  type ClientHandle,
+} from './use_store.js'
 
 export type { InboxActions, InboxSharedActions, InboxViewActions } from '../core/bound_actions.js'
 
@@ -50,10 +64,10 @@ export type UseNotifications = {
 export function useNotifications(opts: UseNotificationsOptions = {}): UseNotifications {
   inSetup('useNotifications')
   const client = useClient()
-  const inbox = computed(() => client.stores.value.inbox)
+  const inbox = client.part('inbox', inertInbox, 'useNotifications()')
   const name = computed(() => toValue(opts.view) ?? DEFAULT_VIEW)
   // Idempotent: the view is created on first use and kept by name.
-  const view = useInboxView(client, () => name.value)
+  const view = useInboxView(client, inbox, () => name.value)
   const scoped = inject(VIEW_INITIAL, null)
   const initialOf = (current: string) =>
     toValue(opts.initial) ?? (scoped?.view === current ? scoped.initial : undefined)
@@ -71,7 +85,7 @@ export function useNotifications(opts: UseNotificationsOptions = {}): UseNotific
     { immediate: true, flush: 'sync' }
   )
 
-  const shared = useSharedState(client.stores)
+  const shared = useSharedState(inbox)
   const list = useExternalStore(
     () => view.value.store,
     () => {
@@ -92,19 +106,34 @@ export function useNotifications(opts: UseNotificationsOptions = {}): UseNotific
   }
   return {
     ...(fields as unknown as UseNotifications),
-    ...client.shared,
+    ...useSharedActions(client, inbox),
     // Each calls the current view's (a `view` getter may change it).
     ...following(() => viewActionsOf(inbox.value, view.value)),
   }
 }
 
+const sharedActions = new WeakMap<ClientHandle, InboxSharedActions>()
+
+/** Internal (components): the inbox's shared functions, each calling the current client's. */
+export function useSharedActions(
+  client: ClientHandle,
+  inbox: Readonly<Ref<InboxApi>>
+): InboxSharedActions {
+  let actions = sharedActions.get(client)
+  if (!actions) {
+    actions = following(() => sharedActionsOf(inbox.value, client.bindings.value))
+    sharedActions.set(client, actions)
+  }
+  return actions
+}
+
 /** Internal (components): the shared state, with the provider's snapshot as the first render's. */
 export function useSharedState(
-  stores: Readonly<ShallowRef<ClientStores>>
+  counts: Readonly<Ref<{ store: ExternalStore<InboxSharedState> }>>
 ): Readonly<ShallowRef<InboxSharedState>> {
   const snapshot = useInboxSnapshot()
   const fromServer = startsFromServer()
-  const store = () => stores.value.inbox.store
+  const store = () => counts.value.store
   return useExternalStore(store, () =>
     fromServer ? (snapshot?.shared ?? store().getServerSnapshot()) : store().getSnapshot()
   )

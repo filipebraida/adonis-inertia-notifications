@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import type { InboxViewInitial } from '../core/inbox_store.js'
 import {
@@ -9,14 +9,22 @@ import {
   type NotificationsPage,
 } from '../core/inbox_snapshot.js'
 import {
-  labelsFrom,
-  translatorFor,
-  type Translate,
-  type TranslationOverrideKey,
-  type TranslationOverrides,
-} from '../ui/translations.js'
+  LabelsContext,
+  NO_LABELS,
+  type NotificationLabels,
+  type ProvidedLabels,
+} from './provided.js'
 
 export type { InboxSnapshot, NotificationsPage } from '../core/inbox_snapshot.js'
+export {
+  LabelsContext,
+  useLabels,
+  useLocale,
+  useNotificationLabels,
+  useTranslate,
+  type NotificationLabels,
+  type ProvidedLabels,
+} from './provided.js'
 
 /** Internal: the provider's snapshot, or `null` without a provider. */
 export const InboxSnapshotContext = createContext<InboxSnapshot | null>(null)
@@ -26,59 +34,6 @@ export const ViewInitialContext = createContext<{
   view: string
   initial: InboxViewInitial
 } | null>(null)
-
-/**
- * Texts by translation key (`inbox_title`, `toast_dismiss`...): the shape
- * `setTranslations` takes, given to `NotificationsProvider` for one render.
- */
-export type NotificationLabels = TranslationOverrides
-
-/** The provider's texts and locale, for every component below it. */
-export interface ProvidedLabels {
-  /** The provider's `labels`; `undefined` without a provider (or without the prop). */
-  labels: NotificationLabels | undefined
-  /** The provider's `locale`; `undefined` without one. */
-  locale: string | undefined
-}
-
-const NO_LABELS: ProvidedLabels = Object.freeze({ labels: undefined, locale: undefined })
-
-/** Internal: the provider's texts and locale. */
-export const LabelsContext = createContext<ProvidedLabels>(NO_LABELS)
-
-/**
- * The texts and locale the nearest `NotificationsProvider` was given, for a
- * custom component that renders the package's strings itself: pass `labels`
- * to `bellLabel(counts, { translations })`, `locale` to `Intl`. Both are
- * `undefined` without a provider.
- */
-export function useNotificationLabels(): ProvidedLabels {
-  return useContext(LabelsContext)
-}
-
-/**
- * Internal: a component's `labels` prop with the gaps filled from the
- * provider's. Keep `labels` stable and `keys` a module constant.
- */
-export function useLabels<Labels extends object>(
-  labels: Labels | undefined,
-  keys: Readonly<Record<string, TranslationOverrideKey>>
-): Labels | undefined {
-  const table = useContext(LabelsContext).labels
-  return useMemo(() => labelsFrom(labels, table, keys), [labels, table, keys])
-}
-
-/** Internal: a component's `locale` prop, else the provider's. */
-export function useLocale(locale: string | undefined): string | undefined {
-  const provided = useContext(LabelsContext).locale
-  return locale ?? provided
-}
-
-/** Internal: `trans` with the provider's texts in front of the global ones. */
-export function useTranslate(): Translate {
-  const table = useContext(LabelsContext).labels
-  return useMemo(() => translatorFor(table), [table])
-}
 
 /** The same object while its entries are the same (an inline `labels={{ ... }}`). */
 function useStableEntries<T extends object | undefined>(value: T): T {

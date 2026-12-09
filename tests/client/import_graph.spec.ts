@@ -143,4 +143,59 @@ test.group('Import graph', () => {
         named('inbox_list', 'inbox_store')
       )
     })
+
+  // A toast-only app pays for no inbox, push or preferences code.
+  const toastOnly = [
+    'react/toaster.tsx',
+    'react/use_toasts.ts',
+    'vue/toaster.ts',
+    'vue/use_toasts.ts',
+  ]
+  const otherStores = (file: string) => {
+    const name = relative(CORE, file)
+    return (
+      name.startsWith('inbox_') ||
+      name === 'push_store.ts' ||
+      name === 'preferences_store.ts' ||
+      (name.startsWith('inert/') && name !== 'inert/toasts.ts')
+    )
+  }
+
+  test('{$self} reaches no inbox, push or preferences module')
+    .with(toastOnly)
+    .run(({ assert }, name) => {
+      assertNoPath(assert, resolve(ROOT, 'src/client', name), otherStores)
+    })
+
+  // The inert copies come from the caller, one module per part: the lookup
+  // itself builds nothing.
+  test('the part lookup reaches no store', ({ assert }) => {
+    assertNoPath(assert, core('part_lookup'), (file) =>
+      /(^|\/)(inbox_[a-z_]+|[a-z_]+_store|inert\/.+)\.ts$/.test(relative(CORE, file))
+    )
+  })
+
+  test('each inert part builds only its own store')
+    .with([
+      ['toasts', ['inbox_', 'push_store', 'preferences_store']],
+      ['preferences', ['inbox_items', 'inbox_list', 'inbox_store', 'push_store', 'toast_store']],
+      [
+        'counts',
+        [
+          'inbox_items',
+          'inbox_list',
+          'inbox_store',
+          'push_store',
+          'preferences_store',
+          'toast_store',
+        ],
+      ],
+      ['push', ['inbox_list', 'inbox_store', 'preferences_store']],
+      ['inbox', ['push_store', 'preferences_store']],
+    ] as const)
+    .run(({ assert }, [part, banned]) => {
+      assertNoPath(assert, core(`inert/${part}`), (file) =>
+        banned.some((name) => relative(CORE, file).startsWith(name))
+      )
+    })
 })

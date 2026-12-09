@@ -32,8 +32,9 @@ import {
 import { formatTranslation, labelsFrom, type TranslationValue } from '../ui/translations.js'
 import * as styles from '../ui/classes.js'
 import type { ToastClasses } from '../ui/classes.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
-import { useNotificationLabels, useTranslate } from './notifications_provider.js'
+import { inertToasts } from '../core/inert/toasts.js'
+import { useNotificationLabels, useTranslate } from './provided.js'
+import { useClientPart } from './use_part.js'
 import {
   ActionControl,
   Icon,
@@ -204,9 +205,7 @@ export function Toaster({
   renderToast,
   renderIcon,
 }: ToasterProps) {
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
-  const api = stores.toast
+  const api = useClientPart('toasts', 'Toaster', inertToasts)
   const provided = useNotificationLabels().labels
   const translate = useTranslate()
   const labels = useMemo<ToasterLabels>(() => {

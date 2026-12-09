@@ -1,11 +1,12 @@
-import { useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
+import { useLayoutEffect, useMemo, useSyncExternalStore } from 'react'
 
-import { toastActionsOf, type ToastActions } from '../core/bound_actions.js'
+import { toastActionsOf, type ToastActions } from '../core/toast_actions.js'
 import type { ToastState, VisibleToast } from '../core/index.js'
 import { attachToaster } from '../core/toast_store.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertToasts } from '../core/inert/toasts.js'
+import { useClientPart } from './use_part.js'
 
-export type { ToastActions } from '../core/bound_actions.js'
+export type { ToastActions } from '../core/toast_actions.js'
 
 /**
  * The toasts of the named Toaster (the unnamed one without a name) and the
@@ -16,9 +17,7 @@ export type { ToastActions } from '../core/bound_actions.js'
 export function useToasts(
   name?: string | null
 ): { toasts: VisibleToast[]; state: ToastState } & ToastActions {
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
-  const { toast } = stores
+  const toast = useClientPart('toasts', 'useToasts()', inertToasts)
   const state = useSyncExternalStore(
     toast.store.subscribe,
     toast.store.getSnapshot,
@@ -32,5 +31,5 @@ export function useToasts(
   )
   // Your own markup shows these toasts: the store must not warn that none does.
   useLayoutEffect(() => attachToaster(toast, own), [toast, own])
-  return { toasts, state, ...toastActionsOf(stores) }
+  return { toasts, state, ...toastActionsOf(toast) }
 }

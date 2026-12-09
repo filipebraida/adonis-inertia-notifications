@@ -21,6 +21,7 @@ import {
 import type { InboxCounts, InboxItem } from '../../wire.js'
 import { actionErrorAnnounced } from '../core/action_error_toasts.js'
 import { isModifiedClick } from '../core/toast_store.js'
+import { inertInbox } from '../core/inert/inbox.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses } from '../ui/classes.js'
 import { cn } from '../ui/cn.js'
@@ -230,10 +231,11 @@ export const NotificationCenter = defineComponent({
   slots: Object as SlotsType<NotificationCenterSlots>,
   setup(props, { emit, slots }) {
     const client = useClient()
+    const inbox = client.part('inbox', inertInbox, 'NotificationCenter')
     const state = useNotifications({ view: () => props.view })
     const selection = useSelection(() => props.view)
     // Resolved again after a `<KeepAlive>` activation (`useInboxView`).
-    const view = useInboxView(client, () => props.view)
+    const view = useInboxView(client, inbox, () => props.view)
 
     // The server's and the hydration's render: no panel, and the Popover API
     // taken as there (read once mounted), so both draw the same bell.
@@ -276,7 +278,7 @@ export const NotificationCenter = defineComponent({
     // failed actions: the open panel's banner tells them, so no toast does.
     const session = createCenterSession({
       get inbox() {
-        return client.stores.value.inbox
+        return inbox.value
       },
       read: () => ({
         loaded: state.loaded.value,
@@ -301,7 +303,7 @@ export const NotificationCenter = defineComponent({
       onEnd: () => void state.loadMore(),
       // Arrivals wait behind the "N new" button while the list is scrolled away from its top.
       onScrolledChange: (scrolled) => state.holdArrivals(scrolled),
-      onNavigate: (listener) => client.stores.value.bindings.onPage(() => listener()),
+      onNavigate: (listener) => client.bindings.value.onPage(() => listener()),
     })
 
     // The controller and focus keeper, while the panel is in the page (mount or `<KeepAlive>`
@@ -377,7 +379,7 @@ export const NotificationCenter = defineComponent({
     )
 
     const itemRef = useSeenTracking(
-      () => client.stores.value.inbox,
+      () => inbox.value,
       () => scroller.value,
       () => isOpen.value
     )
@@ -433,7 +435,7 @@ export const NotificationCenter = defineComponent({
       // A plain click visits through Inertia; a modified one is the browser's.
       if (event.defaultPrevented || isModifiedClick(event) || props.href === undefined) return
       event.preventDefault()
-      client.stores.value.bindings.visit(props.href, {})
+      client.bindings.value.visit(props.href, {})
     }
 
     return () => {

@@ -15,15 +15,18 @@ import {
   type ShallowRef,
 } from 'vue'
 
-import {
-  sharedActionsOf,
-  toastActionsOf,
-  type InboxSharedActions,
-  type ToastActions,
-} from '../core/bound_actions.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { toastActionsOf, type ToastActions } from '../core/toast_actions.js'
 import { activeClient } from '../core/active_client.js'
-import type { InboxView } from '../core/inbox_store.js'
+import type { InboxApi, InboxView } from '../core/inbox_store.js'
+import type { InertiaBindings } from '../core/inertia.js'
+import type { ToastApi } from '../core/toast_store.js'
+import {
+  useBindings,
+  useOptionalPart,
+  usePart,
+  type ClientPartName,
+  type ClientParts,
+} from '../core/part_lookup.js'
 import type { ExternalStore } from '../core/store.js'
 
 /**
@@ -52,13 +55,25 @@ export function useExternalStore<T>(
   return shallowReadonly(state) as Readonly<ShallowRef<T>>
 }
 
-/** What `useClient` gives a component: the stores, and the client's functions following them. */
+/** What `useClient` gives a component: the parts it asks for, and the client's functions. */
 export interface ClientHandle {
-  /** The stores of the active client: a new client (hot reload) replaces them while mounted. */
-  stores: Readonly<ShallowRef<ClientStores>>
-  /** The inbox's shared functions, each calling the current client's. */
-  readonly shared: InboxSharedActions
-  /** The toast functions, each calling the current client's. */
+  /**
+   * The `name` part of the active client: a new client (hot reload) replaces it while mounted.
+   * Throws in the browser when the client lacks it; on the server it is `inert()`. Ask in `setup`.
+   */
+  part<K extends ClientPartName>(
+    name: K,
+    inert: () => ClientParts[K],
+    component?: string
+  ): Readonly<ShallowRef<ClientParts[K]>>
+  /** Like `part`, for a component that can do without it: a client that lacks it gets `inert()`. */
+  optionalPart<K extends ClientPartName>(
+    name: K,
+    inert: () => ClientParts[K]
+  ): Readonly<ShallowRef<ClientParts[K]>>
+  /** The bindings `runAction` visits through. */
+  readonly bindings: Readonly<ShallowRef<InertiaBindings>>
+  /** The toast functions, each calling the current client's. Ask for `toasts` first. */
   readonly toast: ToastActions
   /**
    * Bumped when `<KeepAlive>` brings the component back, before its stores subscribe again. Read
@@ -67,39 +82,70 @@ export interface ClientHandle {
   readonly activations: Readonly<ShallowRef<number>>
 }
 
+interface Asked {
+  ref: ShallowRef<unknown>
+  inert: () => unknown
+  component: string | undefined
+  optional: boolean
+}
+
 const handles = new WeakMap<object, ClientHandle>()
 
 /**
- /**
-  * Internal: the client's stores for a component, resolved in `setup` (one handle per instance)
-  * and followed once mounted, so after a hot reload (`destroy()`, then `initNotifications()`) the
-  * component uses the new client. A destroyed client with no replacement is kept
-  * (`resolveClientStores`). Nothing subscribes on the server.
-  */
+ * Internal: the client for a component, one handle per instance. Each part it asks for is resolved
+ * then and followed once mounted, so after a hot reload (`destroy()`, then `initNotifications()`)
+ * the component uses the new client; a destroyed client with no replacement is kept. Throws in the
+ * browser before `initNotifications`. Nothing subscribes on the server.
+ */
 export function useClient(): ClientHandle {
   const instance = getCurrentInstance()
   const known = instance ? handles.get(instance) : undefined
   if (known) return known
-  const stores = shallowRef(resolveClientStores(null))
+  const bindings = shallowRef(useBindings(null))
+  const asked = new Map<ClientPartName, Asked>()
   const activations = shallowRef(0)
   // Registered first so the instance's later hooks see it.
   if (instance) onActivated(() => activations.value++)
-  let shared: InboxSharedActions | undefined
   let toast: ToastActions | undefined
   const handle: ClientHandle = {
-    stores,
+    bindings: shallowReadonly(bindings) as Readonly<ShallowRef<InertiaBindings>>,
     activations: shallowReadonly(activations) as Readonly<ShallowRef<number>>,
-    get shared() {
-      return (shared ??= following(() => sharedActionsOf(stores.value)))
+    part(name, inert, component) {
+      let entry = asked.get(name)
+      if (!entry) {
+        const ref = shallowRef<unknown>(usePart(name, null, component, inert))
+        entry = { ref, inert, component, optional: false }
+        asked.set(name, entry)
+      }
+      return entry.ref as Readonly<ShallowRef<ClientParts[typeof name]>>
+    },
+    optionalPart(name, inert) {
+      let entry = asked.get(name)
+      if (!entry) {
+        const ref = shallowRef<unknown>(useOptionalPart(name, null, inert))
+        entry = { ref, inert, component: undefined, optional: true }
+        asked.set(name, entry)
+      }
+      return entry.ref as Readonly<ShallowRef<ClientParts[typeof name]>>
     },
     get toast() {
-      return (toast ??= following(() => toastActionsOf(stores.value)))
+      const api = asked.get('toasts')?.ref as ShallowRef<ToastApi> | undefined
+      if (!api) throw new Error('[adonis-inertia-notifications] ask for the "toasts" part first')
+      return (toast ??= following(() => toastActionsOf(api.value)))
     },
   }
   if (instance) handles.set(instance, handle)
   const follow = () => {
-    const next = resolveClientStores(stores.value)
-    if (next !== stores.value) stores.value = next
+    const nextBindings = useBindings(bindings.value)
+    if (nextBindings !== bindings.value) bindings.value = nextBindings
+    for (const [name, entry] of asked) {
+      const held = entry.ref.value as ClientParts[typeof name]
+      const inert = entry.inert as () => ClientParts[typeof name]
+      const next = entry.optional
+        ? useOptionalPart(name, held, inert)
+        : usePart(name, held, entry.component, inert)
+      if (next !== entry.ref.value) entry.ref.value = next
+    }
   }
   whileActive(() => {
     const stop = activeClient.subscribe(follow)
@@ -158,9 +204,13 @@ export function whileActive(start: () => () => void): void {
  * the store releases a view on the microtask after its last reader leaves and its name may be
  * reused.
  */
-export function useInboxView(client: ClientHandle, name: () => string): ComputedRef<InboxView> {
+export function useInboxView(
+  client: ClientHandle,
+  inbox: Readonly<ShallowRef<InboxApi>>,
+  name: () => string
+): ComputedRef<InboxView> {
   return computed(() => {
     void client.activations.value
-    return client.stores.value.inbox.view(name())
+    return inbox.value.view(name())
   })
 }

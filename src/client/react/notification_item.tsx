@@ -42,7 +42,8 @@ import { createBusyTimer } from '../ui/busy_timer.js'
 import * as styles from '../ui/classes.js'
 import type { InboxClasses } from '../ui/classes.js'
 import { sharedActionsOf } from '../core/bound_actions.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertInbox } from '../core/inert/inbox.js'
+import { useClientBindings, useClientPart } from './use_part.js'
 import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import {
   ActionControl,
@@ -127,12 +128,6 @@ function useHydrated(): boolean {
 
 export { BUSY_DELAY_MS } from '../ui/busy_timer.js'
 
-/** The client's stores, held like the hooks hold them. */
-function useStores(): ClientStores {
-  const held = useRef<ClientStores | null>(null)
-  return (held.current = resolveClientStores(held.current))
-}
-
 const NO_CLASSES: InboxClasses = {}
 
 /** The control a change in flight was asked from, by the change's name. */
@@ -192,11 +187,11 @@ export const NotificationItem = memo(function NotificationItemComponent({
   icons,
   iconResolver,
 }: NotificationItemProps) {
-  const stores = useStores()
+  const inbox = useClientPart('inbox', 'NotificationItem', inertInbox)
+  const bindings = useClientBindings()
   const labels = useLabels(labelsProp, ITEM_LABEL_KEYS)
   const locale = useLocale(localeProp)
-  const { inbox } = stores
-  const actions = sharedActionsOf(stores)
+  const actions = sharedActionsOf(inbox, bindings)
   const id = item.id
   // Only this item's running action, so an item re-renders when its own changes.
   const pending = useSyncExternalStore(

@@ -1,7 +1,8 @@
 // Adapted from inertiaui/notifications (vue/src/usePush.ts), MIT, © Protone Media B.V.
-import { computed, type ComputedRef, type Ref, type ShallowRef } from 'vue'
+import { computed, type Ref, type ShallowRef } from 'vue'
 
 import type { PushState, PushStore } from '../core/push_store.js'
+import { inertPush } from '../core/inert/push.js'
 import { pushDeviceState, type PushDeviceState } from '../ui/push_device.js'
 import { startsFromServer } from './provider.js'
 import { following, inSetup, useClient, useExternalStore, type ClientHandle } from './use_store.js'
@@ -36,7 +37,7 @@ export type UsePush = {
  */
 export function usePush(): UsePush {
   inSetup('usePush')
-  const { state, store } = usePushState(useClient())
+  const { state, store } = usePushState(useClient(), 'usePush()')
   const fields: Record<string, Readonly<Ref<unknown>>> = {}
   for (const key of Object.keys(state.value)) {
     fields[key] = computed(() => (state.value as unknown as Record<string, unknown>)[key])
@@ -52,11 +53,18 @@ export function usePush(): UsePush {
  * Internal (components): the push store's state as one ref, starting from the server's state until
  * mounted.
  */
-export function usePushState(client: ClientHandle): {
+export function usePushState(
+  client: ClientHandle,
+  component: string,
+  optional = false
+): {
   state: Readonly<ShallowRef<PushState>>
-  store: ComputedRef<PushStore>
+  store: Readonly<Ref<PushStore>>
 } {
-  const store = computed(() => client.stores.value.push)
+  // The preferences screen shows no device control for a client without push.
+  const store = optional
+    ? client.optionalPart('push', inertPush)
+    : client.part('push', inertPush, component)
   const fromServer = startsFromServer()
   const state = useExternalStore(
     () => store.value,
@@ -67,7 +75,7 @@ export function usePushState(client: ClientHandle): {
 
 /** Internal: the push actions, bound to the current client's store. */
 export function pushActions(
-  store: ComputedRef<PushStore>
+  store: Readonly<Ref<PushStore>>
 ): Pick<PushStore, 'enable' | 'disable' | 'loadDevices' | 'removeDevice'> {
   return following(() => {
     const current = store.value

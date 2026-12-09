@@ -2,6 +2,7 @@
 // react/src/NotificationPreferences.tsx), MIT, © Protone Media B.V.
 // The twin of `react/notification_preferences.tsx` over the same core; slots replace the render
 // props.
+import { inertCounts } from '../core/inert/counts.js'
 import {
   computed,
   defineComponent,
@@ -135,10 +136,14 @@ const PushDeviceControl = defineComponent({
       default: undefined,
     },
     locale: { type: String, default: undefined },
+    // Inside the preferences screen, which shows no control for a client without push.
+    optional: { type: Boolean, default: false },
   },
   setup(props) {
     const client = useClient()
-    const { state, store } = usePushState(client)
+    const { state, store } = usePushState(client, 'PushDevices', props.optional)
+    // `push` requires `counts`, and so does `preferences`: either way the client has them.
+    const counts = client.part('counts', inertCounts, 'PushDevices')
     const actions = pushActions(store)
     const view = computed(() => pushDeviceView(state.value, props.labels))
     const titleId = useId()
@@ -184,7 +189,7 @@ const PushDeviceControl = defineComponent({
         state.value.devices,
         props.labels,
         props.locale,
-        client.stores.value.inbox.serverNow()
+        counts.value.serverNow()
       )
     })
 
@@ -429,7 +434,7 @@ export const NotificationPreferences = defineComponent({
     onBeforeUnmount(() => (mounted = false))
     // Whether the device section shows: read here too, so the component
     // renders nothing at all when neither it nor the table does.
-    const { state: pushState } = usePushState(useClient())
+    const { state: pushState } = usePushState(useClient(), 'NotificationPreferences', true)
     const state = computed(() => ({
       status: preferences.status.value,
       data: preferences.data.value,
@@ -442,7 +447,12 @@ export const NotificationPreferences = defineComponent({
       const pushView = pushDeviceView(pushState.value, labels.value)
       const view = preferencesView(preferences.enabled.value, state.value, labels.value)
       const control = () =>
-        h(PushDeviceControl, { labels: labels.value, classes, locale: locale.value })
+        h(PushDeviceControl, {
+          labels: labels.value,
+          classes,
+          locale: locale.value,
+          optional: true,
+        })
       if (view === null) {
         // Preferences off: the device section alone, while push is on.
         if (pushView === null) return null

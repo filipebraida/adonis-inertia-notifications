@@ -1,4 +1,4 @@
-import { useCallback, useContext, useMemo, useRef, useSyncExternalStore } from 'react'
+import { useCallback, useContext, useMemo, useSyncExternalStore } from 'react'
 
 import { sharedActionsOf, viewActionsOf, type InboxActions } from '../core/bound_actions.js'
 import type { InboxState } from '../core/index.js'
@@ -8,7 +8,9 @@ import {
   type InboxSharedState,
   type InboxViewInitial,
 } from '../core/inbox_store.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertInbox } from '../core/inert/inbox.js'
+import type { ExternalStore } from '../core/store.js'
+import { useClientBindings, useClientPart } from './use_part.js'
 import { InboxSnapshotContext, ViewInitialContext } from './notifications_provider.js'
 
 export type { InboxActions, InboxSharedActions, InboxViewActions } from '../core/bound_actions.js'
@@ -38,9 +40,8 @@ const isHydrating = () => true
  * `actionError`) merged with one list. `error` is that list's load error.
  */
 export function useNotifications(opts: UseNotificationsOptions = {}): InboxState & InboxActions {
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
-  const { inbox } = stores
+  const inbox = useClientPart('inbox', 'useNotifications()', inertInbox)
+  const bindings = useClientBindings()
   const name = opts.view ?? DEFAULT_VIEW
   const view = inbox.view(name)
   const scoped = useContext(ViewInitialContext)
@@ -50,23 +51,26 @@ export function useNotifications(opts: UseNotificationsOptions = {}): InboxState
   // Before the first read, so the first browser render starts where the
   // server's did. Never on the server: its stores outlive the request.
   if (initial && typeof window !== 'undefined') view.prime(initial, { hydrating })
-  const shared = useSharedState(stores)
+  const shared = useSharedState(inbox)
   const serverView = useMemo(() => (initial ? serverViewState(initial) : null), [initial])
   const getServerView = useCallback(
     () => serverView ?? view.store.getServerSnapshot(),
     [serverView, view]
   )
   const list = useSyncExternalStore(view.store.subscribe, view.store.getSnapshot, getServerView)
-  return { ...shared, ...list, ...sharedActionsOf(stores), ...viewActionsOf(inbox, view) }
+  return { ...shared, ...list, ...sharedActionsOf(inbox, bindings), ...viewActionsOf(inbox, view) }
 }
 
 /** Internal: the shared state, with the provider's snapshot as the server's. */
-export function useSharedState({ inbox }: ClientStores): InboxSharedState {
+export function useSharedState(counts: {
+  store: ExternalStore<InboxSharedState>
+}): InboxSharedState {
+  const { store } = counts
   const snapshot = useContext(InboxSnapshotContext)
   const serverShared = snapshot?.shared
   const getServerShared = useCallback(
-    () => serverShared ?? inbox.store.getServerSnapshot(),
-    [serverShared, inbox]
+    () => serverShared ?? store.getServerSnapshot(),
+    [serverShared, store]
   )
-  return useSyncExternalStore(inbox.store.subscribe, inbox.store.getSnapshot, getServerShared)
+  return useSyncExternalStore(store.subscribe, store.getSnapshot, getServerShared)
 }

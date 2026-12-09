@@ -141,7 +141,7 @@ export interface NotificationsClient {
 const LOG_PREFIX = '[adonis-inertia-notifications]'
 
 /** The entry a part's factory comes from: `arrivalToasts` is `client/arrival-toasts`. */
-function entryOf(name: PartName) {
+export function entryOf(name: PartName): string {
   const path = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`)
   return `adonis-inertia-notifications/client/${path}`
 }

@@ -2,9 +2,11 @@
 // their identity holds across renders.
 import type { ActionData, InboxItem } from '../../wire.js'
 import { runAction, runItemAction } from './actions.js'
-import type { ClientStores } from './client_stores.js'
 import type { InboxApi, InboxView } from './inbox_store.js'
-import type { ActionClick, ToastApi } from './toast_store.js'
+import type { InertiaBindings } from './inertia.js'
+import type { ActionClick } from './toast_store.js'
+
+export { toastActionsOf, type ToastActions } from './toast_actions.js'
 
 /** The actions every view shares. */
 export type InboxSharedActions = Pick<
@@ -53,18 +55,12 @@ export type InboxViewActions = Pick<
 
 export type InboxActions = InboxSharedActions & InboxViewActions
 
-/**
- * What `useToasts()` returns besides the toasts: the `toast` helper's
- * functions, bound to this client.
- */
-export type ToastActions = Omit<ToastApi, 'store' | 'clear' | 'destroy' | 'configure'>
-
 /** Stable identities, so the functions are safe in effect dependency lists. */
 const sharedCache = new WeakMap<InboxApi, InboxSharedActions>()
 const viewCache = new WeakMap<InboxView, InboxViewActions>()
 
-/** Internal (components): the shared actions of a client, bound once. */
-export function sharedActionsOf({ inbox, bindings }: ClientStores): InboxSharedActions {
+/** Internal (components): the shared actions of an inbox, bound once with its client's bindings. */
+export function sharedActionsOf(inbox: InboxApi, bindings: InertiaBindings): InboxSharedActions {
   let actions = sharedCache.get(inbox)
   if (!actions) {
     actions = {
@@ -112,24 +108,6 @@ export function viewActionsOf(inbox: InboxApi, view: InboxView): InboxViewAction
       showPending: view.showPending,
     }
     viewCache.set(view, actions)
-  }
-  return actions
-}
-
-const actionsCache = new WeakMap<ToastApi, ToastActions>()
-
-/** Internal (components): a client's toast functions, bound once. */
-export function toastActionsOf({ toast: api }: ClientStores): ToastActions {
-  let actions = actionsCache.get(api)
-  if (!actions) {
-    // Leave out the store and the client's setup and teardown, as the `toast` helper does.
-    const { store, clear, destroy, configure, ...rest } = api
-    void store
-    void clear
-    void destroy
-    void configure
-    actions = rest
-    actionsCache.set(api, actions)
   }
   return actions
 }

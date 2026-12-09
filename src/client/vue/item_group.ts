@@ -2,6 +2,7 @@
 // clickTarget), MIT, © Protone Media B.V.
 // The twin of `react/item_group.tsx`: the same `<li>` rows and group toggle;
 // the `item` slot in place of `renderItem`.
+import { inertInbox } from '../core/inert/inbox.js'
 import {
   defineComponent,
   h,
@@ -25,6 +26,7 @@ import {
 } from './notification_item.js'
 import { useLabels, useLocale } from './provider.js'
 import { useClient } from './use_store.js'
+import { useSharedActions } from './use_notifications.js'
 
 /** A link or an action of a custom item (the `item` slot), which the list handles. */
 const CUSTOM_CONTROL = '[data-inbox-link], [data-inbox-action]'
@@ -104,6 +106,8 @@ export const ItemGroup = defineComponent({
     const expanded = ref(false)
     const id = useId()
     const client = useClient()
+    const inbox = client.part('inbox', inertInbox, 'ItemGroup')
+    const actions = useSharedActions(client, inbox)
     // The group's own texts, then the provider's, then the global translations.
     const labels = useLabels(() => props.labels, ITEM_LABEL_KEYS)
     const locale = useLocale(() => props.locale)
@@ -142,7 +146,7 @@ export const ItemGroup = defineComponent({
       if (index === null) return
       // While an action of the item runs, the click is swallowed before the
       // app's listener hears of it, as on the built-in item.
-      if (item.id in client.stores.value.inbox.store.getSnapshot().pendingActions) {
+      if (item.id in inbox.value.store.getSnapshot().pendingActions) {
         event.preventDefault()
         event.stopPropagation()
         return
@@ -153,10 +157,10 @@ export const ItemGroup = defineComponent({
     const onCustomClick = (item: InboxItem) => (event: MouseEvent) => {
       const control = customControl(event)
       if (!control || event.defaultPrevented) return
-      if (!control.hasAttribute('data-inbox-action')) return client.shared.open(item, event)
+      if (!control.hasAttribute('data-inbox-action')) return actions.open(item, event)
       const index = actionIndex(control, item)
       // Synchronously, within the click: a new tab opened later would be blocked.
-      if (index !== null) void client.shared.runItemAction(item, index, event)
+      if (index !== null) void actions.runItemAction(item, index, event)
     }
 
     // One listener for every item (the item says which one).

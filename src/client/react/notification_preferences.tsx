@@ -41,11 +41,12 @@ import {
 import * as styles from '../ui/classes.js'
 import type { PreferencesClasses } from '../ui/classes.js'
 import { HoursEditor, useStandaloneHoursEditor } from './notification_hours_editor.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertCounts } from '../core/inert/counts.js'
+import { useClientPart } from './use_part.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon } from './parts.js'
 import { usePreferences } from './use_preferences.js'
-import { usePush } from './use_push.js'
+import { useOptionalPush, usePushFor, type UsePush } from './use_push.js'
 
 export interface NotificationPreferencesProps {
   /**
@@ -112,17 +113,18 @@ function useHydrated(): boolean {
  * Its state shows after hydration.
  */
 function PushDeviceControl({
+  push,
   labels,
   classes,
   locale,
 }: {
+  push: UsePush
   labels: (PreferencesLabels & PushLabels) | PushLabels | undefined
   classes: Pick<PreferencesClasses, 'push' | 'label' | 'description'>
   locale: string | undefined
 }) {
-  const push = usePush()
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
+  // `push` requires `counts`, and so does `preferences`: either way the client has them.
+  const counts = useClientPart('counts', 'PushDevices', inertCounts)
   const hydrated = useHydrated()
   const view = pushDeviceView(push, labels)
   const titleId = useId()
@@ -150,7 +152,7 @@ function PushDeviceControl({
 
   // The list loads after mount, so it never renders on the server: use the store's server clock
   // estimate.
-  const now = stores.inbox.serverNow()
+  const now = counts.serverNow()
   const others = otherPushDevices(push.devices, labels, locale, now)
 
   // After a removal, focus the next device's button, else the previous one's, else the control.
@@ -281,7 +283,12 @@ function PushDeviceControl({
 export function PushDevices({ labels: labelsProp, classes, locale }: PushDevicesProps) {
   const labels = useLabels(labelsProp, PUSH_LABEL_KEYS)
   return (
-    <PushDeviceControl labels={labels} classes={classes ?? NO_CLASSES} locale={useLocale(locale)} />
+    <PushDeviceControl
+      push={usePushFor('PushDevices')}
+      labels={labels}
+      classes={classes ?? NO_CLASSES}
+      locale={useLocale(locale)}
+    />
   )
 }
 
@@ -320,13 +327,15 @@ export function NotificationPreferences({
     }
   }, [])
   // Read here too, so nothing renders when neither this nor the table shows.
-  const pushView = pushDeviceView(usePush(), labels)
+  // Without the push part, no device control: the screen does not need it.
+  const push = useOptionalPush()
+  const pushView = pushDeviceView(push, labels)
   const view = preferencesView(preferences.enabled, preferences, labels)
   if (view === null) {
     if (pushView === null) return null
     return (
       <div data-inbox-preferences="" className={cn(styles.preferencesClass, classes.preferences)}>
-        <PushDeviceControl labels={labels} classes={classes} locale={locale} />
+        <PushDeviceControl push={push} labels={labels} classes={classes} locale={locale} />
       </div>
     )
   }
@@ -433,7 +442,7 @@ export function NotificationPreferences({
         </div>
         {zoneError}
         {hoursEditor}
-        <PushDeviceControl labels={labels} classes={classes} locale={locale} />
+        <PushDeviceControl push={push} labels={labels} classes={classes} locale={locale} />
       </>
     )
   }
@@ -660,7 +669,7 @@ export function NotificationPreferences({
       </div>
       {zoneError}
       {hoursEditor}
-      <PushDeviceControl labels={labels} classes={classes} locale={locale} />
+      <PushDeviceControl push={push} labels={labels} classes={classes} locale={locale} />
     </>
   )
 }

@@ -32,7 +32,8 @@ import {
   standaloneHoursEditors,
 } from '../ui/hours_editor.js'
 import type { PreferencesClasses } from '../ui/classes.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertPreferences } from '../core/inert/preferences.js'
+import { useClientPart } from './use_part.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { usePreferences } from './use_preferences.js'
 
@@ -83,16 +84,17 @@ export function HoursEditor({
 }) {
   const idBase = useId()
   const root = useRef<HTMLDivElement>(null)
-  const held = useRef<ClientStores | null>(null)
   // Resolved at each render, so a hot reload's new client is picked up.
-  held.current = resolveClientStores(held.current)
+  const preferences = useClientPart('preferences', 'NotificationHoursEditor', inertPreferences)
+  const current = useRef(preferences)
+  current.current = preferences
   const latest = useRef(setNotificationHours)
   latest.current = setNotificationHours
   const [editor] = useState(() =>
     createHoursEditor({
       save: (change) => latest.current(change),
       // After a hot reload the first render's store is the old, destroyed one.
-      saved: (day) => held.current!.preferences.getState().data?.notificationHours?.days[day],
+      saved: (day) => current.current.getState().data?.notificationHours?.days[day],
     })
   )
   useSyncExternalStore(editor.subscribe, editor.getSnapshot, editor.getServerSnapshot)

@@ -17,7 +17,7 @@ import {
 
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { allParts } from '../../../src/client/parts/all.ts'
-import { MISSING_INIT } from '../../../src/client/core/client_stores.ts'
+import { MISSING_INIT } from '../../../src/client/core/part_lookup.ts'
 import { serverViewState } from '../../../src/client/core/inbox_store.ts'
 import {
   NotificationsProvider,

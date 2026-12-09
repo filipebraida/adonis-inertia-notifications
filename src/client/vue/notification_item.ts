@@ -21,6 +21,7 @@ import type { InboxItem } from '../../wire.js'
 import { isImageUrl } from '../../url_rule.js'
 import { isSnoozed, type InboxFilter } from '../core/inbox_reducers.js'
 import { itemHref } from '../core/inbox_store.js'
+import { inertInbox } from '../core/inert/inbox.js'
 import { createBusyTimer } from '../ui/busy_timer.js'
 import * as styles from '../ui/classes.js'
 import type { InboxClasses } from '../ui/classes.js'
@@ -52,7 +53,7 @@ import {
 } from './parts.js'
 import { startsFromServer, useInboxSnapshot, useLabels, useLocale } from './provider.js'
 import { Tooltip } from './tooltip.js'
-import { useSharedState } from './use_notifications.js'
+import { useSharedActions, useSharedState } from './use_notifications.js'
 import { useClient, whileActive } from './use_store.js'
 
 export interface NotificationItemProps {
@@ -170,11 +171,13 @@ export const NotificationItem = defineComponent({
   },
   setup(props, { emit }) {
     const client = useClient()
+    const inbox = client.part('inbox', inertInbox, 'NotificationItem')
+    const actions = useSharedActions(client, inbox)
     // Its own texts, then the provider's, then the global translations.
     const labels = useLabels(() => props.labels, ITEM_LABEL_KEYS)
     const locale = useLocale(() => props.locale)
     // The shared state; on the server and while hydrating, the provider's.
-    const shared = useSharedState(client.stores)
+    const shared = useSharedState(inbox)
     const pending = computed(() => shared.value.pendingActions[props.item.id] ?? null)
     const allowedByServer = computed(() => shared.value.allowedActions)
     const inFlight = computed(() => shared.value.pendingChanges[props.item.id])
@@ -200,7 +203,7 @@ export const NotificationItem = defineComponent({
       button: () => root.value?.querySelector<HTMLElement>('[data-inbox-snooze]') ?? null,
       fallback: () => root.value?.closest<HTMLElement>('[data-inbox-item]') ?? null,
       onState: (state) => (menuState.value = state),
-      onChoose: (until) => void runItemControl(client.shared, 'snooze', props.item, until),
+      onChoose: (until) => void runItemControl(actions, 'snooze', props.item, until),
     })
     menuState.value = menu.state()
     // Snoozing no longer offered closes the times, before the render.
@@ -242,11 +245,11 @@ export const NotificationItem = defineComponent({
       // Without a link, a click that ends a text selection is not an open.
       if (!control && window.getSelection()?.isCollapsed === false) return
       emit('itemClick', event, props.item)
-      client.shared.open(props.item, event)
+      actions.open(props.item, event)
     }
 
     const toggleSnooze = (snooze: 'snooze' | 'unsnooze') => {
-      if (snooze === 'unsnooze') void runItemControl(client.shared, 'unsnooze', props.item.id)
+      if (snooze === 'unsnooze') void runItemControl(actions, 'unsnooze', props.item.id)
       else menu.toggle()
     }
 
@@ -301,7 +304,7 @@ export const NotificationItem = defineComponent({
               'aria-controls': extra.controls,
               'aria-busy': busyControl === attribute ? 'true' : undefined,
               'class': cn(styles.controlClass, classes.control),
-              'onClick': extra.onClick ?? (() => void runItemControl(client.shared, name, item)),
+              'onClick': extra.onClick ?? (() => void runItemControl(actions, name, item)),
             },
             [icon(iconName, styles.controlIconClass)]
           )
@@ -396,7 +399,7 @@ export const NotificationItem = defineComponent({
                 // A middle click opens the link in a new tab, as a ctrl-click
                 // does; both mark the item read (`open` leaves them to the browser).
                 'onAuxclick': (event: MouseEvent) => {
-                  if (event.button === 1) client.shared.open(props.item, event)
+                  if (event.button === 1) actions.open(props.item, event)
                 },
               },
               item.title
@@ -511,7 +514,7 @@ export const NotificationItem = defineComponent({
                   if (event.defaultPrevented) return
                   // Synchronously, within the click: a new tab opened later
                   // would be blocked as a popup.
-                  void client.shared.runItemAction(props.item, index, event)
+                  void actions.runItemAction(props.item, index, event)
                 },
               })
             )

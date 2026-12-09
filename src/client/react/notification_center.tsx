@@ -42,7 +42,8 @@ import {
 import { rovingRows } from '../ui/roving_rows.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses } from '../ui/classes.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertInbox } from '../core/inert/inbox.js'
+import { useClientBindings, useClientPart } from './use_part.js'
 import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
 import {
   ActionErrorBanner,
@@ -211,8 +212,8 @@ export function NotificationCenter({
   renderFooter,
   snooze: snoozeProp,
 }: NotificationCenterProps) {
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
+  const inbox = useClientPart('inbox', 'NotificationCenter', inertInbox)
+  const bindings = useClientBindings()
   const state = useNotifications({ view: viewName })
   const selection = useSelection(viewName)
 
@@ -265,9 +266,9 @@ export function NotificationCenter({
   }, [])
 
   // What the controller's callbacks read: the latest render's values.
-  const latest = useRef({ state, selection, onOpenChange, placement, stores })
+  const latest = useRef({ state, selection, onOpenChange, placement, inbox, bindings })
   useLayoutEffect(() => {
-    latest.current = { state, selection, onOpenChange, placement, stores }
+    latest.current = { state, selection, onOpenChange, placement, inbox, bindings }
   })
 
   // While open, the panel holds arrival toasts and claims failed actions:
@@ -275,7 +276,7 @@ export function NotificationCenter({
   const [session] = useState(() =>
     createCenterSession({
       get inbox() {
-        return latest.current.stores.inbox
+        return latest.current.inbox
       },
       read: () => {
         const current = latest.current
@@ -310,7 +311,7 @@ export function NotificationCenter({
       onEnd: () => void latest.current.state.loadMore(),
       // Arrivals wait behind the "N new" button while the list is scrolled away from its top.
       onScrolledChange: (scrolled) => latest.current.state.holdArrivals(scrolled),
-      onNavigate: (listener) => latest.current.stores.bindings.onPage(() => listener()),
+      onNavigate: (listener) => latest.current.bindings.onPage(() => listener()),
     })
   )
 
@@ -354,11 +355,11 @@ export function NotificationCenter({
     [state.items, state.nextCursor, state.error, state.loading, hasItems, open, controller]
   )
 
-  const itemRef = useSeenTracking(stores.inbox, () => scroller.current, open)
+  const itemRef = useSeenTracking(inbox, () => scroller.current, open)
   // Rows that may hold changes missed while realtime was down are read
   // again once the first of them scrolls into view.
   useTailVerification(
-    stores.inbox.view(viewName),
+    inbox.view(viewName),
     state.verifyFrom,
     state.items,
     group,
@@ -515,7 +516,7 @@ export function NotificationCenter({
             // A modified click is the browser's.
             if (event.defaultPrevented || isModifiedClick(event)) return
             event.preventDefault()
-            stores.bindings.visit(href, {})
+            bindings.visit(href, {})
           }}
         >
           {listLabel(labels, 'viewAll')}

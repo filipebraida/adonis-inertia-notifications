@@ -34,7 +34,8 @@ import { CENTER_LABEL_KEYS, handleListKeydown, keepFocus } from '../ui/notificat
 import { rovingRows } from '../ui/roving_rows.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationListClasses } from '../ui/classes.js'
-import { resolveClientStores, type ClientStores } from '../core/client_stores.js'
+import { inertInbox } from '../core/inert/inbox.js'
+import { useClientBindings, useClientPart } from './use_part.js'
 import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
 import {
   ActionErrorBanner,
@@ -172,15 +173,15 @@ export function NotificationList({
   renderTab,
   snooze: snoozeProp,
 }: NotificationListProps) {
-  const held = useRef<ClientStores | null>(null)
-  const stores = (held.current = resolveClientStores(held.current))
+  const inbox = useClientPart('inbox', 'NotificationList', inertInbox)
+  const bindings = useClientBindings()
   const snapshot = useContext(InboxSnapshotContext)
   const hydrated = useSyncExternalStore(
     subscribeNothing,
     () => true,
     () => false
   )
-  const shared = useSharedState(stores)
+  const shared = useSharedState(inbox)
 
   // The provider's url on the server and while hydrating, then the address bar or the url this list
   // wrote.
@@ -202,7 +203,6 @@ export function NotificationList({
 
   const state = useNotifications({ view: viewName, initial })
   const selection = useSelection(viewName, { initial })
-  const { inbox, bindings } = stores
   const view = inbox.view(viewName)
 
   // Items are memoized: keep these inputs stable.
