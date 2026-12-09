@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 
 import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
 import { counts } from '../../../src/client/parts/counts.ts'
+import { allParts } from '../../../src/client/parts/all.ts'
 import { inbox } from '../../../src/client/parts/inbox.ts'
 import { item } from '../../../src/client/parts/item.ts'
 import { realtime } from '../../../src/client/parts/realtime.ts'
@@ -103,5 +104,34 @@ test.group('inbox part', (group) => {
       bindings.requests.map((r) => `${r.method} ${r.url}`),
       `get ${BASE}`
     )
+  })
+})
+
+test.group('inbox part | destroy', (group) => {
+  group.each.teardown(() => getNotificationsClient()?.destroy())
+
+  /** Whether the promise settled within a few macrotasks. */
+  async function settles(promise: Promise<unknown>) {
+    let done = false
+    void promise.then(
+      () => (done = true),
+      () => (done = true)
+    )
+    await tick(5)
+    return done
+  }
+
+  test('a load waiting for the first page settles on client.destroy()', async ({ assert }) => {
+    const { client } = boot([counts(), item(), inbox()], listBindings())
+    const loading = client.inbox!.view().load()
+    client.destroy()
+    assert.isTrue(await settles(loading))
+  })
+
+  test('a client of every part destroyed mid-load leaves no load pending', async ({ assert }) => {
+    const { client } = boot(allParts({ crossTab: false }), listBindings())
+    const loads = [client.inbox!.view().load(), client.inbox!.view('other').load()]
+    client.destroy()
+    assert.isTrue(await settles(Promise.all(loads)))
   })
 })

@@ -1638,7 +1638,8 @@ export function createInboxList(
 
   // ---- what the item and the lists hook into the counts -------------------
 
-  onReset(() => {
+  /** Forgets whose inbox the lists held: answers in flight land nowhere. */
+  function forget() {
     heardLatest = undefined
     toldLatest = undefined
     heardVisible = undefined
@@ -1653,7 +1654,8 @@ export function createInboxList(
       v.owners.clear()
       v.tombstones.clear()
     }
-  }, 'list')
+  }
+  onReset(forget, 'list')
 
   onAnswer((next, { poll }) => {
     const heardBefore = heardLatest !== undefined || heardVisible !== undefined
@@ -1944,16 +1946,24 @@ export function createInboxList(
       waiting?.done.forEach((resolve) => resolve())
     },
   }
-  onDestroy(() => {
+  /** Ends the loads waiting for a page: none will come for these lists. */
+  function settleWaiting() {
     for (const v of views.values()) {
       const waiting = v.waiting
       v.waiting = null
       waiting?.done.forEach((resolve) => resolve())
     }
-  })
+  }
+  onDestroy(settleWaiting)
   return {
     api,
+    // Runs ahead of the counts' destroy (parts stop in reverse), so it does
+    // here what their reset and destroy would have reached it for.
     destroy() {
+      if (offs.length === 0) return
+      forget()
+      settleWaiting()
+      for (const v of views.values()) v.released = true
       for (const off of offs.splice(0)) off()
     },
   }

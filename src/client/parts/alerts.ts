@@ -17,8 +17,8 @@ import type { NotificationsPart } from '../core/parts.js'
  * sound and system notifications need the `realtime` part.
  * `configure({ alerts })` changes them.
  *
- * Needs `counts` and `item`. With the `push` part (registered before it),
- * system notifications go through the push worker's registration.
+ * Needs `counts` and `item`. With the `push` part, in any order or added
+ * later, system notifications go through the push worker's registration.
  */
 export function alerts(options?: AlertsOptions): NotificationsPart<'alerts'> {
   return {
@@ -29,14 +29,15 @@ export function alerts(options?: AlertsOptions): NotificationsPart<'alerts'> {
       checkAlertsOptions(options)
       const counts = ctx.get('counts')
       const inbox = ctx.get('item').withCounts
-      const push = ctx.has('push') ? ctx.get('push') : null
       // Created when an option first turns on; does nothing without a document.
       let browser: BrowserAlerts | null = null
       const configure = (changes: AlertsOptions) => {
         if (browser) return browser.configure(changes)
         browser = connectBrowserAlerts(inbox, changes, {
-          // Through the push worker's registration when active, so a click goes the way of a push.
-          registration: push?.registration,
+          // Through the push worker's registration when active, so a click goes the way of a
+          // push. Looked up each time: the push part may start after this one.
+          registration: () =>
+            ctx.has('push') ? ctx.get('push').registration() : Promise.resolve(undefined),
           // `push.preview: 'generic'` covers the page's own notification too.
           genericTitle: () => genericTitleOf(counts.lastPage()?.prop?.push),
         })

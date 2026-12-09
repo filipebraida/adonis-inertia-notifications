@@ -3,10 +3,15 @@ import { test } from '@japa/runner'
 import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
 import { alerts } from '../../../src/client/parts/alerts.ts'
 import { counts } from '../../../src/client/parts/counts.ts'
+import type { NotificationsPart } from '../../../src/client/core/parts.ts'
 import { item } from '../../../src/client/parts/item.ts'
+import { push } from '../../../src/client/parts/push.ts'
+import { realtime } from '../../../src/client/parts/realtime.ts'
+import { fakeAdapter } from '../fake_adapter.ts'
+import { FakeLockManager } from '../fake_locks.ts'
 import { fakeBindings } from '../helpers.ts'
-import { counts as countsOf, prop } from '../inbox_setup.ts'
-import { boot, captureWarnings, routedBindings } from './boot.ts'
+import { BASE, ID1, counts as countsOf, item as itemOf, ok, prop, tick } from '../inbox_setup.ts'
+import { CHANNEL, boot, captureWarnings, routedBindings } from './boot.ts'
 
 test.group('alerts part', (group) => {
   group.each.teardown(() => {
@@ -70,5 +75,71 @@ test.group('alerts part', (group) => {
     )
     assert.equal(bindings.listenerCount(), 0)
     assert.isNull(getNotificationsClient())
+  })
+})
+
+test.group('alerts part | the push worker', (group) => {
+  const originalNotification = globalThis.Notification
+  group.each.setup(() => {
+    // A hidden tab holding the alerts lock, with notifications allowed.
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    Object.defineProperty(navigator, 'locks', { value: new FakeLockManager(), configurable: true })
+    globalThis.Notification = class {
+      static permission = 'granted'
+      close() {}
+    } as unknown as typeof Notification
+  })
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+    delete (document as unknown as Record<string, unknown>).visibilityState
+    delete (navigator as unknown as Record<string, unknown>).locks
+    globalThis.Notification = originalNotification
+  })
+
+  /** Boots `parts` (realtime added), and counts the lookups of push's registration. */
+  async function arrival(parts: NotificationsPart[], late: NotificationsPart[] = []) {
+    const bindings = fakeBindings()
+    bindings.respond((req) => {
+      if (req.url === `${BASE}/${ID1}`) return ok({ item: itemOf(ID1) })
+      return { status: 404, headers: {}, data: {} }
+    })
+    const adapter = fakeAdapter()
+    const { client } = boot([...parts, realtime(adapter)], bindings)
+    for (const part of late) client.use(part)
+    const shown: string[] = []
+    let lookups = 0
+    client.push!.registration = async () => {
+      lookups++
+      return {
+        showNotification: async (title: string) => void shown.push(title),
+        getNotifications: async () => [],
+      } as never
+    }
+    bindings.emitPage({ inbox: prop({ channel: CHANNEL }) })
+    await tick()
+    adapter.emit(CHANNEL, { event: 'arrived', id: ID1, counts: countsOf(1, 1, 1) })
+    await tick(5)
+    await tick(5)
+    return { lookups: () => lookups, shown }
+  }
+
+  test('listed before push, alerts still show through its registration', async ({ assert }) => {
+    const { lookups, shown } = await arrival([
+      counts(),
+      item(),
+      alerts({ desktopNotifications: true }),
+      push(),
+    ])
+    assert.equal(lookups(), 1)
+    assert.deepEqual(shown, ['Invoice 42 paid'])
+  })
+
+  test('a push part added later counts too', async ({ assert }) => {
+    const { lookups, shown } = await arrival(
+      [counts(), item(), alerts({ desktopNotifications: true })],
+      [push()]
+    )
+    assert.equal(lookups(), 1)
+    assert.deepEqual(shown, ['Invoice 42 paid'])
   })
 })
