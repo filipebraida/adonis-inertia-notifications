@@ -9,10 +9,20 @@ import { inbox } from '../../../src/client/parts/inbox.ts'
 import { item } from '../../../src/client/parts/item.ts'
 import { realtime } from '../../../src/client/parts/realtime.ts'
 import { toasts } from '../../../src/client/parts/toasts.ts'
+import type { HttpResponseLike } from '../../../src/client/core/inertia.ts'
 import type { InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings } from '../helpers.ts'
-import { BASE, ID1, counts as countsOf, item as itemOf, ok, prop, tick } from '../inbox_setup.ts'
+import {
+  BASE,
+  ID1,
+  ID2,
+  counts as countsOf,
+  item as itemOf,
+  ok,
+  prop,
+  tick,
+} from '../inbox_setup.ts'
 import { CHANNEL, boot, shownToasts } from './boot.ts'
 
 /** A client of `parts` plus realtime, whose arriving item is `over` applied to the fixture. */
@@ -38,6 +48,44 @@ async function arrive(parts: NotificationsPart[], over: Partial<InboxItem> = {})
     await tick()
   }
   return { client, send, shown: () => shownToasts(client) }
+}
+
+/**
+ * Every part, a loaded list, and an arrival whose toast shows. `read` is the
+ * server's answer to marking it read, held until the test releases it.
+ */
+async function arrivalOverList() {
+  const bindings = fakeBindings()
+  let answer: (response: HttpResponseLike) => void = () => {}
+  bindings.respond((req) => {
+    if (req.method === 'get' && req.url === BASE) {
+      return ok({ items: [itemOf(ID2)], nextCursor: null, counts: countsOf(1, 1) })
+    }
+    if (req.method === 'get' && req.url === `${BASE}/${ID1}`) {
+      return ok({ item: itemOf(ID1, { toast: 'info', actions: [] }) })
+    }
+    if (req.method === 'post' && req.url === `${BASE}/${ID1}/read`) {
+      return new Promise<HttpResponseLike>((resolve) => (answer = resolve))
+    }
+    return { status: 404, headers: {}, data: {} }
+  })
+  const adapter = fakeAdapter()
+  const { client } = boot(
+    [toasts(), counts(), item(), inbox(), realtime(adapter), arrivalToasts()],
+    bindings
+  )
+  bindings.emitPage({ inbox: prop({ channel: CHANNEL, counts: countsOf(1, 1) }) })
+  await client.inbox!.view().load()
+  adapter.emit(CHANNEL, { event: 'arrived', id: ID1, counts: countsOf(2, 2, 1) })
+  await tick()
+  await tick()
+  const unread = () => client.counts!.store.getSnapshot().counts.unread
+  const readAt = () =>
+    client
+      .inbox!.view()
+      .store.getSnapshot()
+      .items.find((i) => i.id === ID1)?.readAt
+  return { client, unread, readAt, answer: (response: HttpResponseLike) => answer(response) }
 }
 
 test.group('arrivalToasts part', (group) => {
@@ -102,5 +150,38 @@ test.group('arrivalToasts part', (group) => {
     client.destroy()
     await send()
     assert.deepEqual(shown(), [])
+  })
+
+  // Fails if the toast's read reaches the badge and the list row at different times.
+  test("the toast's action marks the item read on the badge and in the list at once", async ({
+    assert,
+  }) => {
+    const { client, unread, readAt, answer } = await arrivalOverList()
+    assert.deepEqual(shownToasts(client), ['Invoice 42 paid'])
+    assert.equal(unread(), 2)
+    assert.isNull(readAt())
+
+    client.toast!.runAction(ID1, 0)
+    assert.equal(unread(), 1)
+    assert.isString(readAt())
+
+    answer(ok({ change: { action: 'read', ids: [ID1] }, counts: countsOf(1, 1, 2) }))
+    await tick()
+    assert.equal(unread(), 1)
+    assert.isString(readAt())
+  })
+
+  // Fails if a refused read leaves the badge or the row marked read.
+  test('a read the server refuses puts the badge and the row back', async ({ assert }) => {
+    const { client, unread, readAt, answer } = await arrivalOverList()
+    client.toast!.runAction(ID1, 0)
+    assert.equal(unread(), 1)
+    assert.isString(readAt())
+
+    answer({ status: 500, headers: {}, data: {} })
+    await tick()
+    await tick()
+    assert.equal(unread(), 2)
+    assert.isNull(readAt())
   })
 })
