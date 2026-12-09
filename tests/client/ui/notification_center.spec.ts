@@ -18,7 +18,11 @@ import {
   supportsPopover,
 } from '../../../src/client/ui/notification_center.ts'
 import { icons } from '../../../src/client/ui/icons.ts'
-import { setTranslations } from '../../../src/client/ui/translations.ts'
+import {
+  setTranslations,
+  registerDefaults,
+  resetTranslations,
+} from '../../../src/client/ui/translations.ts'
 import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
@@ -272,7 +276,10 @@ const runCleanups = () => {
 }
 
 test.group('notification center: bell label', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.teardown(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
 
   test('names the bell with the capped count of new notifications', ({ assert }) => {
     assert.equal(bellLabel(counts(0)), 'Notifications')
@@ -1299,7 +1306,10 @@ test.group('notification center: controller', (group) => {
 })
 
 test.group('notification center | the empty list', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.teardown(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
 
   // Fails if the Snoozed list says the inbox is empty instead of its own text.
   test('each built-in tab has its own empty text; a configured tab shares the inbox one', ({

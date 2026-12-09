@@ -6,7 +6,11 @@ import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { BUSY_DELAY_MS } from '../../../src/client/ui/busy_timer.ts'
 import { groupItems, type SnoozeOption } from '../../../src/client/ui/inbox_item.ts'
 import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
-import { setTranslations } from '../../../src/client/ui/translations.ts'
+import {
+  setTranslations,
+  registerDefaults,
+  resetTranslations,
+} from '../../../src/client/ui/translations.ts'
 import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import type { ActionData, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
@@ -482,7 +486,8 @@ function itemScenarios(fw: Framework) {
       await view.update({ item: ann, now: NOW, labels: { announcement: 'Aviso' } })
       assert.equal(title().parentElement!.textContent, 'Aviso: Invoice 42 paid')
     } finally {
-      setTranslations(DEFAULT_TRANSLATIONS)
+      resetTranslations()
+      registerDefaults(DEFAULT_TRANSLATIONS)
     }
   })
 

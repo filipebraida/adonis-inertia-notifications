@@ -46,7 +46,7 @@ function lookup(key: string): TranslationValue | undefined {
 
 /**
  * Changes built-in strings for the whole app. Keys left out keep their
- * text. With `replace`, the table resets to the English defaults plus
+ * text. With `replace`, the table resets to the registered English defaults plus
  * `overrides` (for a language switch).
  */
 export function setTranslations(

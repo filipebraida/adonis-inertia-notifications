@@ -10,7 +10,11 @@ import {
   preferencesTable,
   preferencesView,
 } from '../../../src/client/ui/preferences.ts'
-import { setTranslations } from '../../../src/client/ui/translations.ts'
+import {
+  setTranslations,
+  registerDefaults,
+  resetTranslations,
+} from '../../../src/client/ui/translations.ts'
 import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import type { PreferencesResponse } from '../../../src/wire.ts'
 
@@ -64,7 +68,10 @@ const data = (over: Partial<PreferencesResponse> = {}): PreferencesResponse => (
 })
 
 test.group('preferences table', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.teardown(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
 
   // Fails if a column is missing or out of the answer's order.
   test('one column per channel, in order', ({ assert }) => {
@@ -340,7 +347,10 @@ test.group('preferences table', (group) => {
 })
 
 test.group('preferences view', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.teardown(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
 
   const state = (
     status: PreferencesState['status'],
@@ -461,7 +471,10 @@ const digests = (over: Partial<PreferencesResponse> = {}): PreferencesResponse =
 })
 
 test.group('preferences frequency', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.teardown(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
 
   // Fails if an older server (or digests off) gets a frequency column:
   // the table must have no frequency column.

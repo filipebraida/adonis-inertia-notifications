@@ -15,7 +15,11 @@ import {
   toggleDay,
   weekdayName,
 } from '../../../src/client/ui/notification_hours.ts'
-import { setTranslations } from '../../../src/client/ui/translations.ts'
+import {
+  setTranslations,
+  registerDefaults,
+  resetTranslations,
+} from '../../../src/client/ui/translations.ts'
 import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import {
   HOURS_RANGE,
@@ -129,7 +133,10 @@ test.group('notification hours | editing', () => {
 })
 
 test.group('notification hours | view', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.teardown(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
 
   // Fails if the days are not Monday first, not named in the locale, or a
   // day's state, its names or its ranges are wrong.

@@ -20,7 +20,11 @@ import {
   type NotificationLabels,
 } from '../../../src/client/react/index.ts'
 import { bellLabel } from '../../../src/client/ui/notification_center.ts'
-import { setTranslations } from '../../../src/client/ui/translations.ts'
+import {
+  setTranslations,
+  registerDefaults,
+  resetTranslations,
+} from '../../../src/client/ui/translations.ts'
 import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import type { InboxCounts, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
@@ -200,7 +204,8 @@ test.group('NotificationsProvider | labels and locale', (group) => {
     cleanup()
     getNotificationsClient()?.destroy()
     // The global table is the app's: back to the defaults.
-    setTranslations(DEFAULT_TRANSLATIONS)
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
     restore.reverse().forEach((fn) => fn())
   })
 

@@ -14,6 +14,8 @@ import {
 import { allParts } from '../../../src/client/parts/all.ts'
 import { resetTranslations, trans } from '../../../src/client/ui/translations.ts'
 import { fakeBindings } from '../helpers.ts'
+import { ownTextsScenarios } from '../own_texts.ts'
+import { frameworks } from '../parity/driver.ts'
 import { counts as countsOf, prop } from '../inbox_setup.ts'
 
 /**
@@ -127,3 +129,5 @@ test.group('React server render without a client', (group) => {
     }
   })
 })
+
+ownTextsScenarios(frameworks.find((fw) => fw.name === 'react')!)

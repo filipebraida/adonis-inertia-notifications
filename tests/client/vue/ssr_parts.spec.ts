@@ -11,6 +11,8 @@ import {
   useCounts,
 } from '../../../src/client/vue/index.ts'
 import { fakeBindings } from '../helpers.ts'
+import { ownTextsScenarios } from '../own_texts.ts'
+import { frameworks } from '../parity/driver.ts'
 import { counts as countsOf, prop } from '../inbox_setup.ts'
 import { cleanupVue, hydrateVue, renderVueToString } from './harness.ts'
 
@@ -92,3 +94,5 @@ test.group('Vue server render without a client', (group) => {
     }
   })
 })
+
+ownTextsScenarios(frameworks.find((fw) => fw.name === 'vue')!)

@@ -8,7 +8,11 @@ import {
   pushDeviceState,
   pushDeviceView,
 } from '../../../src/client/ui/push_device.ts'
-import { setTranslations } from '../../../src/client/ui/translations.ts'
+import {
+  setTranslations,
+  registerDefaults,
+  resetTranslations,
+} from '../../../src/client/ui/translations.ts'
 import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import type { PushDevice } from '../../../src/wire.ts'
 
@@ -27,7 +31,10 @@ const state = (over: Partial<PushState> = {}): PushState => ({
 const TITLE = 'Push notifications on this device'
 
 test.group('push device control', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.teardown(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
 
   test('hides while push is off in the app, or the browser has no web push', ({ assert }) => {
     assert.isNull(pushDeviceView(state({ available: false })))
@@ -154,7 +161,10 @@ test.group('push device control', (group) => {
 })
 
 test.group('other push devices', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.teardown(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
 
   const phone: PushDevice = {
     id: '1',

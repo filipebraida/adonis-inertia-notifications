@@ -3,7 +3,11 @@ import { test } from '@japa/runner'
 
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import { getNotificationsClient } from '../../src/client/core/init.ts'
-import { setTranslations } from '../../src/client/ui/translations.ts'
+import {
+  setTranslations,
+  registerDefaults,
+  resetTranslations,
+} from '../../src/client/ui/translations.ts'
 import { DEFAULT_TRANSLATIONS } from '../../src/client/ui/translations/all.ts'
 import { TOASTS_HEADER } from '../../src/wire.ts'
 import { fakeBindings, initAll, type AllOptions } from './helpers.ts'
@@ -52,7 +56,8 @@ function offline(bindings: Bindings) {
 test.group('error toasts', (group) => {
   group.each.teardown(() => {
     getNotificationsClient()?.destroy()
-    setTranslations(DEFAULT_TRANSLATIONS)
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
   })
 
   test('off by default: nothing shows and Inertia keeps its dialog', ({ assert }) => {
