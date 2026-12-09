@@ -97,6 +97,9 @@ test.group('React components and the parts they read', (group) => {
     bindings.respond(() => ok(digestTable({ notificationHours: null })))
     initNotifications(bindings, { parts: [counts(), preferences()] })
     await act(async () => bindings.emitPage({ inbox: prop({ preferences: true }) }))
+    // React DOM adds its own document listeners on a document's first render: do that first,
+    // outside the measure.
+    render(<div />).unmount()
     const left = await listenersLeftBy(async () => {
       const view = render(<NotificationPreferences />)
       await act(async () => tick())
