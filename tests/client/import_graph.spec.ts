@@ -257,6 +257,12 @@ test.group('Import graph', () => {
       'parts/arrival_toasts.ts',
       'parts/alerts.ts',
       'parts/realtime.ts',
+      'entries/toasts.ts',
+      'entries/counts.ts',
+      'entries/item.ts',
+      'entries/arrival_toasts.ts',
+      'entries/alerts.ts',
+      'entries/realtime.ts',
     ])
     .run(({ assert }, name) => {
       const start = resolve(ROOT, 'src/client', name)
@@ -266,6 +272,31 @@ test.group('Import graph', () => {
       ]
       assertNoPath(assert, start, texts('all', 'inbox', 'preferences', 'push'), through)
     })
+
+  // A toast-only or bell-only app that imports its entry pays for no list, push or preferences.
+  test('{$self} reaches no list, push or preferences module or texts')
+    .with([
+      'react/entries/toaster.ts',
+      'react/entries/counts.ts',
+      'vue/entries/toaster.ts',
+      'vue/entries/counts.ts',
+    ])
+    .run(({ assert }, name) => {
+      const start = resolve(ROOT, 'src/client', name)
+      assertNoPath(
+        assert,
+        start,
+        (file) =>
+          named('inbox_list', 'inbox_store', 'push_store', 'preferences_store')(file) ||
+          texts('all', 'inbox', 'preferences', 'push')(file)
+      )
+    })
+
+  test('the toasts entry reaches no inbox module', ({ assert }) => {
+    assertNoPath(assert, resolve(ROOT, 'src/client/entries/toasts.ts'), (file) =>
+      relative(CORE, file).startsWith('inbox_')
+    )
+  })
 
   test('only an index imports the union of the texts', ({ assert }) => {
     const union = resolve(TEXTS, 'all.ts')

@@ -12,6 +12,24 @@ export type {
   PartName,
   RuntimeOptions,
 } from './parts.js'
+// The parts, each also on its own entry (`./client/<part>`).
+export { alerts } from '../parts/alerts.js'
+export { allParts } from '../parts/all.js'
+export type { AllPartsOptions } from '../parts/all.js'
+export { announcements } from '../parts/announcements.js'
+export { arrivalToasts } from '../parts/arrival_toasts.js'
+export type { ArrivalToastsOptions } from '../parts/arrival_toasts.js'
+export { counts } from '../parts/counts.js'
+export type { CountsOptions } from '../parts/counts.js'
+export { crossTab } from '../parts/cross_tab.js'
+export { inbox } from '../parts/inbox.js'
+export { item } from '../parts/item.js'
+export { preferences } from '../parts/preferences.js'
+export { push } from '../parts/push.js'
+export { realtime } from '../parts/realtime.js'
+export type { RealtimePartOptions } from '../parts/realtime.js'
+export { toasts } from '../parts/toasts.js'
+export type { ToastsOptions } from '../parts/toasts.js'
 export type { ArrivalToastsOption } from './arrival_toasts.js'
 // Alerts are turned on by `initNotifications({ alerts })`; ask the permission from a click.
 export { requestNotificationPermission } from './browser_alerts.js'
@@ -26,7 +44,12 @@ export type {
 export { createInertiaBindings } from './inertia.js'
 export type { BindingsOptions, InertiaBindings, PageSource, RequestFailure } from './inertia.js'
 export { transmitAdapter } from './realtime.js'
-export type { RealtimeAdapter } from './realtime.js'
+export type {
+  RealtimeAdapter,
+  TransmitLike,
+  TransmitSource,
+  TransmitSubscriptionLike,
+} from './realtime.js'
 export { runAction, runItemAction } from './actions.js'
 // A UI helper, exported here so custom lists reach it from the same entry as the inbox.
 export { createSeenTracker } from '../ui/seen_tracker.js'

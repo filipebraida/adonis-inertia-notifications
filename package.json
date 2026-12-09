@@ -55,13 +55,93 @@
       "types": "./build/src/client/core/index.d.ts",
       "default": "./build/src/client/core/index.js"
     },
+    "./client/toasts": {
+      "types": "./build/src/client/entries/toasts.d.ts",
+      "default": "./build/src/client/entries/toasts.js"
+    },
+    "./client/counts": {
+      "types": "./build/src/client/entries/counts.d.ts",
+      "default": "./build/src/client/entries/counts.js"
+    },
+    "./client/item": {
+      "types": "./build/src/client/entries/item.d.ts",
+      "default": "./build/src/client/entries/item.js"
+    },
+    "./client/realtime": {
+      "types": "./build/src/client/entries/realtime.d.ts",
+      "default": "./build/src/client/entries/realtime.js"
+    },
+    "./client/arrival-toasts": {
+      "types": "./build/src/client/entries/arrival_toasts.d.ts",
+      "default": "./build/src/client/entries/arrival_toasts.js"
+    },
+    "./client/cross-tab": {
+      "types": "./build/src/client/entries/cross_tab.d.ts",
+      "default": "./build/src/client/entries/cross_tab.js"
+    },
+    "./client/announcements": {
+      "types": "./build/src/client/entries/announcements.d.ts",
+      "default": "./build/src/client/entries/announcements.js"
+    },
+    "./client/inbox": {
+      "types": "./build/src/client/entries/inbox.d.ts",
+      "default": "./build/src/client/entries/inbox.js"
+    },
+    "./client/preferences": {
+      "types": "./build/src/client/entries/preferences.d.ts",
+      "default": "./build/src/client/entries/preferences.js"
+    },
+    "./client/push": {
+      "types": "./build/src/client/entries/push.d.ts",
+      "default": "./build/src/client/entries/push.js"
+    },
+    "./client/alerts": {
+      "types": "./build/src/client/entries/alerts.d.ts",
+      "default": "./build/src/client/entries/alerts.js"
+    },
+    "./client/all": {
+      "types": "./build/src/client/entries/all.d.ts",
+      "default": "./build/src/client/entries/all.js"
+    },
     "./react": {
       "types": "./build/src/client/react/index.d.ts",
       "default": "./build/src/client/react/index.js"
     },
+    "./react/toaster": {
+      "types": "./build/src/client/react/entries/toaster.d.ts",
+      "default": "./build/src/client/react/entries/toaster.js"
+    },
+    "./react/counts": {
+      "types": "./build/src/client/react/entries/counts.d.ts",
+      "default": "./build/src/client/react/entries/counts.js"
+    },
+    "./react/inbox": {
+      "types": "./build/src/client/react/entries/inbox.d.ts",
+      "default": "./build/src/client/react/entries/inbox.js"
+    },
+    "./react/preferences": {
+      "types": "./build/src/client/react/entries/preferences.d.ts",
+      "default": "./build/src/client/react/entries/preferences.js"
+    },
     "./vue": {
       "types": "./build/src/client/vue/index.d.ts",
       "default": "./build/src/client/vue/index.js"
+    },
+    "./vue/toaster": {
+      "types": "./build/src/client/vue/entries/toaster.d.ts",
+      "default": "./build/src/client/vue/entries/toaster.js"
+    },
+    "./vue/counts": {
+      "types": "./build/src/client/vue/entries/counts.d.ts",
+      "default": "./build/src/client/vue/entries/counts.js"
+    },
+    "./vue/inbox": {
+      "types": "./build/src/client/vue/entries/inbox.d.ts",
+      "default": "./build/src/client/vue/entries/inbox.js"
+    },
+    "./vue/preferences": {
+      "types": "./build/src/client/vue/entries/preferences.d.ts",
+      "default": "./build/src/client/vue/entries/preferences.js"
     },
     "./theme.css": "./theme.css",
     "./shadcn.css": "./shadcn.css"

@@ -498,6 +498,36 @@ test.group('build output', (group) => {
   })
 
   /**
+   * Tailwind only scans `build/src/client`: a chunk that holds client code
+   * anywhere else, the build root above all, takes its classes out of reach.
+   */
+  test('every client chunk is under build/src/client', async ({ assert }) => {
+    const files = await readdir(OUT_DIR, { recursive: true })
+    const outside: string[] = []
+    for (const name of files.filter((file) => file.endsWith('.js'))) {
+      const file = join(OUT_DIR, name)
+      if (file.startsWith(CLIENT_DIR)) continue
+      if (/^\/\/ src\/client\//m.test(await readFile(file, 'utf8'))) outside.push(name)
+    }
+    assert.deepEqual(outside, [])
+    // And the scan itself sees client code at all.
+    const client = await readdir(CLIENT_DIR, { recursive: true })
+    assert.isNotEmpty(client.filter((name) => /^[^/\\]+-[\w-]+\.js$/.test(name)))
+  })
+
+  test('every exported module is in the build', async ({ assert }) => {
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    const missing: string[] = []
+    for (const [subpath, target] of Object.entries<string | Record<string, string>>(pkg.exports)) {
+      const file = typeof target === 'string' ? target : target.default
+      if (!file.startsWith('./build/')) continue
+      const path = join(OUT_DIR, file.slice('./build/'.length))
+      if (!(await readFile(path, 'utf8').catch(() => null))) missing.push(`${subpath}: ${file}`)
+    }
+    assert.deepEqual(missing, [])
+  })
+
+  /**
    * Declarations are emitted by tsc from the sources; a `.ts` specifier
    * there fails to resolve in consumer projects. Emitted here, as
    * `pnpm compile` does, so the check never depends on an earlier build.
@@ -527,6 +557,16 @@ test.group('build output', (group) => {
       declarations.map((name) => relative(root, join(root, name)).replaceAll('\\', '/')),
       ['core/index.d.ts', 'react/index.d.ts', 'vue/index.d.ts']
     )
+    // Every `types` of the exports map is emitted.
+    const pkg = JSON.parse(await readFile(new URL('package.json', BASE_URL), 'utf8'))
+    const missing: string[] = []
+    for (const [subpath, target] of Object.entries<string | Record<string, string>>(pkg.exports)) {
+      if (typeof target === 'string' || !target.types) continue
+      const path = join(dts, target.types.slice('./build/'.length))
+      if (!(await readFile(path, 'utf8').catch(() => null)))
+        missing.push(`${subpath}: ${target.types}`)
+    }
+    assert.deepEqual(missing, [])
     for (const name of declarations) {
       const source = await readFile(join(root, name), 'utf8')
       assert.notMatch(source, /from\s+['"]\.[^'"]*\.ts['"]/, name)

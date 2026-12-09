@@ -1,12 +1,3 @@
-import { http, router } from '@inertiajs/react'
-
-import {
-  createInertiaBindings,
-  initNotifications as initCore,
-  type InitOptions,
-  type NotificationsClient,
-} from '../core/index.js'
-
 export {
   DEFAULT_TRANSLATIONS,
   actorsText,
@@ -29,6 +20,21 @@ export {
   stackedActors,
   trans,
   transmitAdapter,
+} from '../core/index.js'
+// The parts, each also on its own entry (`./client/<part>`).
+export {
+  alerts,
+  allParts,
+  announcements,
+  arrivalToasts,
+  counts,
+  crossTab,
+  inbox,
+  item,
+  preferences,
+  push,
+  realtime,
+  toasts,
 } from '../core/index.js'
 export type {
   AlertsOptions,
@@ -103,6 +109,7 @@ export type {
   UseNotificationsOptions,
 } from './use_notifications.js'
 export { useCounts } from './use_counts.js'
+export type { UseCounts } from './use_counts.js'
 export { useToasts } from './use_toasts.js'
 export type { ToastActions } from './use_toasts.js'
 export { Toaster } from './toaster.js'
@@ -234,14 +241,7 @@ export type { TranslationOverrides } from '../core/index.js'
 export type { ArrivalToastsOption } from '../core/index.js'
 export type { ToastPosition } from '../../wire.js'
 
-/**
- * Starts the notifications client on Inertia's own router and http client
- * (re-exported by @inertiajs/react, so the app needs no extra package).
- * Call it before `createInertiaApp`, or the first page's props are missed.
- */
-export function initNotifications(opts: InitOptions): NotificationsClient {
-  return initCore(createInertiaBindings(router, http), opts)
-}
+export { initNotifications } from './init.js'
 
 export { runActiveAction as runAction, toast } from '../core/facade.js'
 export type { ToastFunction } from '../core/facade.js'
