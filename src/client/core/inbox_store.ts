@@ -360,9 +360,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   // Kept sorted by `order`; equal orders run in the order they were added.
-  const receiveStages: Array<{ stage: ReceiveStage; order: number }> = []
-  function addReceiveStage(stage: ReceiveStage, order: number): () => void {
-    const entry = { stage, order }
+  const receiveStages: Array<{ stage: ReceiveStage<unknown>; order: number }> = []
+  function addReceiveStage<C>(stage: ReceiveStage<C>, order: number): () => void {
+    const entry = { stage: stage as ReceiveStage<unknown>, order }
     const at = receiveStages.findIndex((e) => e.order > order)
     receiveStages.splice(at === -1 ? receiveStages.length : at, 0, entry)
     return () => {
@@ -3214,8 +3214,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // The end of an announcement is watched on the same occasions as the wake.
   onRearm(armExpiry)
 
-  // What the lists held when the message came, before the item side took it.
-  let receivedKnown = new Map<string, InboxItem>()
   addReceiveStage(
     {
       // A relay from another tab or a realtime message: fewer visible rows
@@ -3224,15 +3222,42 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         lowerVisible(msg.counts.visible)
         return msg
       },
-      prepare() {
-        receivedKnown = collectKnown()
-      },
-      apply(msg) {
-        const known = receivedKnown
+      // What the lists held when the message came, before the item side took it.
+      prepare: () => collectKnown(),
+      apply(msg, _received, known) {
         const work: Array<Promise<void>> = []
         for (const v of liveViews()) {
           if (v.buffered !== null) hold(v, { msg, known })
           else work.push(applyToView(v, { msg, known }))
+        }
+        return work
+      },
+      // Once the item side announced it: what the message says arrived.
+      settle(msg, received, known) {
+        const work: Array<Promise<void>> = []
+        // An unsnooze or unarchive made outside this store names a row no list holds.
+        // The rise of `visible` says it is back; the lists read with fewer rows reload
+        // once, as without realtime (`hear`).
+        const visible = received.counts.visible
+        if (
+          realtimeLive &&
+          msg.event === 'changed' &&
+          (msg.change.action === 'unsnooze' || msg.change.action === 'unarchive') &&
+          msg.change.ids.some((id) => !known.has(id)) &&
+          typeof visible === 'number' &&
+          (heardVisible === undefined || visible > heardVisible) &&
+          liveViews().some((v) => vget(v).loaded && behind(v, undefined, visible))
+        ) {
+          heardVisible = visible
+          work.push(...settleArrivals())
+        }
+        // Its counts may name an announcement nothing told (their broadcast
+        // off): the lists reload for it, as for an answer's (`hear`).
+        if (realtimeLive && untold(received.counts.latest)) {
+          if (newerMark(received.counts.latest, heardLatest ?? null)) {
+            heardLatest = received.counts.latest
+          }
+          work.push(...settleArrivals())
         }
         return work
       },
@@ -3287,35 +3312,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         if (msg.event === 'arrived' && (toldLatest === undefined || msg.id > toldLatest)) {
           toldLatest = msg.id
         }
-      },
-      apply(msg, received) {
-        const known = receivedKnown
-        const work: Array<Promise<void>> = []
-        // An unsnooze or unarchive made outside this store names a row no list holds.
-        // The rise of `visible` says it is back; the lists read with fewer rows reload
-        // once, as without realtime (`hear`).
-        const visible = received.counts.visible
-        if (
-          realtimeLive &&
-          msg.event === 'changed' &&
-          (msg.change.action === 'unsnooze' || msg.change.action === 'unarchive') &&
-          msg.change.ids.some((id) => !known.has(id)) &&
-          typeof visible === 'number' &&
-          (heardVisible === undefined || visible > heardVisible) &&
-          liveViews().some((v) => vget(v).loaded && behind(v, undefined, visible))
-        ) {
-          heardVisible = visible
-          work.push(...settleArrivals())
-        }
-        // Its counts may name an announcement nothing told (their broadcast
-        // off): the lists reload for it, as for an answer's (`hear`).
-        if (realtimeLive && untold(received.counts.latest)) {
-          if (newerMark(received.counts.latest, heardLatest ?? null)) {
-            heardLatest = received.counts.latest
-          }
-          work.push(...settleArrivals())
-        }
-        return work
       },
     },
     30
@@ -3735,9 +3731,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         woke = true
         if (wakeStreak > 0) wakeStreak = 0
       }
-      for (const stage of stages) stage.prepare?.(msg)
+      // Per message: a listener a prepare calls may hand the store another one.
+      const prepared = stages.map((stage) => stage.prepare?.(msg))
       const work: Array<Promise<void>> = []
-      for (const stage of stages) if (stage.apply) work.push(...stage.apply(msg, received))
+      stages.forEach((stage, i) => {
+        if (stage.apply) work.push(...stage.apply(msg, received, prepared[i]))
+      })
+      stages.forEach((stage, i) => {
+        if (stage.settle) work.push(...stage.settle(msg, received, prepared[i]))
+      })
       rearm()
       await Promise.all(work)
       if (destroyed) return

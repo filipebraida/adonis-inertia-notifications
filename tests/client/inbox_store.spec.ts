@@ -8,6 +8,7 @@ import {
   fetchInboxItem,
   inboxStats,
   onInboxReset,
+  onInboxSnooze,
   serverViewState,
   setInboxRealtime,
   type InboxState,
@@ -2135,7 +2136,7 @@ test.group('Inbox store | a first page load: hydrated rows and the shared prop',
 })
 
 test.group('Inbox store | reset', () => {
-  test('reset runs the list, then the item, then the counts, then public listeners', async ({
+  test("reset clears the item cache and the counts' clock before public listeners run", async ({
     assert,
   }) => {
     // Counts stamped an hour ahead: until a reset, the server clock runs ahead of ours.
@@ -2168,5 +2169,43 @@ test.group('Inbox store | reset', () => {
     // The rows on screen are wiped by `hydrate` after the reset, not by it.
     assert.equal(seen[0].rows, 3)
     assert.deepEqual(d.api.view().store.getSnapshot().items, [])
+  })
+
+  test('a message keeps what the lists knew when it came, through a nested receive', async ({
+    assert,
+  }) => {
+    const d = await loaded({ [`get ${BASE}?filter=snoozed`]: list([], counts(3, 3)) })
+    const snoozed = d.api.view('snoozed')
+    await snoozed.load({ filter: 'snoozed' })
+    const until = new Date(Date.now() + 3_600_000).toISOString()
+    let nested = false
+    // A snooze listener that hands the store two more messages at once: the
+    // first takes ID2 out of every list before the second arrives.
+    onInboxSnooze(d.api, () => {
+      if (nested) return
+      nested = true
+      void d.api.receive({
+        event: 'changed',
+        change: { action: 'archive', ids: [ID2] },
+        counts: counts(2, 2, 11),
+      })
+      void d.api.receive({
+        event: 'changed',
+        change: { action: 'read', ids: [ID3] },
+        counts: counts(1, 2, 12),
+      })
+    })
+    await d.api.receive({
+      event: 'changed',
+      change: { action: 'snooze', ids: [ID2], until },
+      counts: counts(2, 2, 10),
+    })
+    await tick()
+    const ids = snoozed.store.getSnapshot().items.map((i) => i.id)
+    // Its snooze arms a wake timer an hour out.
+    d.api.destroy()
+    assert.isTrue(nested)
+    // The snooze moved ID2 from the copy the lists held when it came.
+    assert.deepEqual(ids, [ID2])
   })
 })

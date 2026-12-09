@@ -427,12 +427,15 @@ export type ResetPhase = 'list' | 'items' | 'public'
 
 /**
  * A part's share of `receive()`. Every stage's `filter` runs first (a `null` drops the
- * message), then every `prepare`, then every `apply`, each in stage order.
+ * message), then every `prepare`, then every `apply`, then every `settle`, each in
+ * stage order. What `prepare` returns comes back to that stage's `apply` and `settle`
+ * for the same message only.
  */
-export interface ReceiveStage {
+export interface ReceiveStage<C = void> {
   filter?(msg: RealtimeMessage): RealtimeMessage | null
-  prepare?(msg: RealtimeMessage): void
-  apply?(msg: RealtimeMessage, received: RealtimeMessage): Array<Promise<void>>
+  prepare?(msg: RealtimeMessage): C
+  apply?(msg: RealtimeMessage, received: RealtimeMessage, prepared: C): Array<Promise<void>>
+  settle?(msg: RealtimeMessage, received: RealtimeMessage, prepared: C): Array<Promise<void>>
 }
 
 /** What `hydrate()` worked out, for the hooks of the other parts. */
