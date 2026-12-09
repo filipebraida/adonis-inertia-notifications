@@ -40,10 +40,8 @@
 - Smaller entries for the components: `./react/toaster`, `./react/counts`,
   `./react/inbox` and `./react/preferences`, and the same under `./vue/`.
   `./react`, `./vue` and `./client` still export everything.
-- A toast-only app downloads about 20 KB gzipped (React 19.7 KB, Vue
-  20.9 KB), and a first screen with toasts, a bell, realtime and arrival
-  toasts about 37 KB (React 36.1 KB, Vue 37.2 KB). `npm run size` checks
-  both, and CI fails above 25 KB and 40 KB.
+- An app that shows only toasts no longer downloads the inbox, the
+  preferences or push: each part is imported on its own.
 
 ## 0.5.0
 

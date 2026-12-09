@@ -102,7 +102,9 @@ peers left out and the Transmit client counted in:
 | Toasts only | 19.7 KB | 20.9 KB |
 | Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 36.1 KB | 37.2 KB |
 
-How these are measured, and how to measure them yourself, is in
+The peers include `tailwind-merge`: an app that does not ship it already
+adds it on top. How these are measured, and how to measure them yourself,
+is in
 [Bundle sizes](./migration.md#bundle-sizes).
 
 ## Modular apps: where migrations go
