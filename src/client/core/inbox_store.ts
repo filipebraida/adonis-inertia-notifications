@@ -25,7 +25,6 @@ import {
   isSnoozed,
   replaceItem,
   restoreItem,
-  staysAfter,
   staysInView,
   transitionItem,
   isAppliedAction,
@@ -58,29 +57,20 @@ import {
   type InboxSharedState,
 } from './inbox_counts.js'
 import {
-  MAX_CACHED,
-  MAX_MUTES,
-  MAX_REPLACED,
   REREAD_MAX,
   act,
+  aliasItems,
   appliedTo,
+  createInboxItems,
   failedIds,
   isItem,
   isNotFound,
-  isStateAction,
   itemHref,
   linkTo,
-  internals as itemInternals,
-  listed as listedLookups,
   pendingSetters,
-  probes,
   snoozeTime,
-  type AnnouncementEnd,
-  type GroupMute,
   type ListParticipant,
   type OpenClick,
-  type Pending,
-  type Step,
   type Truth,
 } from './inbox_items.js'
 import {
@@ -255,7 +245,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     emit,
     ownWrite,
     rearm,
-    retireFailure,
     onReset,
     onHydrate,
     onAnswer,
@@ -273,18 +262,39 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     writesInFlight,
   } = countsPart.internal
   const { serverNow } = countsPart.api
+  const itemsPart = createInboxItems(countsPart, http, options)
+  const {
+    fetchItem,
+    fetchToPlace,
+    startPageRead,
+    endPageRead,
+    muteSeq,
+    withMutes,
+    deleting,
+    notifyEnded,
+    unannounce,
+    announcing,
+    cacheItem,
+    ledger,
+  } = itemsPart.internal
+  const {
+    itemCache,
+    notFound,
+    replaced,
+    tracked,
+    groupMutes,
+    nextMuteSeq,
+    notifySnoozed,
+    recordMute,
+    prune,
+    logStep,
+    forget,
+    supersede,
+    freshChange,
+    dropEverywhere,
+    dropAnnouncement,
+  } = ledger
   const arrivalListeners = new Set<(item: InboxItem) => void>()
-  const replaceListeners = new Set<(moved: { id: string; replaces: string }) => void>()
-  const snoozeListeners = new Set<(ids: string[]) => void>()
-  // Announcements gone from this person's center (withdrawn, out of their
-  // audience, ended): the browser alerts close theirs.
-  const endListeners = new Set<(ended: AnnouncementEnd) => void>()
-  function notifyEnded(ended: AnnouncementEnd) {
-    for (const fn of [...endListeners]) callListener(fn, ended)
-  }
-  const notifySnoozed = (ids: string[]) => {
-    for (const fn of [...snoozeListeners]) callListener(fn, ids)
-  }
   const views = new Map<string, ViewCtl>()
 
   const defer = options.defer ?? ((fn: () => void) => void setTimeout(fn, 0))
@@ -319,70 +329,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // loaded yet. Not state: nothing renders it.
   let latestIds: string[] = []
 
-  // One fetch per item, shared by every view and arrival listener. A change to the
-  // item drops its entry.
-  const itemCache = new Map<string, Promise<InboxItem | null>>()
-  // Ids whose last fetch answered 404: the server no longer has them.
-  // Bounded like the cache, and cleared with the inbox.
-  const notFound = new Set<string>()
-
-  // Announcements whose item is still being fetched, by id: a delete or retract
-  // meanwhile cancels them.
-  const announcing = new Map<string, Set<{ cancelled: boolean }>>()
-
-  // Old ids of rows that moved to the top under a new id (an arrival with
-  // `replaces`), oldest first. Such an id is gone for good, but nothing failed: an
-  // action on it ends quietly (see `optimistic`). Bounded, and cleared with the
-  // inbox.
-  const replaced = new Set<string>()
-
-  // The counts stamp (`counts.at`) of the last change received for each id. A
-  // realtime message and its cross-tab copy may land out of order, so a change older
-  // than the last one applied to an id is skipped. Bounded, and cleared with the
-  // inbox.
-  const changedAt = new Map<string, number>()
-
-  // The items something is going on with, by id (see `Pending`): the one place that
-  // reconciles a fetched copy with what happened locally. A placing fetch asks again
-  // when a newer event made it the older one; the copy it places gets every step
-  // since the first own action still unanswered when it started; a failed action
-  // whose step a placed copy took is fetched again. An entry lasts only while a
-  // fetch is in flight or an own action waits.
-  const tracked = new Map<string, Pending>()
-
-  // Muting changes a group, not ids, so the record by id cannot hold it: each mute
-  // the lists took, own or from elsewhere, is recorded by group until it can no
-  // longer matter. A fetch notes `muteSeq` when it starts. A copy it brings of an
-  // item of a recorded group takes the recorded state if the mute was still open, or
-  // closed after the fetch started (the server may have read the item before it). A
-  // copy read after that is the server's word.
-  let muteSeq = 0
-  const groupMutes = new Map<string, GroupMute>()
-  // When each item fetch started, for the mutes recorded around it.
-  const fetchStarts = new WeakMap<Promise<InboxItem | null>, number>()
-
-  function recordMute(group: string, muted: boolean, open: boolean): GroupMute {
-    const entry: GroupMute = { muted, open, closedAt: open ? Infinity : ++muteSeq }
-    if (open) muteSeq++
-    groupMutes.delete(group)
-    groupMutes.set(group, entry)
-    if (groupMutes.size > MAX_MUTES) groupMutes.delete(groupMutes.keys().next().value!)
-    return entry
-  }
-
-  /** A copy fetched from `start` on, with the mutes recorded around its read. */
-  function withMute(item: InboxItem, start: number): InboxItem {
-    if (item.group === null) return item
-    const entry = groupMutes.get(item.group)
-    if (!entry || (!entry.open && start >= entry.closedAt) || item.muted === entry.muted) {
-      return item
-    }
-    return { ...item, muted: entry.muted }
-  }
-
-  const withMutes = (items: InboxItem[], start: number) =>
-    groupMutes.size === 0 ? items : items.map((item) => withMute(item, start))
-
   const vget = (v: ViewCtl) => v.core.get()
   const vpatch = (v: ViewCtl, next: Partial<InboxViewState>) => v.core.set({ ...vget(v), ...next })
   const scopeOf = (v: ViewCtl): Scope => {
@@ -413,287 +359,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     return known
   }
 
-  function fetchItem(id: string): Promise<InboxItem | null> {
-    let entry = itemCache.get(id)
-    if (!entry) {
-      const startEpoch = epoch()
-      const fetched: Promise<InboxItem | null> = http.item(id).then(
-        (res) => {
-          notFound.delete(id)
-          if (epoch() !== startEpoch || destroyed()) return null
-          const copy = normalizeItem(res.item)
-          // The server follows an old id to the row's new one (`GET /:id`): the row
-          // moved to the top and its arrival was missed or is on its way.
-          if (copy.id !== id) movedTo(id, copy, fetchStarts.get(fetched) ?? muteSeq)
-          return copy
-        },
-        (error) => {
-          // Gone or unreachable: the next reader may ask again.
-          if (itemCache.get(id) === fetched) itemCache.delete(id)
-          if (typeof error === 'object' && error !== null && isNotFound(error)) {
-            notFound.delete(id)
-            notFound.add(id)
-            if (notFound.size > MAX_CACHED) notFound.delete(notFound.values().next().value!)
-            // A plain item GET (never an action, whose 404 may only mean the action
-            // is off): the item is gone.
-            if (epoch() === startEpoch && !destroyed()) dropEverywhere(id)
-          }
-          return null
-        }
-      )
-      entry = fetched
-      fetchStarts.set(fetched, muteSeq)
-      itemCache.set(id, entry)
-      if (itemCache.size > MAX_CACHED) itemCache.delete(itemCache.keys().next().value!)
-    }
-    return entry
-  }
-
-  /**
-   * A fetch by `old` brought the row under a new id: `old` is retired, and the copy
-   * takes its place in every view in one change.
-   */
-  function movedTo(old: string, copy: InboxItem, start: number) {
-    retire(old)
-    for (const fn of [...replaceListeners]) callListener(fn, { id: copy.id, replaces: old })
-    lists.place(withMute(copy, start), old)
-  }
-
-  /** An item the server no longer has: out of every view, and kept out. */
-  function dropEverywhere(id: string) {
-    unannounce([id])
-    lists.drop(id, { tombstone: true })
-  }
-
-  /**
-   * Drops an item's entry once nothing is going on with it, or else the steps
-   * nothing can replay anymore.
-   */
-  function prune(id: string) {
-    const entry = tracked.get(id)
-    if (!entry) return
-    if (entry.froms.length === 0 && !entry.steps.some((s) => s.open)) {
-      tracked.delete(id)
-      return
-    }
-    const firstOpen = entry.steps.findIndex((s) => s.open)
-    let limit = firstOpen === -1 ? entry.steps.length : firstOpen
-    for (const from of entry.froms) limit = Math.min(limit, from - entry.dropped)
-    if (limit > 0) {
-      entry.steps.splice(0, limit)
-      entry.dropped += limit
-    }
-  }
-
-  const newPending = (): Pending => ({ froms: [], gen: 0, steps: [], dropped: 0 })
-
-  /**
-   * List pages in flight, each with the first step it replays for every item
-   * something is going on with. The server may read a page before it stores an own
-   * action sent meanwhile, so the page's copies take those steps again.
-   */
-  const pageReads = new Set<Map<string, number>>()
-
-  function startPageRead(): Map<string, number> {
-    const read = new Map<string, number>()
-    for (const [id, entry] of tracked) {
-      const firstOpen = entry.steps.findIndex((s) => s.open)
-      if (firstOpen === -1) continue
-      const from = entry.dropped + firstOpen
-      read.set(id, from)
-      entry.froms.push(from)
-    }
-    pageReads.add(read)
-    return read
-  }
-
-  /**
-   * The page's items with the steps they may lack. A copy that a step takes out of
-   * the list (archived by an own action the server had not stored yet) is left out;
-   * if the action fails, the item is fetched again.
-   */
-  function endPageRead(
-    read: Map<string, number>,
-    items: InboxItem[] | null,
-    filter: InboxFilter
-  ): InboxItem[] {
-    pageReads.delete(read)
-    const byId = new Map<string, Step[]>()
-    for (const [id, from] of read) {
-      const entry = tracked.get(id)
-      if (!entry) continue
-      byId.set(id, entry.steps.slice(from - entry.dropped))
-      entry.froms.splice(entry.froms.indexOf(from), 1)
-      prune(id)
-    }
-    const out: InboxItem[] = []
-    for (const item of items ?? []) {
-      const steps = byId.get(item.id)
-      if (!steps) {
-        out.push(item)
-        continue
-      }
-      const copy = replaySteps(item, steps)
-      if (copy === item || staysAfter(item, copy, filter)) out.push(copy)
-    }
-    return out
-  }
-
-  /** A copy read from the server with local steps it may not have had applied on top. */
-  function replaySteps(copy: InboxItem, steps: Step[]): InboxItem {
-    let item = copy
-    for (const step of steps) {
-      if (step.cancelled) continue
-      // Should the action fail, this copy showed (or hid) something false.
-      if (step.open) step.shown = true
-      if (step.action === 'delete') continue
-      // A copy the server already completed carries the stored result: the local
-      // guess must not replace it.
-      const result = step.action === 'complete' && item.result !== null ? undefined : step.result
-      item = transitionItem(item, step.action, step.now, result, step.until)
-    }
-    return item
-  }
-
-  /** Forgets the cached copy of these items: they changed. */
-  function forget(ids: Iterable<string>) {
-    for (const id of ids) itemCache.delete(id)
-  }
-
-  /**
-   * These items must be fetched again (an arrival, an edit, a failed action): a
-   * fetch in flight is the older one and asks again when it lands.
-   */
-  function supersede(ids: Iterable<string>) {
-    for (const id of ids) {
-      itemCache.delete(id)
-      const entry = tracked.get(id)
-      if (entry) entry.gen++
-    }
-  }
-
-  /** These items are gone (delete, retract): nothing announces them anymore. */
-  function unannounce(ids: Iterable<string>) {
-    for (const id of ids) {
-      for (const token of announcing.get(id) ?? []) token.cancelled = true
-      announcing.delete(id)
-    }
-  }
-
-  /**
-   * A row moved to the top under a new id (`arrived.replaces`): its old id is gone,
-   * as a retracted item's is. Its cached copy, announcement, record of steps and
-   * item-action lock end; the new id is fetched fresh. The views drop the row in
-   * `arrivedInView`.
-   */
-  function retire(id: string) {
-    replaced.delete(id)
-    replaced.add(id)
-    if (replaced.size > MAX_REPLACED) replaced.delete(replaced.values().next().value!)
-    forget([id])
-    unannounce([id])
-    tracked.delete(id)
-    const running = get().pendingActions
-    if (id in running) {
-      const rest = { ...running }
-      delete rest[id]
-      patch({ pendingActions: rest })
-    }
-    // A 404 that reached this tab before the arrival saying why: the action asked
-    // for a row that had already moved to the top. Only a 404 whose items are all
-    // replaced is that (a disabled action answers 404 too, and stays an error). The
-    // user's intent is not applied to the new id; the item visibly comes back on top
-    // as new.
-    const failed = get().actionError
-    if (failed !== null && isNotFound(failed)) {
-      const of = failedIds.get(failed)
-      if (of !== undefined && of.length > 0 && of.every((i) => replaced.has(i))) {
-        retireFailure(failed)
-        patch({ actionError: null })
-      }
-    }
-  }
-
-  /**
-   * Notes a change the lists just took, for the copies fetched around it. An own
-   * action (`open`) is kept until its answer; a change from elsewhere only matters
-   * to items something is going on with.
-   */
-  function logStep(
-    ids: Iterable<string>,
-    step: Pick<Step, 'action' | 'now' | 'result' | 'until'>,
-    open: boolean
-  ): Map<string, Step> {
-    const logged = new Map<string, Step>()
-    for (const id of ids) {
-      itemCache.delete(id)
-      let entry = tracked.get(id)
-      if (!entry) {
-        if (!open) continue
-        tracked.set(id, (entry = newPending()))
-      }
-      const own: Step = { ...step, open, cancelled: false, shown: false }
-      entry.steps.push(own)
-      logged.set(id, own)
-      for (const read of pageReads) {
-        if (read.has(id)) continue
-        const from = entry.dropped + entry.steps.length - 1
-        read.set(id, from)
-        entry.froms.push(from)
-      }
-    }
-    return logged
-  }
-
   /**
    * Whether a view must not (re)list an item: deleted, or being deleted from here.
    * The latter is noted on the delete: if it fails, the item is fetched again.
    */
   function gone(v: ViewCtl, id: string) {
     return v.tombstones.has(id) || deleting(id)
-  }
-
-  /** Whether an own delete of the item waits for its answer (noted on it, see `gone`). */
-  function deleting(id: string) {
-    const leaving = tracked.get(id)?.steps.find((s) => s.open && s.action === 'delete')
-    if (leaving) leaving.shown = true
-    return leaving !== undefined
-  }
-
-  /**
-   * Fetches an item to place it: the server's latest copy (a newer event during the
-   * fetch makes it ask again) with the local steps the server may have missed
-   * applied on top. `null` when the fetch failed.
-   */
-  async function fetchToPlace(id: string): Promise<InboxItem | null> {
-    let entry = tracked.get(id)
-    if (!entry) tracked.set(id, (entry = newPending()))
-    // Steps are absolute and idempotent: everything from the first unanswered own
-    // action on is replayed, and whatever comes while the fetch is out.
-    const firstOpen = entry.steps.findIndex((s) => s.open)
-    const from = entry.dropped + (firstOpen === -1 ? entry.steps.length : firstOpen)
-    entry.froms.push(from)
-    const startEpoch = epoch()
-    let item: InboxItem | null
-    let replay: Step[]
-    let start = muteSeq
-    try {
-      for (;;) {
-        const gen = entry.gen
-        const fetching = fetchItem(id)
-        start = fetchStarts.get(fetching) ?? start
-        item = await fetching
-        if (entry.gen === gen || epoch() !== startEpoch) break
-      }
-    } finally {
-      // Taken before this fetch lets go of its steps, which may drop them.
-      replay = entry.steps.slice(from - entry.dropped)
-      entry.froms.splice(entry.froms.indexOf(from), 1)
-      if (tracked.get(id) === entry) prune(id)
-    }
-    // A copy under another id (the row moved) was placed by `movedTo`.
-    if (!item || destroyed() || item.id !== id) return null
-    return replaySteps(withMute(item, start), replay)
   }
 
   // ---- buffering --------------------------------------------------------
@@ -762,7 +433,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       })
     }
     const read = startPageRead()
-    const muteStart = muteSeq
+    const muteStart = muteSeq()
     try {
       const res = await http.list({
         filter: scope.filter === 'all' ? undefined : scope.filter,
@@ -969,7 +640,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const owner = openBuffer(v, false)
     vpatch(v, { loading: true, error: null, moreFailed: false })
     const read = startPageRead()
-    const muteStart = muteSeq
+    const muteStart = muteSeq()
     try {
       const res = await http.list({
         filter: s.filter === 'all' ? undefined : s.filter,
@@ -1046,7 +717,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const perPage = Math.min(count, v.verifyChunk)
     const owner = openBuffer(v, false)
     const read = startPageRead()
-    const muteStart = muteSeq
+    const muteStart = muteSeq()
     let again = false
     try {
       const res = await http.list({
@@ -1362,18 +1033,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   const isAnnouncement = (item: InboxItem) => item.announcement === true
 
-  /**
-   * Takes an announcement out of every list (withdrawn, gone for this person, or
-   * ended), without a tombstone: an edit may bring it back and its fetch must be
-   * able to place it. Returns whether any list had it.
-   */
-  function dropAnnouncement(id: string): boolean {
-    unannounce([id])
-    notifyEnded({ ids: [id] })
-    itemCache.delete(id)
-    return lists.drop(id, { tombstone: false })
-  }
-
   /** Starts the wait of the announcement messages, unless one runs. */
   function awaitAnnouncements(): Promise<void> {
     if (announcementWait !== null) return announcementWait.promise
@@ -1497,9 +1156,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         return null
       }
     )
-    fetchStarts.set(fetched, muteSeq)
-    itemCache.set(id, fetched)
-    if (itemCache.size > MAX_CACHED) itemCache.delete(itemCache.keys().next().value!)
+    cacheItem(id, fetched)
     let res: ItemResponse
     try {
       res = await response
@@ -2055,7 +1712,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const settle = () => {
       if (entry.open) {
         entry.open = false
-        entry.closedAt = ++muteSeq
+        entry.closedAt = nextMuteSeq()
       }
     }
     lists.mute(group, muted)
@@ -2104,25 +1761,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     } catch {
       return false
     }
-  }
-
-  /**
-   * The message with the ids whose last change received is newer left out (see
-   * `changedAt`), and the stamp noted for the rest; `null` when none is left. Only
-   * by-id changes with a stamp are filtered.
-   */
-  function freshChange(msg: RealtimeMessage): RealtimeMessage | null {
-    if (msg.event !== 'changed' || msg.change.ids.length === 0) return msg
-    const at = msg.counts.at
-    if (typeof at !== 'number') return msg
-    const ids = msg.change.ids.filter((id) => (changedAt.get(id) ?? -Infinity) <= at)
-    for (const id of ids) {
-      changedAt.delete(id)
-      changedAt.set(id, at)
-    }
-    while (changedAt.size > MAX_REPLACED) changedAt.delete(changedAt.keys().next().value!)
-    if (ids.length === msg.change.ids.length) return msg
-    return ids.length === 0 ? null : { ...msg, change: { ...msg.change, ids } }
   }
 
   /**
@@ -2671,6 +2309,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
   }
 
+  itemsPart.internal.attach(lists)
+
   // ---- what the item and the lists hook into the counts -------------------
 
   onReset(() => {
@@ -2690,14 +2330,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     }
   }, 'list')
   onReset(() => {
-    itemCache.clear()
-    notFound.clear()
-    for (const tokens of announcing.values()) for (const token of tokens) token.cancelled = true
-    announcing.clear()
-    tracked.clear()
-    replaced.clear()
-    changedAt.clear()
-    groupMutes.clear()
     cancelAnnouncements()
     disarmExpiry()
     expiredThrough = -Infinity
@@ -2822,40 +2454,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   )
   addReceiveStage(
     {
-      filter: freshChange,
-      prepare(msg) {
-        if (msg.event === 'changed') {
-          const { action } = msg.change
-          if (action === 'delete' || action === 'retract') {
-            forget(msg.change.ids)
-            unannounce(msg.change.ids)
-          } else if (action === 'update' || action === 'complete') supersede(msg.change.ids)
-          else if (action === 'mute' || action === 'unmute') {
-            // Already on the server: a copy read before it takes it, one read
-            // after is left alone.
-            if (msg.change.group) recordMute(msg.change.group, action === 'mute', false)
-          } else if (isStateAction(action)) {
-            const now = new Date().toISOString()
-            logStep(msg.change.ids, { action, now, until: msg.change.until }, false)
-            // Snoozed elsewhere: out of the inbox, its arrival toast too.
-            if (action === 'snooze') notifySnoozed(msg.change.ids)
-          }
-          return
-        }
-        // A row that moved to the top under a new id: the old id goes, the
-        // new one arrives like any other. Its listeners hear it before the lists
-        // apply the message.
-        if (msg.replaces !== undefined) {
-          retire(msg.replaces)
-          const moved = { id: msg.id, replaces: msg.replaces }
-          for (const fn of [...replaceListeners]) callListener(fn, moved)
-        }
-        // Every arrival message is a new one: a `key()` re-send reuses the id and
-        // its new content must be fetched. The wire carries no message id, so a
-        // duplicate delivery cannot be told from a re-send; Transmit delivers each
-        // once and other tabs never relay arrivals.
-        supersede([msg.id])
-      },
       // Replays never come through here, so they are never announced. A quiet
       // arrival is counted and listed, but nobody is told.
       apply: (msg) => (msg.event === 'arrived' && msg.quiet !== true ? [announce(msg.id)] : []),
@@ -3108,29 +2706,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       return awaitAnnouncements()
     },
   }
-  listedLookups.set(api, findListed)
   aliasCounts(api, countsPart)
-  itemInternals.set(api, {
-    fetchItem: (id) => (destroyed() ? Promise.resolve(null) : fetchItem(id)),
-    onReplace(listener) {
-      replaceListeners.add(listener)
-      return () => {
-        replaceListeners.delete(listener)
-      }
-    },
-    onSnooze(listener) {
-      snoozeListeners.add(listener)
-      return () => {
-        snoozeListeners.delete(listener)
-      }
-    },
-    onAnnouncementEnd(listener) {
-      endListeners.add(listener)
-      return () => {
-        endListeners.delete(listener)
-      }
-    },
-  })
+  aliasItems(api, itemsPart)
   onDestroy(() => {
     page?.removeEventListener('visibilitychange', onPageShown)
     for (const v of views.values()) {
@@ -3139,9 +2716,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       waiting?.done.forEach((resolve) => resolve())
     }
     arrivalListeners.clear()
-    replaceListeners.clear()
-    snoozeListeners.clear()
-    endListeners.clear()
   })
   pendingSetters.set(api, (id, index) => {
     if (destroyed()) return
@@ -3155,11 +2729,5 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       patch({ pendingActions: { ...current, [id]: index } })
     }
   })
-  probes.set(api, () => ({
-    tracked: tracked.size,
-    cached: itemCache.size,
-    steps: [...tracked.values()].reduce((n, entry) => n + entry.steps.length, 0),
-    notFound: notFound.size,
-  }))
   return api
 }
