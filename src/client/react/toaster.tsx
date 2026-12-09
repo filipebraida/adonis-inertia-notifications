@@ -29,7 +29,13 @@ import {
   typeLabel,
   type ToasterSettings,
 } from '../ui/toaster.js'
-import { formatTranslation, labelsFrom, type TranslationValue } from '../ui/translations.js'
+import {
+  formatTranslation,
+  labelsFrom,
+  registerDefaults,
+  type TranslationValue,
+} from '../ui/translations.js'
+import { TOASTS_TRANSLATIONS } from '../ui/translations/toasts.js'
 import * as styles from '../ui/classes.js'
 import type { ToastClasses } from '../ui/classes.js'
 import { inertToasts } from '../core/inert/toasts.js'
@@ -207,6 +213,8 @@ export function Toaster({
 }: ToasterProps) {
   const api = useClientPart('toasts', 'Toaster', inertToasts)
   const provided = useNotificationLabels().labels
+  // The Toaster brings its texts itself, even on a server with no client.
+  registerDefaults(TOASTS_TRANSLATIONS)
   const translate = useTranslate()
   const labels = useMemo<ToasterLabels>(() => {
     const filled = labelsFrom(labelsProp, provided, TOASTER_LABEL_KEYS) ?? labelsProp

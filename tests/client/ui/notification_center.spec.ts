@@ -18,7 +18,8 @@ import {
   supportsPopover,
 } from '../../../src/client/ui/notification_center.ts'
 import { icons } from '../../../src/client/ui/icons.ts'
-import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
+import { setTranslations } from '../../../src/client/ui/translations.ts'
+import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings, initAll } from '../helpers.ts'

@@ -18,12 +18,14 @@ import {
 } from '../core/preferences_store.js'
 import type { InboxNotificationHours, InboxWeekday } from '../../wire.js'
 import {
+  registerDefaults,
   formatTranslation,
   trans,
   type TranslationKey,
   type TranslationParams,
   type TranslationValue,
 } from './translations.js'
+import { PREFERENCES_TRANSLATIONS } from './translations/preferences.js'
 
 /** The ranges of each day. */
 export type HoursDays = Record<InboxWeekday, string[]>
@@ -115,6 +117,7 @@ export function notificationHoursLabel(
   name: keyof NotificationHoursLabels,
   params: TranslationParams = {}
 ): string {
+  registerDefaults(PREFERENCES_TRANSLATIONS)
   const given = labels?.[name]
   return given === undefined
     ? trans(NOTIFICATION_HOURS_LABEL_KEYS[name], params)

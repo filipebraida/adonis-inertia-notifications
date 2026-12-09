@@ -1,6 +1,8 @@
 import { createInboxList } from '../core/inbox_list.js'
 import { composeInboxApi } from '../core/inbox_store.js'
 import type { NotificationsPart } from '../core/parts.js'
+import { registerDefaults } from '../ui/translations.js'
+import { INBOX_TRANSLATIONS } from '../ui/translations/inbox.js'
 
 /**
  * The lists of the notification center and the list page, over the same
@@ -12,6 +14,7 @@ export function inbox(): NotificationsPart<'inbox'> {
     name: 'inbox',
     requires: ['counts', 'item'],
     setup(ctx) {
+      registerDefaults(INBOX_TRANSLATIONS)
       const counts = ctx.get('counts')
       const item = ctx.get('item')
       const list = createInboxList(counts, item, counts.http, { bindings: ctx.bindings })

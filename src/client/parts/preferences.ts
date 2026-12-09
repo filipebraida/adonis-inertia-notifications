@@ -2,6 +2,8 @@ import { preferencesFailureToast } from '../core/action_error_toasts.js'
 import { onInboxReset } from '../core/inbox_counts.js'
 import type { NotificationsPart } from '../core/parts.js'
 import { createPreferencesStore } from '../core/preferences_store.js'
+import { registerDefaults } from '../ui/translations.js'
+import { PREFERENCES_TRANSLATIONS } from '../ui/translations/preferences.js'
 
 /**
  * The user's notification preferences table. Needs `counts`; with the
@@ -12,6 +14,7 @@ export function preferences(): NotificationsPart<'preferences'> {
     name: 'preferences',
     requires: ['counts'],
     setup(ctx) {
+      registerDefaults(PREFERENCES_TRANSLATIONS)
       const counts = ctx.get('counts')
       let destroyed = false
       const store = createPreferencesStore(counts.http, {

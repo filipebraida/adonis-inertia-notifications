@@ -1,6 +1,8 @@
 import { pushFailureToast } from '../core/action_error_toasts.js'
 import type { CountsPage, NotificationsPart } from '../core/parts.js'
 import { createPushStore } from '../core/push_store.js'
+import { registerDefaults } from '../ui/translations.js'
+import { PUSH_TRANSLATIONS } from '../ui/translations/push.js'
 
 /**
  * Web push on this device. Needs `counts` and `item`; with the `toasts`
@@ -11,6 +13,7 @@ export function push(): NotificationsPart<'push'> {
     name: 'push',
     requires: ['counts', 'item'],
     setup(ctx) {
+      registerDefaults(PUSH_TRANSLATIONS)
       const counts = ctx.get('counts')
       const toast = () => (ctx.has('toasts') ? ctx.get('toasts') : null)
       const store = createPushStore({

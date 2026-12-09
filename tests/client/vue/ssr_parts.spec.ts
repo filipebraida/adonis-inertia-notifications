@@ -3,6 +3,7 @@ import { defineComponent, h, type VNode } from 'vue'
 
 import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
 import { allParts } from '../../../src/client/parts/all.ts'
+import { resetTranslations, trans } from '../../../src/client/ui/translations.ts'
 import {
   NotificationCenter,
   NotificationsProvider,
@@ -74,5 +75,20 @@ test.group('Vue server render without a client', (group) => {
     const run = await hydrateVue(html, tree)
     assert.deepEqual(run.warnings, [])
     run.unmount()
+  })
+
+  test('a server render with no client brings its own English texts', async ({ assert }) => {
+    resetTranslations()
+    try {
+      await renderVueToString(() => h(Toaster))
+      assert.equal(trans('toaster_label'), 'Notifications')
+      assert.equal(trans('toast_type_error'), 'Error')
+      const html = await renderVueToString(() => h(NotificationCenter))
+      assert.include(html, 'aria-label="Notifications"')
+      // The bell alone registers no inbox text.
+      assert.equal(trans('inbox_load_more'), 'inbox_load_more')
+    } finally {
+      resetTranslations()
+    }
   })
 })

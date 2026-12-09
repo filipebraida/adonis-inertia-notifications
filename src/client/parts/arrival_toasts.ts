@@ -1,5 +1,7 @@
 import { connectArrivalToasts, type ArrivalToastsOption } from '../core/arrival_toasts.js'
 import type { NotificationsPart } from '../core/parts.js'
+import { registerDefaults } from '../ui/translations.js'
+import { ITEM_TRANSLATIONS } from '../ui/translations/item.js'
 
 export interface ArrivalToastsOptions {
   /**
@@ -23,6 +25,7 @@ export function arrivalToasts(
     // Keyed by the option's name, which `configure()` keeps current.
     options: { arrivalToasts: initial },
     setup(ctx) {
+      registerDefaults(ITEM_TRANSLATIONS)
       let mode = initial
       const off = connectArrivalToasts(ctx.get('item').withCounts, ctx.get('toasts'), () => mode)
       return {

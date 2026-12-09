@@ -4,7 +4,8 @@ import { test } from '@japa/runner'
 import { InboxHttp, InboxTimeoutError } from '../../src/client/core/http.ts'
 import { SECOND_REREAD_MS } from '../../src/client/core/inbox_store.ts'
 import { getNotificationsClient } from '../../src/client/core/init.ts'
-import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
+import { setTranslations } from '../../src/client/ui/translations.ts'
+import { DEFAULT_TRANSLATIONS } from '../../src/client/ui/translations/all.ts'
 import type { HttpResponseLike } from '../../src/client/core/inertia.ts'
 import {
   BUSY_RETRIES,

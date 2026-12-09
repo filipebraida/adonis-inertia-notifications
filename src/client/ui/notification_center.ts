@@ -16,12 +16,15 @@ import { matchesSafely } from './dom.js'
 import { HEADER_LABEL_KEYS } from './inbox_header.js'
 import { ITEM_LABEL_KEYS, itemControls, runItemControl } from './inbox_item.js'
 import {
+  registerDefaults,
   formatTranslation,
   trans,
   type TranslationKey,
   type TranslationParams,
   type TranslationValue,
 } from './translations.js'
+import { INBOX_TRANSLATIONS } from './translations/inbox.js'
+import { ITEM_TRANSLATIONS } from './translations/item.js'
 
 export type { Placement }
 export { supportsPopover } from './dom.js'
@@ -967,6 +970,8 @@ export function listLabel(
   name: keyof InboxListLabels,
   params: TranslationParams = {}
 ): string {
+  registerDefaults(INBOX_TRANSLATIONS)
+  registerDefaults(ITEM_TRANSLATIONS)
   const given = labels?.[name]
   return given === undefined
     ? trans(LIST_LABEL_KEYS[name], params)

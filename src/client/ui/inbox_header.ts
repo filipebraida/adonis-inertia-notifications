@@ -9,12 +9,14 @@ import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxSharedState } from '../core/inbox_counts.js'
 import { snoozeTime } from './inbox_item.js'
 import {
+  registerDefaults,
   formatTranslation,
   trans,
   type TranslationKey,
   type TranslationParams,
   type TranslationValue,
 } from './translations.js'
+import { INBOX_TRANSLATIONS } from './translations/inbox.js'
 
 /**
  * What a list shows: a filter, and optionally a configured tab and a
@@ -123,6 +125,7 @@ export function headerLabel(
   name: LabelName,
   params: TranslationParams = {}
 ): string {
+  registerDefaults(INBOX_TRANSLATIONS)
   const given = labels?.[name]
   return given === undefined
     ? trans(HEADER_LABEL_KEYS[name], params)

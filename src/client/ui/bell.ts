@@ -5,11 +5,13 @@ import { badgeText } from './badge_text.js'
 import {
   formatTranslation,
   labelsFrom,
+  registerDefaults,
   trans,
   type TranslationOverrides,
   type TranslationParams,
   type TranslationValue,
 } from './translations.js'
+import { COUNTS_TRANSLATIONS } from './translations/counts.js'
 
 export interface BellLabelOptions {
   /** Which count the bell announces: `unseen` (the default, as the badge) or `unread`. */
@@ -43,6 +45,7 @@ export function bellLabel(
   options: BellLabelOptions = {}
 ): string {
   const { count = 'unseen', max = 99, locale, paused = false } = options
+  registerDefaults(COUNTS_TRANSLATIONS)
   const labels = labelsFrom(options.labels, options.translations, BELL_LABEL_KEYS) ?? {}
   const text = (name: keyof typeof BELL_LABEL_KEYS, values: TranslationParams = {}) => {
     const given = labels[name]

@@ -7,7 +7,8 @@ import {
   actionErrorAnnounced,
   claimActionErrors,
 } from '../../src/client/core/action_error_toasts.ts'
-import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
+import { setTranslations } from '../../src/client/ui/translations.ts'
+import { DEFAULT_TRANSLATIONS } from '../../src/client/ui/translations/all.ts'
 import { openPanel } from '../../src/client/core/arrival_toasts.ts'
 import { TOASTS_HEADER, TRANSMIT_UID_HEADER, type InboxItem } from '../../src/wire.ts'
 import { fakeAdapter } from './fake_adapter.ts'

@@ -93,7 +93,9 @@ export type {
 } from './toast_store.js'
 export type { ActionOutcome, RunnableAction } from './actions.js'
 export type { VisitOptions } from './inertia.js'
-export { DEFAULT_TRANSLATIONS, setTranslations, trans } from '../ui/translations.js'
+export { setTranslations, trans } from '../ui/translations.js'
+// Every part's texts together, for an app that lists the keys.
+export { DEFAULT_TRANSLATIONS } from '../ui/translations/all.js'
 export type {
   TranslationKey,
   TranslationOverrideKey,

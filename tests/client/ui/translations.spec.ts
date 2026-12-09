@@ -1,14 +1,39 @@
 // Adapted from inertiaui/notifications (js/translations.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 
+import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
+import type { NotificationsPart } from '../../../src/client/core/parts.ts'
+import { alerts } from '../../../src/client/parts/alerts.ts'
+import { arrivalToasts } from '../../../src/client/parts/arrival_toasts.ts'
+import { counts } from '../../../src/client/parts/counts.ts'
+import { inbox } from '../../../src/client/parts/inbox.ts'
+import { item } from '../../../src/client/parts/item.ts'
+import { preferences } from '../../../src/client/parts/preferences.ts'
+import { push } from '../../../src/client/parts/push.ts'
+import { toasts } from '../../../src/client/parts/toasts.ts'
 import {
-  DEFAULT_TRANSLATIONS,
+  hasTranslation,
+  registerDefaults,
+  resetTranslations,
   setTranslations,
   trans,
+  type TranslationKey,
 } from '../../../src/client/ui/translations.ts'
+import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
+import { COUNTS_TRANSLATIONS } from '../../../src/client/ui/translations/counts.ts'
+import { INBOX_TRANSLATIONS } from '../../../src/client/ui/translations/inbox.ts'
+import { ITEM_TRANSLATIONS } from '../../../src/client/ui/translations/item.ts'
+import { PREFERENCES_TRANSLATIONS } from '../../../src/client/ui/translations/preferences.ts'
+import { PUSH_TRANSLATIONS } from '../../../src/client/ui/translations/push.ts'
+import { TOASTS_TRANSLATIONS } from '../../../src/client/ui/translations/toasts.ts'
+import { fakeBindings } from '../helpers.ts'
 
 test.group('translations', (group) => {
-  group.each.teardown(() => setTranslations(DEFAULT_TRANSLATIONS))
+  group.each.setup(() => {
+    resetTranslations()
+    registerDefaults(DEFAULT_TRANSLATIONS)
+  })
+  group.each.teardown(() => resetTranslations())
 
   test('renders the English default, and a key without a translation as the key', ({ assert }) => {
     assert.equal(trans('toast_type_error'), 'Error')
@@ -329,5 +354,150 @@ test.group('translations', (group) => {
     setTranslations(JSON.parse('{"__proto__": "Prototype"}'))
     assert.equal(trans('__proto__' as never), 'Prototype')
     assert.equal(trans('toString' as never), 'toString')
+  })
+})
+
+const TABLES = {
+  toasts: TOASTS_TRANSLATIONS,
+  counts: COUNTS_TRANSLATIONS,
+  item: ITEM_TRANSLATIONS,
+  inbox: INBOX_TRANSLATIONS,
+  preferences: PREFERENCES_TRANSLATIONS,
+  push: PUSH_TRANSLATIONS,
+}
+
+test.group('translations by part', (group) => {
+  group.each.setup(() => resetTranslations())
+  group.each.teardown(() => {
+    getNotificationsClient()?.destroy()
+    resetTranslations()
+  })
+
+  const boot = (parts: NotificationsPart[]) => initNotifications(fakeBindings(), { parts })
+
+  test('with only the toasts, the toast texts are there and an inbox key reads as the key', ({
+    assert,
+  }) => {
+    boot([toasts()])
+    assert.equal(trans('toaster_label'), 'Notifications')
+    assert.equal(trans('toast_type_success'), 'Success')
+    assert.equal(trans('error_toast_403'), 'This action is unauthorized.')
+    assert.equal(trans('inbox_toast_view'), 'inbox_toast_view')
+    assert.equal(trans('inbox_title'), 'inbox_title')
+    assert.isTrue(hasTranslation('toast_type_info'))
+    assert.isFalse(hasTranslation('inbox_title'))
+  })
+
+  test("each part registers the texts of its own code, and no other part's")
+    .with([
+      { parts: () => [counts()], has: ['inbox_bell'], lacks: ['inbox_title', 'toaster_label'] },
+      {
+        parts: () => [counts(), item()],
+        has: ['inbox_bell', 'inbox_update_failed'],
+        lacks: ['inbox_all', 'inbox_preferences_title'],
+      },
+      {
+        parts: () => [toasts(), counts(), item(), arrivalToasts()],
+        has: ['inbox_toast_view', 'inbox_toast_view_alt'],
+        lacks: ['inbox_load_more'],
+      },
+      {
+        parts: () => [counts(), item(), alerts()],
+        has: ['inbox_title_count'],
+        lacks: ['inbox_title'],
+      },
+      {
+        parts: () => [counts(), item(), inbox()],
+        has: ['inbox_title', 'inbox_mark_as_read', 'inbox_load_more'],
+        lacks: ['inbox_preferences_title', 'inbox_push_device'],
+      },
+      {
+        parts: () => [counts(), preferences()],
+        has: [
+          'inbox_preferences_title',
+          'inbox_preferences_save_failed',
+          'inbox_preferences_hours',
+        ],
+        lacks: ['inbox_push_device', 'inbox_title'],
+      },
+      {
+        parts: () => [counts(), item(), push()],
+        has: ['inbox_push_device', 'inbox_push_remove_failed'],
+        lacks: ['inbox_preferences_title', 'inbox_title'],
+      },
+    ] satisfies Array<{
+      parts: () => NotificationsPart[]
+      has: TranslationKey[]
+      lacks: TranslationKey[]
+    }>)
+    .run(({ assert }, { parts, has, lacks }) => {
+      boot(parts())
+      for (const key of has) assert.equal(trans(key), DEFAULT_TRANSLATIONS[key], key)
+      for (const key of lacks) assert.equal(trans(key), key, key)
+    })
+
+  test('an override set before the part registers still wins after it', ({ assert }) => {
+    setTranslations({ inbox_title: 'Caixa', toast_type_success: 'Feito' })
+    assert.equal(trans('inbox_all'), 'inbox_all')
+    boot([toasts(), counts(), item(), inbox()])
+    assert.equal(trans('inbox_title'), 'Caixa')
+    assert.equal(trans('toast_type_success'), 'Feito')
+    assert.equal(trans('inbox_all'), 'All')
+  })
+
+  test('registering the same defaults twice leaves an override as it was', ({ assert }) => {
+    registerDefaults(INBOX_TRANSLATIONS)
+    setTranslations({ inbox_title: 'Caixa' })
+    registerDefaults(INBOX_TRANSLATIONS)
+    registerDefaults({ ...INBOX_TRANSLATIONS })
+    assert.equal(trans('inbox_title'), 'Caixa')
+    // A language switch back drops the override and finds the default.
+    setTranslations({}, { replace: true })
+    assert.equal(trans('inbox_title'), 'Notifications')
+  })
+
+  test('replace keeps the registered defaults and forgets every earlier override', ({ assert }) => {
+    registerDefaults(TOASTS_TRANSLATIONS)
+    setTranslations({ toast_type_deployment: 'Implantação', inbox_title: 'Caixa' })
+    setTranslations({ toast_type_error: 'Erro' }, { replace: true })
+    assert.equal(trans('toast_type_error'), 'Erro')
+    assert.equal(trans('toast_type_info'), 'Info')
+    assert.equal(trans('toast_type_deployment'), 'toast_type_deployment')
+    assert.isFalse(hasTranslation('toast_type_deployment'))
+    assert.equal(trans('inbox_title'), 'inbox_title')
+  })
+
+  test('the tables split the 171 keys with none in two, and DEFAULT_TRANSLATIONS is their union', ({
+    assert,
+  }) => {
+    const seen = new Map<string, string>()
+    for (const [part, table] of Object.entries(TABLES)) {
+      for (const key of Object.keys(table)) {
+        assert.isUndefined(seen.get(key), `${key} is in ${seen.get(key)} and ${part}`)
+        seen.set(key, part)
+      }
+    }
+    assert.equal(seen.size, 171)
+    assert.deepEqual(new Set(seen.keys()), new Set(Object.keys(DEFAULT_TRANSLATIONS)))
+    for (const [key, part] of seen) {
+      const table = TABLES[part as keyof typeof TABLES] as Record<string, string>
+      assert.equal((DEFAULT_TRANSLATIONS as Record<string, string>)[key], table[key], key)
+    }
+  })
+
+  test('each key sits with its prefix, but for the few the smaller parts use', ({ assert }) => {
+    const prefixes: Record<keyof typeof TABLES, RegExp> = {
+      toasts: /^(toaster_|toast_|error_toast_)/,
+      counts: /^inbox_(bell|bell_new|bell_paused|title_count)$/,
+      item: /^inbox_(update_failed|toast_view|toast_view_alt)$/,
+      inbox: /^inbox_(?!preferences_|push_)/,
+      preferences: /^inbox_preferences_/,
+      push: /^inbox_push_/,
+    }
+    for (const [part, table] of Object.entries(TABLES)) {
+      for (const key of Object.keys(table)) {
+        assert.match(key, prefixes[part as keyof typeof TABLES], `${key} in ${part}`)
+      }
+    }
   })
 })

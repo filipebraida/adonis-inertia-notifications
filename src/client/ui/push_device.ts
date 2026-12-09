@@ -7,12 +7,14 @@ import type { PushState } from '../core/push_store.js'
 import type { PushDevice } from '../../wire.js'
 import { relativeTime } from './inbox_item.js'
 import {
+  registerDefaults,
   formatTranslation,
   trans,
   type TranslationKey,
   type TranslationParams,
   type TranslationValue,
 } from './translations.js'
+import { PUSH_TRANSLATIONS } from './translations/push.js'
 
 /** Texts of the push control and the other devices, in place of the `inbox_push_*` translations. */
 export interface PushLabels {
@@ -79,6 +81,7 @@ export function pushLabel(
   name: keyof PushLabels,
   params: TranslationParams = {}
 ): string {
+  registerDefaults(PUSH_TRANSLATIONS)
   const given = labels?.[name]
   return given === undefined
     ? trans(PUSH_LABEL_KEYS[name], params)

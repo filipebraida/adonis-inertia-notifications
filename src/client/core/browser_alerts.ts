@@ -10,7 +10,8 @@
 import { pushTagOf } from '../../push/tag.js'
 import type { InboxItem, InboxPushSettings, RealtimeMessage } from '../../wire.js'
 import { badgeText } from '../ui/badge_text.js'
-import { trans } from '../ui/translations.js'
+import { registerDefaults, trans } from '../ui/translations.js'
+import { COUNTS_TRANSLATIONS } from '../ui/translations/counts.js'
 import { CROSS_TAB_CHANNEL } from './cross_tab.js'
 import { onInboxReset, type InboxCountsApi } from './inbox_counts.js'
 import { onAnnouncementEnd, type AnnouncementEnd, type InboxItemsApi } from './inbox_items.js'
@@ -367,6 +368,7 @@ export function connectBrowserAlerts(
   options: AlertsOptions = {},
   env: AlertsEnvironment = {}
 ): BrowserAlerts {
+  registerDefaults(COUNTS_TRANSLATIONS)
   checkAlertsOptions(options)
   const page = pick(env.document, 'document')
   if (!page) return NO_ALERTS

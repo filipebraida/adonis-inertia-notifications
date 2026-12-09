@@ -36,7 +36,13 @@ import {
   typeLabel,
   type ToasterSettings,
 } from '../ui/toaster.js'
-import { formatTranslation, labelsFrom, type TranslationValue } from '../ui/translations.js'
+import {
+  formatTranslation,
+  labelsFrom,
+  registerDefaults,
+  type TranslationValue,
+} from '../ui/translations.js'
+import { TOASTS_TRANSLATIONS } from '../ui/translations/toasts.js'
 import {
   ActionControl,
   Icon,
@@ -206,6 +212,8 @@ export const Toaster = defineComponent({
     })
     // Its own texts, then the provider's, then the global translations.
     const { labels: providedTable } = useNotificationLabels()
+    // The Toaster brings its texts itself, even on a server with no client.
+    registerDefaults(TOASTS_TRANSLATIONS)
     const translate = useTranslate()
     const labels = computed<ToasterLabels>(() => {
       const given = props.labels ?? {}

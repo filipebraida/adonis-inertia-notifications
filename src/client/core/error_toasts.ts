@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (js/toast.ts, error toasts), MIT, © Protone Media B.V.
 import { TOASTS_HEADER } from '../../wire.js'
-import { trans, type TranslationKey } from '../ui/translations.js'
+import { registerDefaults, trans, type TranslationKey } from '../ui/translations.js'
+import { TOASTS_TRANSLATIONS } from '../ui/translations/toasts.js'
 import type { HttpResponseLike, InertiaBindings } from './inertia.js'
 import type { ToastApi } from './toast_store.js'
 
@@ -111,6 +112,7 @@ export function connectErrorToasts(
   bindings: InertiaBindings,
   option: ErrorToastsOption | undefined
 ): () => void {
+  registerDefaults(TOASTS_TRANSLATIONS)
   if (option === undefined || option === false) return () => {}
   const overrides = option === true ? {} : option
   const header = TOASTS_HEADER.toLowerCase()

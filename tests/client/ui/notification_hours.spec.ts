@@ -15,7 +15,8 @@ import {
   toggleDay,
   weekdayName,
 } from '../../../src/client/ui/notification_hours.ts'
-import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
+import { setTranslations } from '../../../src/client/ui/translations.ts'
+import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import {
   HOURS_RANGE,
   MAX_HOURS_RANGES as SERVER_MAX,

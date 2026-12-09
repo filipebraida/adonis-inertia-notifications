@@ -1,5 +1,5 @@
 import { test } from '@japa/runner'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
@@ -236,4 +236,51 @@ test.group('Import graph', () => {
       assert.isNotNull(pathTo(start, named('inbox_list')))
       assertNoPath(assert, start, named('inbox_list', 'inbox_store'), [through])
     })
+
+  // Each component brings the texts of its own part; the union is for the barrels.
+  const TEXTS = resolve(ROOT, 'src/client/ui/translations')
+  const texts =
+    (...names: string[]) =>
+    (file: string) =>
+      names.some((name) => file === resolve(TEXTS, `${name}.ts`))
+
+  test('{$self} reaches no inbox, preferences or push texts')
+    .with([
+      ...toastOnly,
+      'react/use_counts.ts',
+      'vue/use_counts.ts',
+      'react/notification_center.tsx',
+      'vue/notification_center.ts',
+      'parts/toasts.ts',
+      'parts/counts.ts',
+      'parts/item.ts',
+      'parts/arrival_toasts.ts',
+      'parts/alerts.ts',
+      'parts/realtime.ts',
+    ])
+    .run(({ assert }, name) => {
+      const start = resolve(ROOT, 'src/client', name)
+      const through = [
+        resolve(ROOT, 'src/client/react/notification_center_panel.tsx'),
+        resolve(ROOT, 'src/client/vue/notification_center_panel.ts'),
+      ]
+      assertNoPath(assert, start, texts('all', 'inbox', 'preferences', 'push'), through)
+    })
+
+  test('only an index imports the union of the texts', ({ assert }) => {
+    const union = resolve(TEXTS, 'all.ts')
+    const importers = [...walk(resolve(ROOT, 'src/client'))].filter((file) =>
+      importsOf(file).includes(union)
+    )
+    assert.isNotEmpty(importers)
+    for (const file of importers) assert.match(file, /\/index\.ts$/, relative(ROOT, file))
+  })
 })
+
+function* walk(dir: string): Generator<string> {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = resolve(dir, entry.name)
+    if (entry.isDirectory()) yield* walk(path)
+    else if (/\.tsx?$/.test(entry.name)) yield path
+  }
+}

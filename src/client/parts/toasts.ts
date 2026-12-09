@@ -1,6 +1,8 @@
 import { connectErrorToasts, type ErrorToastsOption } from '../core/error_toasts.js'
 import type { NotificationsPart } from '../core/parts.js'
 import { connectToastSources, createToastApi, type ToastSettings } from '../core/toast_store.js'
+import { registerDefaults } from '../ui/translations.js'
+import { TOASTS_TRANSLATIONS } from '../ui/translations/toasts.js'
 
 export interface ToastsOptions extends Partial<ToastSettings> {
   /**
@@ -26,6 +28,7 @@ export function toasts(options: ToastsOptions = {}): NotificationsPart<'toasts'>
     requires: [],
     options: { ...options },
     setup({ bindings, flashKey }) {
+      registerDefaults(TOASTS_TRANSLATIONS)
       const toast = createToastApi({ settings, bindings })
       const disposers: Array<() => void> = []
       let offErrorToasts: () => void = () => {}

@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (js/toast.ts: `inboxStore.connect(inertia, { onFailure })`
 // and `preferencesStore.connect(inertia, { onFailure })`), MIT, © Protone Media B.V.
-import { trans } from '../ui/translations.js'
+import { registerDefaults, trans } from '../ui/translations.js'
+import { ITEM_TRANSLATIONS } from '../ui/translations/item.js'
 import { isRetiredFailure, type InboxCountsApi } from './inbox_counts.js'
 import type { ToastApi } from './toast_store.js'
 
@@ -54,6 +55,7 @@ export function connectActionErrorToasts(
   inbox: InboxCountsApi,
   toast: ToastApi | (() => ToastApi | null)
 ): () => void {
+  registerDefaults(ITEM_TRANSLATIONS)
   const toasts = typeof toast === 'function' ? toast : () => toast
   let last = inbox.store.getSnapshot().actionError
   return inbox.store.subscribe(() => {

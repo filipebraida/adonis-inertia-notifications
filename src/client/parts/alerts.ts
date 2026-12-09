@@ -6,6 +6,8 @@ import {
   type BrowserAlerts,
 } from '../core/browser_alerts.js'
 import type { NotificationsPart } from '../core/parts.js'
+import { registerDefaults } from '../ui/translations.js'
+import { COUNTS_TRANSLATIONS } from '../ui/translations/counts.js'
 
 /**
  * Browser alerts for a user who is not looking at the page: the unread
@@ -26,6 +28,7 @@ export function alerts(options?: AlertsOptions): NotificationsPart<'alerts'> {
     requires: ['counts', 'item'],
     options: { alerts: options },
     setup(ctx) {
+      registerDefaults(COUNTS_TRANSLATIONS)
       checkAlertsOptions(options)
       const counts = ctx.get('counts')
       const inbox = ctx.get('item').withCounts

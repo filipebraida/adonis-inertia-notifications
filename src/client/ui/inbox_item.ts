@@ -7,12 +7,14 @@ import type { InboxActor, InboxItem } from '../../wire.js'
 import { isSnoozed, type InboxFilter } from '../core/inbox_reducers.js'
 import type { InboxApi } from '../core/inbox_store.js'
 import {
+  registerDefaults,
   formatTranslation,
   trans,
   type TranslationKey,
   type TranslationParams,
   type TranslationValue,
 } from './translations.js'
+import { INBOX_TRANSLATIONS } from './translations/inbox.js'
 
 /**
  * A control of an item, named as the server names it in `allowedActions`.
@@ -313,6 +315,7 @@ export function itemLabel(
   name: keyof InboxItemLabels,
   params: TranslationParams = {}
 ): string {
+  registerDefaults(INBOX_TRANSLATIONS)
   const given = labels?.[name]
   return given === undefined
     ? trans(ITEM_LABEL_KEYS[name], params)

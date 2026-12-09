@@ -19,7 +19,8 @@ import {
   type AlertsEnvironment,
   type AlertsOptions,
 } from '../../src/client/core/browser_alerts.ts'
-import { DEFAULT_TRANSLATIONS, setTranslations } from '../../src/client/ui/translations.ts'
+import { setTranslations } from '../../src/client/ui/translations.ts'
+import { DEFAULT_TRANSLATIONS } from '../../src/client/ui/translations/all.ts'
 import type { InboxItem } from '../../src/wire.ts'
 import { connectCrossTab } from '../../src/client/core/cross_tab.ts'
 import { FakeBroadcastChannel } from './fake_broadcast_channel.ts'

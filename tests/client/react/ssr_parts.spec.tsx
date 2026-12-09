@@ -12,6 +12,7 @@ import {
   useCounts,
 } from '../../../src/client/react/index.ts'
 import { allParts } from '../../../src/client/parts/all.ts'
+import { resetTranslations, trans } from '../../../src/client/ui/translations.ts'
 import { fakeBindings } from '../helpers.ts'
 import { counts as countsOf, prop } from '../inbox_setup.ts'
 
@@ -109,5 +110,20 @@ test.group('React server render without a client', (group) => {
     assert.include(html, '>4</span>')
     assert.isNull(getNotificationsClient())
     assert.deepEqual(await hydrate(html, tree()), [])
+  })
+
+  test('a server render with no client brings its own English texts', ({ assert }) => {
+    resetTranslations()
+    try {
+      withoutWindow(() => renderToString(<Toaster />))
+      assert.equal(trans('toaster_label'), 'Notifications')
+      assert.equal(trans('toast_type_error'), 'Error')
+      const html = withoutWindow(() => renderToString(<NotificationCenter />))
+      assert.include(html, 'aria-label="Notifications"')
+      // The bell alone registers no inbox text.
+      assert.equal(trans('inbox_load_more'), 'inbox_load_more')
+    } finally {
+      resetTranslations()
+    }
   })
 })

@@ -10,7 +10,8 @@ import {
   preferencesTable,
   preferencesView,
 } from '../../../src/client/ui/preferences.ts'
-import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
+import { setTranslations } from '../../../src/client/ui/translations.ts'
+import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import type { PreferencesResponse } from '../../../src/wire.ts'
 
 type Channel = PreferencesResponse['channels'][number]

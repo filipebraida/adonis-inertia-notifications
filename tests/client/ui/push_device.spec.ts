@@ -8,7 +8,8 @@ import {
   pushDeviceState,
   pushDeviceView,
 } from '../../../src/client/ui/push_device.ts'
-import { DEFAULT_TRANSLATIONS, setTranslations } from '../../../src/client/ui/translations.ts'
+import { setTranslations } from '../../../src/client/ui/translations.ts'
+import { DEFAULT_TRANSLATIONS } from '../../../src/client/ui/translations/all.ts'
 import type { PushDevice } from '../../../src/wire.ts'
 
 const state = (over: Partial<PushState> = {}): PushState => ({

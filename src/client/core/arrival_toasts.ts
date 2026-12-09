@@ -1,7 +1,8 @@
 // Adapted from inertiaui/notifications (js/realtime.ts arrivalToast/toastContent, js/toast.ts
 // showArrival, syncArrivalToasts, toastCompleter, markToastRead), MIT, © Protone Media B.V.
 import type { InboxItem, RealtimeMessage } from '../../wire.js'
-import { trans } from '../ui/translations.js'
+import { registerDefaults, trans } from '../ui/translations.js'
+import { ITEM_TRANSLATIONS } from '../ui/translations/item.js'
 import { onInboxReset, type InboxCountsApi } from './inbox_counts.js'
 import {
   fetchInboxItem,
@@ -119,6 +120,7 @@ export function connectArrivalToasts(
   toast: ToastApi,
   mode: () => ArrivalToastsOption
 ): () => void {
+  registerDefaults(ITEM_TRANSLATIONS)
   const panelOpen = () => inbox.store.getSnapshot().panelOpen
   // A run that settles after another user signed in must not act on their inbox.
   let generation = 0

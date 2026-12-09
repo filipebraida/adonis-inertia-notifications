@@ -8,12 +8,14 @@ import { own } from './icons.js'
 import {
   hasTranslation,
   formatTranslation,
+  registerDefaults,
   trans,
   type Translate,
   type TranslationKey,
   type TranslationOverrides,
   type TranslationValue,
 } from './translations.js'
+import { TOASTS_TRANSLATIONS } from './translations/toasts.js'
 
 /** The shortcut that focuses the newest toast. */
 export const DEFAULT_HOTKEY = 'F8'
@@ -103,6 +105,7 @@ function hotkeyKeys(hotkey: ToasterSettings['hotkey']): readonly string[] {
 
 /** The shortcut as people read it, such as "Alt+T". */
 export function hotkeyLabel(hotkey: ToasterSettings['hotkey'], t: Translate = trans): string {
+  registerDefaults(TOASTS_TRANSLATIONS)
   return hotkeyKeys(hotkey)
     .map((key) =>
       Object.hasOwn(modifierKeys, key)
@@ -118,6 +121,7 @@ export function regionLabel(
   hotkey: ToasterSettings['hotkey'],
   t: Translate = trans
 ): string {
+  registerDefaults(TOASTS_TRANSLATIONS)
   const name = label ?? t('toaster_label')
   return hotkeyKeys(hotkey).length > 0
     ? t('toaster_label_with_hotkey', { label: name, hotkey: hotkeyLabel(hotkey, t) })
@@ -129,6 +133,7 @@ export function dismissLabel(
   template: TranslationValue | undefined,
   toast: Pick<VisibleToast, 'title'>
 ): string {
+  registerDefaults(TOASTS_TRANSLATIONS)
   return template === undefined
     ? trans('toast_dismiss', { title: toast.title })
     : formatTranslation(template, { title: toast.title })
@@ -139,6 +144,7 @@ export function typeLabel(type: string, labels: ToasterSettings['typeLabels'] = 
   const label = own(labels, type)
   if (label !== undefined) return label
   const key = `toast_type_${type}` as const
+  registerDefaults(TOASTS_TRANSLATIONS)
   // A custom type has no word unless a translation was registered for it.
   return hasTranslation(key) ? trans(key) : ''
 }

@@ -16,12 +16,14 @@ import {
 } from '../core/preferences_store.js'
 import type { InboxDigestFrequency, PreferencesResponse } from '../../wire.js'
 import {
+  registerDefaults,
   formatTranslation,
   trans,
   type TranslationKey,
   type TranslationParams,
   type TranslationValue,
 } from './translations.js'
+import { PREFERENCES_TRANSLATIONS } from './translations/preferences.js'
 
 /** Texts of the preferences table, in place of the `inbox_preferences_*` translations. */
 export interface PreferencesLabels {
@@ -108,6 +110,7 @@ export function preferencesLabel(
   name: keyof PreferencesLabels,
   params: TranslationParams = {}
 ): string {
+  registerDefaults(PREFERENCES_TRANSLATIONS)
   const given = labels?.[name]
   return given === undefined
     ? trans(PREFERENCES_LABEL_KEYS[name], params)
