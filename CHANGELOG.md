@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
 
 - `openPanel(counts)` (`./client`, `./client/arrival-toasts`, `./react`,
   `./vue`) lets a panel of your own hold the arrival toasts while it is open,
