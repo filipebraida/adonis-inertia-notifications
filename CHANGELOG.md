@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - **Breaking:** `initNotifications()` takes the parts it starts:
   `toasts`, `counts`, `item`, `realtime`, `arrivalToasts`, `crossTab`,
