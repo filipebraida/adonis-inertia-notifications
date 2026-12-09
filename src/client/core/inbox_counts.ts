@@ -101,7 +101,7 @@ export interface InboxSharedState {
    * real time; `0` without.
    */
   announcementSpread: number
-  /** Whether the notification center's panel is open (`setPanelOpen`). Kept at logout. */
+  /** Whether a panel showing the inbox's items is open; arrival toasts wait while it is. Kept at logout. */
   panelOpen: boolean
 }
 
@@ -470,7 +470,12 @@ export interface InboxCountsApi {
    * that stops it.
    */
   onReceive(listener: (msg: RealtimeMessage) => void): () => void
-  /** Whether the notification center's panel is open (`panelOpen`). */
+  /**
+   * Whether the notification center's panel is open (`panelOpen`). The panels
+   * go through `openPanel`, which counts them: set directly, it can close
+   * under a panel still open.
+   * @internal
+   */
   setPanelOpen(open: boolean): void
   /** Stops everything: answers in flight are ignored, later calls do nothing. */
   destroy(): void
