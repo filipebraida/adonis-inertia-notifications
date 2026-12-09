@@ -1,6 +1,6 @@
 import { test } from '@japa/runner'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { dirname, relative, resolve } from 'node:path'
+import { basename, dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
@@ -304,7 +304,7 @@ test.group('Import graph', () => {
       importsOf(file).includes(union)
     )
     assert.isNotEmpty(importers)
-    for (const file of importers) assert.match(file, /\/index\.ts$/, relative(ROOT, file))
+    for (const file of importers) assert.equal(basename(file), 'index.ts', relative(ROOT, file))
   })
 })
 
