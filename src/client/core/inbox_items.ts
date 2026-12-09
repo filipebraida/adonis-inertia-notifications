@@ -1,6 +1,5 @@
 import type { ActionData, InboxCounts, InboxItem, InboxResult } from '../../wire.js'
 import { isSafeUrl } from '../../url_rule.js'
-import { internals } from './inbox_counts.js'
 import type { InboxApi } from './inbox_store.js'
 import type { ActionClick } from './toast_store.js'
 
@@ -196,6 +195,15 @@ export function setPendingAction(api: InboxApi, id: string, index: number | null
 
 /** Each store's lookup of a listed item, kept off `InboxApi` like `probes`. */
 export const listed = new WeakMap<InboxApi, (id: string) => InboxItem | undefined>()
+
+interface ItemInternals {
+  fetchItem(id: string): Promise<InboxItem | null>
+  onReplace(listener: (moved: { id: string; replaces: string }) => void): () => void
+  onSnooze(listener: (ids: string[]) => void): () => void
+  onAnnouncementEnd(listener: (ended: AnnouncementEnd) => void): () => void
+}
+/** Each store's item hooks, by its api. */
+export const internals = new WeakMap<InboxApi, ItemInternals>()
 
 /** The item, fetched through the store's shared cache (one request per id). Internal. */
 export function fetchInboxItem(api: InboxApi, id: string): Promise<InboxItem | null> {

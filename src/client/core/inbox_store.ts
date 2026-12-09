@@ -5,7 +5,6 @@ import type {
   InboxItem,
   InboxMuteEntry,
   InboxResult,
-  InboxSharedProp,
   ItemResponse,
   RealtimeMessage,
 } from '../../wire.js'
@@ -32,7 +31,6 @@ import {
   isAppliedAction,
   normalizeItem,
   normalizeItems,
-  pauseEnd,
   type ChangeDetail,
   type IdAction,
   type InboxFilter,
@@ -43,38 +41,21 @@ import {
   HIDDEN_SPREAD_MS,
   MAX_TIMER_MS,
   SECOND_REREAD_MS,
-  SERVER_SHARED,
-  STUCK_WAKES,
   WAKE_RETRY_MAX_MS,
   WAKE_RETRY_MS,
-  announcementsOf,
+  STUCK_WAKES,
+  aliasCounts,
   callListener,
-  chipsOf,
+  createInboxCounts,
   earliest,
   higherMark,
-  initialShared,
-  internals,
-  latest,
   newerMark,
   parseTime,
-  pauseOf,
-  pauseShown,
-  retiredFailures,
-  sameCounts,
-  sameEntries,
-  sameInbox,
-  sameList,
-  samePause,
-  samePauseEnd,
   toError,
-  type HydrateInfo,
-  type HydratePhase,
   type InboxApiOptions,
-  type InboxClock,
+  type InboxCountsApi,
   type InboxPage,
   type InboxSharedState,
-  type ReceiveStage,
-  type ResetPhase,
 } from './inbox_counts.js'
 import {
   MAX_CACHED,
@@ -89,6 +70,7 @@ import {
   isStateAction,
   itemHref,
   linkTo,
+  internals as itemInternals,
   listed as listedLookups,
   pendingSetters,
   probes,
@@ -161,28 +143,14 @@ export {
 /** The shared state and the default view, merged (what `useNotifications()` returns). */
 export type InboxState = InboxSharedState & InboxViewState
 
-export interface InboxApi {
-  /** What every view shares; each view has its own store (`view(name).store`). */
-  store: ExternalStore<InboxSharedState>
+/** The whole inbox: the counts, the single-item actions and the lists. */
+export interface InboxApi extends InboxCountsApi {
   /**
    * The view of that name, created on first use. A non-default view is released on
    * the microtask after its last subscriber leaves; call `view(name)` again to get a
    * live one.
    */
   view(name?: string): InboxView
-  /**
-   * Feeds the store from the shared prop; `null` clears it (logout). Only a page
-   * from the server (the default) carries fresh counts; from another source the prop
-   * only counts for a first page or another inbox, and a `history` or `cached` page
-   * asks the server for counts. `undefined` is a page without the key: the store is
-   * left alone, but a `load()` waiting for the prop ends.
-   *
-   * `rendered` marks a prop from the page being rendered, not from a page event.
-   */
-  hydrate(
-    prop: InboxSharedProp | null | undefined,
-    opts?: { source?: PageSource; rendered?: boolean }
-  ): void
   read(id: string): Promise<void>
   unread(id: string): Promise<void>
   archive(id: string): Promise<void>
@@ -219,21 +187,6 @@ export interface InboxApi {
   /** Unmutes a thread by its group, with or without an item of it loaded. */
   unmuteGroup(group: string): Promise<void>
   /**
-   * Pauses notifications until `until`: a preset (minutes, or `'tomorrow'`: 08:00
-   * next day, browser zone), a `Date` or an ISO string. `pausedUntil` shows it at
-   * once. While paused, new notifications are stored and counted but arrive quietly;
-   * locked and critical ones aside. Rejects with a `TypeError` for an invalid date
-   * or preset; does nothing while `pauseOptions` is `null`.
-   */
-  pause(until: number | 'tomorrow' | Date | string): Promise<void>
-  /** Ends the pause now, as `pause()` does; nothing is sent while not paused. */
-  resume(): Promise<void>
-  /**
-   * The store's estimate of the server's clock (ms): the newest `counts.at` plus the
-   * time since it came. Give it as `now` to `pauseChoices` and `pausedLine`.
-   */
-  serverNow(): number
-  /**
    * Marks every item read, or those of one category, up to the newest one shown by
    * the view in `view`, else by every loaded list outside the archive. Items in
    * `pending` never set the bound.
@@ -266,14 +219,8 @@ export interface InboxApi {
    * brings, or replays. Returns a function that stops it.
    */
   onArrival(listener: (item: InboxItem) => void): () => void
-  /** Clears `actionError`. */
-  clearError(): void
   /** Forgets a view now: its answers in flight are ignored. `'default'` is never released. */
   releaseView(name: string): void
-  /** Stops everything: answers in flight are ignored, later calls do nothing. */
-  destroy(): void
-  /** Applies a change that happened elsewhere (realtime channel or another tab). */
-  receive(msg: RealtimeMessage, origin?: 'realtime' | 'tab'): Promise<void>
   /**
    * Takes a message of an announcement channel (an id and what happened, no counts).
    * `published` and `updated` wait a random time up to `announcementSpread`, then
@@ -283,20 +230,6 @@ export interface InboxApi {
    * when its requests are over.
    */
   receiveAnnouncement(msg: AnnouncementMessage): Promise<void>
-  /** Local changes that succeeded, for the cross-tab relay. */
-  onChange(listener: (msg: RealtimeMessage) => void): () => void
-  /**
-   * Every message `receive()` applied, once the views took it. Returns a function
-   * that stops it.
-   */
-  onReceive(listener: (msg: RealtimeMessage) => void): () => void
-  /**
-   * Catches up after missed messages (reconnect, polling): fetches the counts and,
-   * unless `list` is false, reloads every loaded view in the background. Without
-   * realtime, a newer `latest` mark reloads a view too. A failure is silent; the
-   * next poll tries again.
-   */
-  refresh(opts?: { list?: boolean }): Promise<void>
 }
 
 /**
@@ -308,11 +241,38 @@ export interface InboxApi {
  * never reject: they land in `actionError` or the view's `error`.
  */
 export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): InboxApi {
-  const shared = createStore<InboxSharedState>(initialShared(), SERVER_SHARED)
-  const listeners = new Set<(msg: RealtimeMessage) => void>()
+  const countsPart = createInboxCounts(http, options)
+  const {
+    get,
+    patch,
+    setCounts,
+    takeCounts,
+    takeAnswerCounts,
+    refreshLists,
+    clock,
+    sleep,
+    emit,
+    ownWrite,
+    rearm,
+    retireFailure,
+    onReset,
+    onHydrate,
+    onAnswer,
+    onRefresh,
+    addReceiveStage,
+    addWakeSource,
+    onRearm,
+    onRealtime,
+    onCatchUp,
+    onDestroy,
+    epoch,
+    destroyed,
+    realtimeLive,
+    announcementsOn,
+    writesInFlight,
+  } = countsPart.internal
+  const { serverNow } = countsPart.api
   const arrivalListeners = new Set<(item: InboxItem) => void>()
-  const receiveListeners = new Set<(msg: RealtimeMessage) => void>()
-  const resetListeners = new Set<() => void>()
   const replaceListeners = new Set<(moved: { id: string; replaces: string }) => void>()
   const snoozeListeners = new Set<(ids: string[]) => void>()
   // Announcements gone from this person's center (withdrawn, out of their
@@ -325,135 +285,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     for (const fn of [...snoozeListeners]) callListener(fn, ids)
   }
   const views = new Map<string, ViewCtl>()
-  const get = shared.get
-
-  // ---- the hooks the counts call into the item and the lists ---------------
-
-  const resetHooks: Record<ResetPhase, Set<() => void>> = {
-    list: new Set(),
-    items: new Set(),
-    public: resetListeners,
-  }
-  function onReset(fn: () => void, phase: ResetPhase): () => void {
-    resetHooks[phase].add(fn)
-    return () => {
-      resetHooks[phase].delete(fn)
-    }
-  }
-
-  type AnswerHook = (counts: InboxCounts, opts: { poll: boolean }) => Array<Promise<void>>
-  const answerHooks = new Set<AnswerHook>()
-  function onAnswer(fn: AnswerHook): () => void {
-    answerHooks.add(fn)
-    return () => {
-      answerHooks.delete(fn)
-    }
-  }
-
-  type RefreshHook = (opts: { list?: boolean }, markTail: boolean) => Array<Promise<void>>
-  const refreshHooks = new Set<RefreshHook>()
-  function onRefresh(fn: RefreshHook): () => void {
-    refreshHooks.add(fn)
-    return () => {
-      refreshHooks.delete(fn)
-    }
-  }
-
-  // Kept sorted by `order`; equal orders run in the order they were added.
-  const receiveStages: Array<{ stage: ReceiveStage<unknown>; order: number }> = []
-  function addReceiveStage<C>(stage: ReceiveStage<C>, order: number): () => void {
-    const entry = { stage: stage as ReceiveStage<unknown>, order }
-    const at = receiveStages.findIndex((e) => e.order > order)
-    receiveStages.splice(at === -1 ? receiveStages.length : at, 0, entry)
-    return () => {
-      const i = receiveStages.indexOf(entry)
-      if (i !== -1) receiveStages.splice(i, 1)
-    }
-  }
-
-  type HydrateHook = (info: HydrateInfo) => void
-  const hydrateHooks: Record<HydratePhase, Set<HydrateHook>> = {
-    before: new Set(),
-    after: new Set(),
-  }
-  function onHydrate(fn: HydrateHook, phase: HydratePhase): () => void {
-    hydrateHooks[phase].add(fn)
-    return () => {
-      hydrateHooks[phase].delete(fn)
-    }
-  }
-  const runHydrate = (phase: HydratePhase, info: HydrateInfo) => {
-    for (const fn of [...hydrateHooks[phase]]) fn(info)
-  }
-
-  // Timers armed on the same occasions as the wake (the announcements' end).
-  const rearmHooks = new Set<() => void>()
-  function onRearm(fn: () => void): () => void {
-    rearmHooks.add(fn)
-    return () => {
-      rearmHooks.delete(fn)
-    }
-  }
-  /** Arms the wake timer and every timer armed with it. */
-  function rearm() {
-    for (const fn of [...rearmHooks]) fn()
-    armWake()
-  }
-
-  // The clock and timers of the snooze wake and of the pause. Declared
-  // before anything that writes the state, which reads it (`shownPause`).
-  const clock: InboxClock = options.clock ?? {
-    now: () => Date.now(),
-    monotonic:
-      typeof performance !== 'undefined' && typeof performance.now === 'function'
-        ? () => performance.now()
-        : undefined,
-    setTimer: (fn, ms) => setTimeout(fn, ms),
-    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
-  }
-
-  // The store's estimate of the server's clock: the newest `counts.at` plus the time
-  // since it came, taking the larger of the monotonic and wall clocks (in some
-  // browsers the monotonic one stops while a laptop sleeps). Each stamp is a lower
-  // bound, so the largest is kept and an old page never pulls it back. `null` until
-  // stamped counts come.
-  let serverAnchor: { at: number; mono: number; wall: number } | null = null
-  const monotonic = () => clock.monotonic?.() ?? clock.now()
-  function serverNow(): number {
-    if (serverAnchor === null) return clock.now()
-    const elapsed = Math.max(monotonic() - serverAnchor.mono, clock.now() - serverAnchor.wall, 0)
-    return serverAnchor.at + elapsed
-  }
-  function noteServerTime(counts: InboxCounts) {
-    const at = counts.at
-    if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return
-    if (serverAnchor !== null && at <= serverNow()) return
-    // Anchored on arrival, not when the server read the counts: the estimate starts
-    // behind by the page's load time until newer counts come (known, not fixed).
-    serverAnchor = { at, mono: monotonic(), wall: clock.now() }
-  }
-
-  // `pause()` and `resume()` waiting for their answer, oldest first: the
-  // newest one shows over the server's value (see `pausedUntil`).
-  const pauseOps: Array<{ until: string | null }> = []
-  // The pause the state shows, worked out on every write so it matches the counts
-  // and operations. Uses `serverNow()`, so `clock` is declared above.
-  const shownPause = (s: InboxSharedState): string | null => {
-    const pending = pauseOps.length > 0 ? pauseOps[pauseOps.length - 1].until : undefined
-    const until = pending === undefined ? s.counts.pausedUntil : pending
-    return pauseShown(s.pauseOptions, until, serverNow())
-  }
-  const setShared = (next: InboxSharedState) => {
-    if (next.counts !== get().counts) noteServerTime(next.counts)
-    const pausedUntil = shownPause(next)
-    shared.set(pausedUntil === next.pausedUntil ? next : { ...next, pausedUntil })
-    armPause()
-  }
-  const patch = (next: Partial<InboxSharedState>) => setShared({ ...get(), ...next })
-  const setCounts = (next: InboxCounts) => {
-    const counts = latest(get().counts, next)
-    if (counts !== get().counts) patch({ counts })
-  }
 
   const defer = options.defer ?? ((fn: () => void) => void setTimeout(fn, 0))
 
@@ -461,11 +292,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // one (a Suspense boundary, a lazy chunk) missed whatever happened since the page
   // loaded.
   let pageSeen = false
-
-  // Bumped when the inbox starts belonging to someone else (logout, another
-  // user or tenant, another endpoint). An answer from before that describes
-  // the previous inbox and must not touch the new one.
-  let epoch = 0
 
   /**
    * Arrivals without realtime, told by the `latest` mark of the counts. The largest
@@ -488,15 +314,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // so nothing reloads before they land.
   let firstPagesInFlight = 0
 
-  // Bumped by every page fetch of any view and by a reset: counts read
-  // before one of them are not the latest word.
-  let pageSeq = 0
-
   // The newest ids of the shared prop, the bound of "mark all" when no list is
   // loaded yet. Not state: nothing renders it.
   let latestIds: string[] = []
-
-  let destroyed = false
 
   // One fetch per item, shared by every view and arrival listener. A change to the
   // item drops its entry.
@@ -504,9 +324,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // Ids whose last fetch answered 404: the server no longer has them.
   // Bounded like the cache, and cleared with the inbox.
   const notFound = new Set<string>()
-  // The waits before a second re-read (see `optimistic`), each with its timer: a
-  // reset ends them.
-  const sleeps = new Map<() => void, unknown>()
 
   // Announcements whose item is still being fetched, by id: a delete or retract
   // meanwhile cancels them.
@@ -598,11 +415,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function fetchItem(id: string): Promise<InboxItem | null> {
     let entry = itemCache.get(id)
     if (!entry) {
-      const startEpoch = epoch
+      const startEpoch = epoch()
       const fetched: Promise<InboxItem | null> = http.item(id).then(
         (res) => {
           notFound.delete(id)
-          if (epoch !== startEpoch || destroyed) return null
+          if (epoch() !== startEpoch || destroyed()) return null
           const copy = normalizeItem(res.item)
           // The server follows an old id to the row's new one (`GET /:id`): the row
           // moved to the top and its arrival was missed or is on its way.
@@ -618,7 +435,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
             if (notFound.size > MAX_CACHED) notFound.delete(notFound.values().next().value!)
             // A plain item GET (never an action, whose 404 may only mean the action
             // is off): the item is gone.
-            if (epoch === startEpoch && !destroyed) dropEverywhere(id)
+            if (epoch() === startEpoch && !destroyed()) dropEverywhere(id)
           }
           return null
         }
@@ -803,7 +620,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     if (failed !== null && isNotFound(failed)) {
       const of = failedIds.get(failed)
       if (of !== undefined && of.length > 0 && of.every((i) => replaced.has(i))) {
-        retiredFailures.add(failed)
+        retireFailure(failed)
         patch({ actionError: null })
       }
     }
@@ -868,7 +685,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const firstOpen = entry.steps.findIndex((s) => s.open)
     const from = entry.dropped + (firstOpen === -1 ? entry.steps.length : firstOpen)
     entry.froms.push(from)
-    const startEpoch = epoch
+    const startEpoch = epoch()
     let item: InboxItem | null
     let replay: Step[]
     let start = muteSeq
@@ -878,7 +695,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         const fetching = fetchItem(id)
         start = fetchStarts.get(fetching) ?? start
         item = await fetching
-        if (entry.gen === gen || epoch !== startEpoch) break
+        if (entry.gen === gen || epoch() !== startEpoch) break
       }
     } finally {
       // Taken before this fetch lets go of its steps, which may drop them.
@@ -887,7 +704,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       if (tracked.get(id) === entry) prune(id)
     }
     // A copy under another id (the row moved) was placed by `movedTo`.
-    if (!item || destroyed || item.id !== id) return null
+    if (!item || destroyed() || item.id !== id) return null
     return replaySteps(withMute(item, start), replay)
   }
 
@@ -928,14 +745,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // ---- loading ----------------------------------------------------------
 
   async function fetchPage(v: ViewCtl, given: Scope, background: boolean, markTail = false) {
-    if (destroyed || v.released) return
+    if (destroyed() || v.released) return
     // Snoozing off: the server lists `all` for `snoozed`, and so does this view.
     const scope: Scope =
       given.filter === 'snoozed' && !get().allowedActions.includes('snooze')
         ? { ...given, filter: 'all' }
         : given
     const mine = ++v.seq
-    pageSeq++
+    countsPart.internal.bumpPageSeq()
     firstPagesInFlight++
     // The lowest `visible` any reading carries while this page is out.
     const since = { low: Infinity }
@@ -1116,7 +933,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }
 
   function load(v: ViewCtl, opts: InboxFilter | LoadOptions = {}): Promise<void> {
-    if (destroyed || v.released) return Promise.resolve()
+    if (destroyed() || v.released) return Promise.resolve()
     const given = typeof opts === 'string' ? { filter: opts } : opts
     const current = scopeOf(v)
     const scope: Scope = {
@@ -1154,7 +971,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   async function loadMore(v: ViewCtl) {
     const s = vget(v)
-    if (destroyed || v.released) return
+    if (destroyed() || v.released) return
     if (!s.loaded || s.nextCursor === null || s.loading) return
     const mine = v.seq
     const cursor = s.nextCursor
@@ -1210,7 +1027,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * call while one runs joins it.
    */
   function verifyTail(v: ViewCtl): Promise<void> {
-    if (destroyed || v.released) return Promise.resolve()
+    if (destroyed() || v.released) return Promise.resolve()
     if (v.verifying) return v.verifying
     const s = vget(v)
     if (!s.loaded || s.verifyFrom === null) return Promise.resolve()
@@ -1230,7 +1047,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   /** One request of a tail check; `true` when rows below are still to verify. */
   async function verifyStep(v: ViewCtl): Promise<boolean> {
     const s = vget(v)
-    if (destroyed || v.released || !s.loaded || s.verifyFrom === null) return false
+    if (destroyed() || v.released || !s.loaded || s.verifyFrom === null) return false
     const mine = v.seq
     const from = s.verifyFrom
     const count = s.items.filter((i) => i.id < from).length
@@ -1456,14 +1273,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // bring it back to someone who had archived it.
     if (!listed && s.filter === 'archived' && !opts.archivable) return
     const mine = v.seq
-    const startEpoch = epoch
+    const startEpoch = epoch()
     const item = await fetchToPlace(id)
     if (!item || mine !== v.seq) {
       // The new row could not be fetched (no answer, a 5xx): nothing else would
       // bring it, so the view reloads once. Not when it is gone (404) or moved
       // again.
       const failed = held && !item && !notFound.has(id) && !replaced.has(id)
-      const reloading = failed && mine === v.seq && epoch === startEpoch && !destroyed
+      const reloading = failed && mine === v.seq && epoch() === startEpoch && !destroyed()
       // A held list keeps the old row, superseded: the reload puts the new one
       // behind the pill.
       const now = vget(v)
@@ -1528,7 +1345,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const item = await fetchItem(id)
     tokens.delete(token)
     if (tokens.size === 0 && announcing.get(id) === tokens) announcing.delete(id)
-    if (!item || token.cancelled || destroyed) return
+    if (!item || token.cancelled || destroyed()) return
     for (const fn of [...arrivalListeners]) callListener(fn, item)
   }
 
@@ -1624,7 +1441,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     const delay = Math.min(WAKE_RETRY_MS * 2 ** (countsRetryStreak - 1), WAKE_RETRY_MAX_MS)
     countsRetryTimer = clock.setTimer(() => {
       countsRetryTimer = null
-      if (destroyed) return
+      if (destroyed()) return
       announcementCounts = true
       void awaitAnnouncements()
     }, delay)
@@ -1651,22 +1468,22 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     announcementQueue.clear()
     let countsDue = announcementCounts
     announcementCounts = false
-    const startEpoch = epoch
+    const startEpoch = epoch()
     try {
       // One after the other: the spread keeps tabs apart, not ids, and a burst of K
       // would be K requests at one instant, each running the audiences.
       const fetched: Array<'placed' | 'gone' | 'failed'> = []
       for (const [id, action] of asked) {
         if (action === 'withdrawn') continue
-        if (epoch !== startEpoch || destroyed) break
+        if (epoch() !== startEpoch || destroyed()) break
         fetched.push(await fetchAnnouncement(id, action))
       }
       if (fetched.includes('gone')) countsDue = true
       // A fetch that answered carries counts read after everything told
       // in this wait: no other read is needed.
-      if (countsDue && !fetched.includes('placed') && epoch === startEpoch && !destroyed) {
+      if (countsDue && !fetched.includes('placed') && epoch() === startEpoch && !destroyed()) {
         if (await refreshLists({ list: false }, false)) countsRetryStreak = 0
-        else if (epoch === startEpoch && !destroyed) retryCounts()
+        else if (epoch() === startEpoch && !destroyed()) retryCounts()
       }
     } catch {
       // Nothing of a fetch is worth an unhandled rejection: the next read
@@ -1687,7 +1504,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     id: string,
     action: 'published' | 'updated'
   ): Promise<'placed' | 'gone' | 'failed'> {
-    const startEpoch = epoch
+    const startEpoch = epoch()
     // A fetch of it in flight is the older one, and asks again (this one).
     supersede([id])
     const response = http.item(id)
@@ -1695,7 +1512,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // `item`) reads as no copy, never a rejection.
     const fetched: Promise<InboxItem | null> = response.then(
       (res) =>
-        epoch !== startEpoch || destroyed || !isItem(res?.item) ? null : normalizeItem(res.item),
+        epoch() !== startEpoch || destroyed() || !isItem(res?.item)
+          ? null
+          : normalizeItem(res.item),
       () => {
         if (itemCache.get(id) === fetched) itemCache.delete(id)
         return null
@@ -1708,7 +1527,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     try {
       res = await response
     } catch (error) {
-      if (epoch !== startEpoch || destroyed) return 'failed'
+      if (epoch() !== startEpoch || destroyed()) return 'failed'
       if (typeof error === 'object' && error !== null && isNotFound(error)) {
         // Not for me: nothing to undo for a new one; an edit took a listed
         // (or counted) one away from me.
@@ -1718,7 +1537,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       return 'failed'
     }
-    if (epoch !== startEpoch || destroyed) return 'failed'
+    if (epoch() !== startEpoch || destroyed()) return 'failed'
     if (!isItem(res?.item)) {
       if (itemCache.get(id) === fetched) itemCache.delete(id)
       return 'failed'
@@ -1732,9 +1551,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // An answer without counts (a hand-written route) places the item only.
     const hasCounts = typeof res.counts === 'object' && res.counts !== null
     if (hasCounts) {
-      noteServerTime(res.counts)
-      setCounts(res.counts)
-      rearmPause()
+      takeCounts(res.counts)
       lowerVisible(res.counts.visible)
     }
     const msg: RealtimeMessage = { event: 'arrived', id, counts: res.counts }
@@ -1748,13 +1565,10 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     // an edit, nor while paused or outside the person's hours.
     if (action === 'published' && res.quiet !== true) work.push(announce(id))
     await Promise.all(work)
-    if (destroyed) return 'failed'
+    if (destroyed()) return 'failed'
     rearm()
     return hasCounts ? 'placed' : 'failed'
   }
-
-  // Whether the shared prop says announcements are on (its `announcements` key).
-  let announcementsOn = false
 
   /**
    * Brings back the loaded announcements whose snooze ended (by the server's clock):
@@ -1809,7 +1623,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * ends.
    */
   function armExpiry() {
-    if (destroyed || (options.clock === undefined && typeof window === 'undefined')) return
+    if (destroyed() || (options.clock === undefined && typeof window === 'undefined')) return
     const target = expiryTarget()
     if (target === null) return disarmExpiry()
     // A timer can sleep through its time (a laptop asleep): one whose time
@@ -1841,7 +1655,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * a random wait, as for a withdrawal. No list is read: what remains is right.
    */
   function expire() {
-    if (destroyed) return
+    if (destroyed()) return
     const now = serverNow()
     const ended = (item: InboxItem) => {
       if (!isAnnouncement(item)) return false
@@ -1873,10 +1687,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   // ---- actions ----------------------------------------------------------
 
-  function emit(msg: RealtimeMessage) {
-    for (const fn of [...listeners]) callListener(fn, msg)
-  }
-
   /**
    * Applies a change to every view, then asks the server. On success the server
    * counts win. On failure, when nothing else touched any list or the counts
@@ -1901,7 +1711,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   ): Promise<boolean> {
     // The items the caller named are in flight until it settles (see
     // `pendingChanges`).
-    const marked = destroyed || action === 'seen' || opts.ids === undefined ? [] : opts.ids
+    const marked = destroyed() || action === 'seen' || opts.ids === undefined ? [] : opts.ids
     beginChange(marked, action)
     try {
       return await applyOptimistic(action, match, call, opts)
@@ -1944,13 +1754,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     call: () => Promise<ChangeResponse>,
     opts: { result?: InboxResult; until?: string; counts?: InboxCounts; ids?: string[] } = {}
   ): Promise<boolean> {
-    if (destroyed) return false
+    if (destroyed()) return false
     // An item that moved to the top under a new id is gone under its old one: the
     // server would only answer 404.
     if (opts.ids !== undefined && opts.ids.length > 0 && opts.ids.every((id) => replaced.has(id))) {
       return false
     }
-    const startEpoch = epoch
+    const startEpoch = epoch()
     const all = liveViews()
     const before = new Map(all.map((v) => [v, vget(v)]))
     const startSeq = new Map(all.map((v) => [v, v.seq]))
@@ -1993,7 +1803,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     try {
       const res = await ownWrite(call)
       close(false)
-      if (epoch !== startEpoch) return true
+      if (epoch() !== startEpoch) return true
       if (action === 'delete') {
         for (const v of views.values()) {
           for (const id of ids) v.tombstones.add(id)
@@ -2052,9 +1862,9 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // on its way to being committed. One more read, a little later.
         if (truth !== null && !truth.applied && !truth.failed) {
           await sleep(SECOND_REREAD_MS, startEpoch)
-          truth = epoch === startEpoch ? await readTruth(stepIds, action, startEpoch) : null
+          truth = epoch() === startEpoch ? await readTruth(stepIds, action, startEpoch) : null
         }
-        if (epoch !== startEpoch || destroyed) {
+        if (epoch() !== startEpoch || destroyed()) {
           close(true)
           return false
         }
@@ -2069,12 +1879,12 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       // that no longer exists.
       if (steps.size > 0 && [...steps.keys()].every((id) => replaced.has(id))) {
         close(true)
-        if (epoch !== startEpoch) return false
+        if (epoch() !== startEpoch) return false
         // No newer counts came since the guess: the server's word replaces it.
         if (get().counts === appliedCounts) {
           try {
             const fresh = await http.counts()
-            if (epoch === startEpoch) takeAnswerCounts(fresh.counts)
+            if (epoch() === startEpoch) takeAnswerCounts(fresh.counts)
           } catch {
             // Counts stay as they are until the next server answer.
           }
@@ -2098,15 +1908,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         supersede(asked)
         const copies = await Promise.all(asked.map((id) => fetchItem(id)))
         if (
-          epoch === startEpoch &&
-          !destroyed &&
+          epoch() === startEpoch &&
+          !destroyed() &&
           asked.every((id, i) => copies[i] === null && notFound.has(id))
         ) {
           close(true)
           for (const id of asked) dropAnnouncement(id)
           try {
             const fresh = await http.counts()
-            if (epoch === startEpoch) takeAnswerCounts(fresh.counts)
+            if (epoch() === startEpoch) takeAnswerCounts(fresh.counts)
           } catch {
             // Counts stay as they are until the next server answer.
           }
@@ -2125,7 +1935,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         })
         .map(([id]) => id)
       close(true)
-      if (epoch !== startEpoch) return false
+      if (epoch() !== startEpoch) return false
       supersede(crossed)
       const again = () =>
         Promise.all(
@@ -2190,7 +2000,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       const refetched = again()
       try {
         const fresh = await http.counts()
-        if (epoch === startEpoch) takeAnswerCounts(fresh.counts)
+        if (epoch() === startEpoch) takeAnswerCounts(fresh.counts)
       } catch {
         // Counts stay as they are until the next server answer.
       }
@@ -2233,21 +2043,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         }
       })
     )
-    if (destroyed || epoch !== startEpoch) return null
+    if (destroyed() || epoch() !== startEpoch) return null
     return { copies, applied, failed, counts }
-  }
-
-  /** Waits `ms` on the store's clock; a reset or a destroy ends it early. */
-  function sleep(ms: number, startEpoch: number): Promise<void> {
-    return new Promise((resolve) => {
-      if (destroyed || epoch !== startEpoch) return resolve()
-      const done = () => {
-        sleeps.delete(done)
-        resolve()
-      }
-      const handle = clock.setTimer(done, ms)
-      sleeps.set(done, handle)
-    })
   }
 
   /**
@@ -2257,7 +2054,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   async function settleTruth(truth: Truth, startEpoch: number) {
     const counting = truth.counts.then((counts) => {
-      if (counts !== null && epoch === startEpoch) takeAnswerCounts(counts)
+      if (counts !== null && epoch() === startEpoch) takeAnswerCounts(counts)
     })
     await Promise.all(
       [...truth.copies].map(async ([id, copy]) => {
@@ -2266,7 +2063,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
           return
         }
         const item = await fetchToPlace(id)
-        if (!item || destroyed || epoch !== startEpoch) return
+        if (!item || destroyed() || epoch() !== startEpoch) return
         for (const v of liveViews()) placeItem(v, item)
       })
     )
@@ -2291,11 +2088,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     }
     const counting = http.counts().then(
       (res) => {
-        if (epoch === startEpoch) takeAnswerCounts(res.counts)
+        if (epoch() === startEpoch) takeAnswerCounts(res.counts)
       },
       () => {}
     )
-    await Promise.all([counting, ...reloadLoaded(!realtimeLive)])
+    await Promise.all([counting, ...reloadLoaded(!realtimeLive())])
     // After the reloads: one landing would drop a copy placed before it.
     await again()
     rearm()
@@ -2310,7 +2107,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * `groupMutes`) keeps a copy fetched around it from undoing it.
    */
   async function muteGroup(item: InboxItem, muted: boolean) {
-    if (destroyed || item.group === null || replaced.has(item.id)) return
+    if (destroyed() || item.group === null || replaced.has(item.id)) return
     // The copy a list shows may be newer than the caller's.
     const current = findListed(item.id) ?? item
     if (current.muted === muted) return
@@ -2338,7 +2135,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     call: () => Promise<ChangeResponse>,
     applied: (startEpoch: number) => Promise<boolean>
   ) {
-    const startEpoch = epoch
+    const startEpoch = epoch()
     const entry = recordMute(group, muted, true)
     // Copies read from now on are the server's word.
     const settle = () => {
@@ -2351,17 +2148,17 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     patch({ actionError: null })
     try {
       const res = await ownWrite(call)
-      if (epoch !== startEpoch) return
+      if (epoch() !== startEpoch) return
       settle()
       takeAnswerCounts(res.counts)
       emit({ event: 'changed', change: res.change, counts: res.counts })
     } catch (error) {
-      if (epoch !== startEpoch) return
+      if (epoch() !== startEpoch) return
       // No answer in time: the server may have muted anyway, and this tab gets no
       // echo of its own change. It is read again, and the error stays only if it was
       // not applied.
       if (error instanceof InboxTimeoutError && (await applied(startEpoch))) {
-        if (epoch !== startEpoch || destroyed) return
+        if (epoch() !== startEpoch || destroyed()) return
         settle()
         // Saved after all: the other tabs hear of it with the newest counts this tab
         // holds.
@@ -2369,7 +2166,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         emit({ event: 'changed', change: { action, ids: [], group }, counts: get().counts })
         return
       }
-      if (epoch !== startEpoch || destroyed) return
+      if (epoch() !== startEpoch || destroyed()) return
       // No copy takes it from here on. A later mute or unmute of the group decides
       // what the lists show; otherwise they go back.
       if (groupMutes.get(group) === entry) {
@@ -2387,7 +2184,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function groupUnmuted(group: string, startEpoch: number): Promise<boolean> {
     try {
       const res = await http.mutes()
-      if (epoch !== startEpoch || destroyed) return false
+      if (epoch() !== startEpoch || destroyed()) return false
       takeAnswerCounts(res.counts)
       return !res.mutes.some((m) => m.group === group)
     } catch {
@@ -2422,35 +2219,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   async function muteApplied(id: string, muted: boolean, startEpoch: number): Promise<boolean> {
     for (let read = 0; read < 2; read++) {
       if (read > 0) await sleep(SECOND_REREAD_MS, startEpoch)
-      if (destroyed || epoch !== startEpoch) return false
+      if (destroyed() || epoch() !== startEpoch) return false
       supersede([id])
       const copy = await fetchItem(id)
       if (copy === null) return false
       if (copy.muted === muted) return true
     }
     return false
-  }
-
-  /** Forgets everything tied to the current inbox (logout or another one). */
-  function reset() {
-    epoch++
-    pageSeq++
-    // The previous inbox's requests are aborted so none runs on, or keeps its timer,
-    // up to the timeout. Their answers would be ignored anyway (`epoch`, `seq`).
-    http.abortAll()
-    // The lists first, then the item records, then the counts, then the app.
-    for (const fn of [...resetHooks.list]) fn()
-    for (const fn of [...resetHooks.items]) fn()
-    for (const [done, handle] of [...sleeps]) {
-      clock.clearTimer(handle)
-      done()
-    }
-    // Their answers are the previous inbox's (see `setPause`).
-    pauseOps.length = 0
-    serverAnchor = null
-    resetWake()
-    announcementsOn = false
-    for (const fn of [...resetHooks.public]) callListener(fn, undefined)
   }
 
   function markAll(
@@ -2563,12 +2338,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         : !stale || !vget(v).loaded
       // A revision that moved with no realtime to say what changed: the rows below
       // the first page may have missed it too.
-      if (!keep) void reloadInBackground(v, stale && !realtimeLive)
+      if (!keep) void reloadInBackground(v, stale && !realtimeLive())
     }
-  }
-
-  const refresh = async (opts: { list?: boolean } = {}) => {
-    await refreshLists(opts, false)
   }
 
   /**
@@ -2622,7 +2393,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   function hear(counts: InboxCounts) {
     const visible = counts.visible
     lowerVisible(visible)
-    if (realtimeLive) {
+    if (realtimeLive()) {
       // No message tells an announcement while its broadcast is off: a newest entry
       // nothing told is one, and the lists reload for it as they would without
       // realtime.
@@ -2649,7 +2420,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    * as newer: an archived or snoozed one never names it.
    */
   function untold(mark: string | null | undefined): mark is string {
-    if (typeof mark !== 'string' || !announcementsOn) return false
+    if (typeof mark !== 'string' || !announcementsOn()) return false
     if (get().announcementChannels.length > 0) return false
     if (toldLatest !== undefined && mark <= toldLatest) return false
     if (itemCache.has(mark)) return false
@@ -2669,7 +2440,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
    */
   function settleArrivals(opts: { overWrites?: boolean; force?: boolean } = {}): Promise<void>[] {
     if (heardLatest === undefined && heardVisible === undefined) return []
-    if (!opts.force && (firstPagesInFlight > 0 || (writesInFlight > 0 && !opts.overWrites))) {
+    if (!opts.force && (firstPagesInFlight > 0 || (writesInFlight() > 0 && !opts.overWrites))) {
       return []
     }
     const mark = heardLatest
@@ -2681,80 +2452,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       .map((v) => reloadInBackground(v, true))
   }
 
-  /**
-   * The counts of an answer that reloads no first page: a write, the muted threads,
-   * `loadMore`, a tail check, a poll. Without realtime, a newer `latest` mark or a
-   * higher `visible` count than a list's says something arrived that it lacks (see
-   * `heardLatest`). Returns the reloads it started.
-   */
-  function takeAnswerCounts(next: InboxCounts, poll = false) {
-    noteServerTime(next)
-    setCounts(next)
-    // Every counts answer works the pause out again with a fresh timer: one that
-    // slept through part of the pause would fire late.
-    rearmPause()
-    return [...answerHooks].flatMap((fn) => fn(next, { poll }))
-  }
+  // ---- the snooze wake: the loaded rows ----------------------------------
 
-  /**
-   * Own writes waiting for their answer: a mark heard meanwhile waits for them. Each
-   * answer settles it (`takeAnswerCounts`); a write that fails reads the counts
-   * again or reloads the lists, or else leaves it to the next answer or poll.
-   */
-  let writesInFlight = 0
-  async function ownWrite<T>(call: () => Promise<T>): Promise<T> {
-    writesInFlight++
-    try {
-      return await call()
-    } finally {
-      writesInFlight--
-    }
-  }
-
-  /**
-   * `refresh()`; `markTail` when realtime messages may have been lost (a reconnect):
-   * the rows below a merged first page are then to verify.
-   */
-  async function refreshLists(opts: { list?: boolean }, markTail: boolean): Promise<boolean> {
-    if (destroyed || !get().ready) return false
-    const reloads = [...refreshHooks].flatMap((fn) => fn(opts, markTail))
-    // Taken after the reloads start, so only a later load or a logout
-    // makes this answer stale.
-    const mine = pageSeq
-    try {
-      const res = await http.counts()
-      // A logout or a newer load since then already decided the counts. A newer mark
-      // than the lists' is an arrival no message announced; it waits for the reloads
-      // above to land.
-      if (mine === pageSeq) reloads.push(...takeAnswerCounts(res.counts, true))
-    } catch {
-      // The next poll, reconnect or server answer tries again.
-      await Promise.all(reloads)
-      return false
-    }
-    await Promise.all(reloads)
-    return true
-  }
-
-  // Whether the realtime channel is subscribed and connected (see
-  // `setInboxRealtime`): then the server's messages keep the lists right.
-  let realtimeLive = false
-
-  // ---- the snooze wake timer ----------------------------------------------
-
-  // The armed timer and the time it was armed for.
-  let wakeTimer: unknown = null
-  let wakeFireAt: number | null = null
-  // A wake refresh in flight: the timer is armed again once it is over.
-  let waking = false
-  // How many wake refreshes in a row left a snooze due without bringing anything
-  // back, and when the next may run. Back to 0 once nothing is due or a wake brings
-  // a row back.
-  let wakeStreak = 0
-  let retryAt = 0
-  // An arrival that moved a row to the top (`replaces`) came: a wake did
-  // bring something back.
-  let woke = false
   // Loaded rows still due after wake refreshes, by id, with the time they were due
   // by: after `STUCK_WAKES` the row no longer counts toward the timer until its data
   // changes.
@@ -2777,277 +2476,6 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
     }
     return rows
-  }
-
-  /**
-   * When the next snooze ends: the earliest of `counts.wakeAt` and the
-   * `snoozedUntil` of the loaded items (an own snooze the server has not counted
-   * yet, a row listed with a time gone by), stuck rows aside. `null` when none runs.
-   */
-  function wakeTarget(): number | null {
-    if (!get().ready) return null
-    let target = parseTime(get().counts.wakeAt)
-    for (const item of snoozedRows()) {
-      if (!stuckRow(item)) target = earliest(target, parseTime(item.snoozedUntil))
-    }
-    return target
-  }
-
-  /**
-   * Arms the timer for the next snooze end, or for the wait a snooze still due after
-   * a wake owes. The counts, the loaded rows and the page coming back to the front
-   * call it.
-   */
-  function armWake() {
-    // A server render has no use for it, and a timer would hold its process.
-    if (destroyed || waking || (options.clock === undefined && typeof window === 'undefined')) {
-      return
-    }
-    const target = wakeTarget()
-    const now = clock.now()
-    // Nothing due any more: the next due snooze starts over.
-    if (target === null || target > now) wakeStreak = 0
-    if (target === null) return disarmWake()
-    // Due already: at once (on the next tick), or after the wait it owes.
-    const fireAt = target > now ? target : wakeStreak > 0 ? Math.max(now, retryAt) : now
-    if (wakeTimer !== null && wakeFireAt === fireAt && fireAt > now) return
-    disarmWake()
-    wakeFireAt = fireAt
-    // Past the longest timeout, it wakes up to arm again, closer.
-    const delay = Math.min(Math.max(0, fireAt - now), MAX_TIMER_MS)
-    const clamped = fireAt - now > MAX_TIMER_MS
-    wakeTimer = clock.setTimer(() => {
-      wakeTimer = null
-      wakeFireAt = null
-      if (clamped) rearm()
-      else void wake()
-    }, delay)
-  }
-
-  function disarmWake() {
-    if (wakeTimer !== null) clock.clearTimer(wakeTimer)
-    wakeTimer = null
-    wakeFireAt = null
-  }
-
-  /** Forgets the timer and what the wakes so far learned (another inbox, destroy). */
-  function resetWake() {
-    disarmWake()
-    wakeStreak = 0
-    retryAt = 0
-    woke = false
-    stuck.clear()
-  }
-
-  /**
-   * A snooze ended: the server's read brings it back on top as new. With realtime
-   * the counts are all it takes; without, `refresh()` reloads the lists too. An
-   * automatic action: a failure is silent. A snooze still due after it waits 5 s,
-   * then twice as long each wake that brings nothing back, up to 5 minutes.
-   */
-  async function wake() {
-    if (destroyed || waking) return
-    waking = true
-    woke = false
-    const before = get().counts.unread
-    // An announcement's snooze ends in place, under its id, and nothing
-    // tells it: the loaded rows come back here.
-    const returned = endAnnouncementSnoozes()
-    const visibleBefore = new Map(liveViews().map((v) => [v, v.visible]))
-    try {
-      // Without realtime the reload brings the row back, and the rows below its
-      // first page are to verify: one may be the old id of the row that came back on
-      // top.
-      await refreshLists({ list: !realtimeLive }, !realtimeLive)
-    } finally {
-      waking = false
-    }
-    if (destroyed) return
-    // With realtime, a list that never held a returning announcement learns of it
-    // only from the counts: more rows visible than it was read with, beyond those
-    // brought back above. Only while announcements are on.
-    const visible = get().counts.visible
-    if (realtimeLive && announcementsOn && typeof visible === 'number') {
-      for (const [v, read] of visibleBefore) {
-        if (vget(v).loaded && read !== undefined && visible > read + returned) {
-          void reloadInBackground(v)
-        }
-      }
-    }
-    const now = clock.now()
-    const target = wakeTarget()
-    if (target !== null && target <= now) {
-      if (woke || get().counts.unread > before) {
-        wakeStreak = 0
-      } else {
-        wakeStreak++
-        retryAt = now + Math.min(WAKE_RETRY_MS * 2 ** (wakeStreak - 1), WAKE_RETRY_MAX_MS)
-      }
-    }
-    // The loaded rows the wake left due: a row the server cannot wake stops
-    // counting after a few.
-    const due = new Set<string>()
-    for (const item of snoozedRows()) {
-      const until = parseTime(item.snoozedUntil)
-      if (until === null || until > now) continue
-      due.add(item.id)
-      const entry = stuck.get(item.id)
-      if (entry && entry.until === item.snoozedUntil) entry.wakes++
-      else stuck.set(item.id, { until: item.snoozedUntil!, wakes: 1 })
-    }
-    for (const id of [...stuck.keys()]) if (!due.has(id)) stuck.delete(id)
-    rearm()
-  }
-
-  // A timer can sleep through its time (a laptop asleep, a background tab):
-  // the page coming back to the front arms it again.
-  const onFront = () => {
-    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
-      rearm()
-      rearmPause()
-    }
-  }
-  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFront)
-  if (typeof window !== 'undefined') {
-    window.addEventListener('pageshow', onFront)
-    window.addEventListener('focus', onFront)
-  }
-  const offFront = () => {
-    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onFront)
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('pageshow', onFront)
-      window.removeEventListener('focus', onFront)
-    }
-  }
-
-  // ---- the pause --------------------------------------------------------
-  // Adapted from inertiaui/notifications (js/inbox.ts: `pausedUntil`,
-  // `watchPause`, `pause()` and `resume()`), MIT, © Protone Media B.V.
-
-  // The timer that clears the pause at its end, and the end it waits for.
-  let pauseTimer: unknown = null
-  let pauseTimerFor: string | null = null
-
-  /**
-   * Arms the timer for the end of the pause shown (`pausedUntil`), or disarms it
-   * when nothing is paused. Every write of the state calls it.
-   */
-  function armPause() {
-    // A server render has no use for it, and a timer would hold its process.
-    if (destroyed || (options.clock === undefined && typeof window === 'undefined')) return
-    const until = get().pausedUntil
-    if (until !== null && until === pauseTimerFor && pauseTimer !== null) return
-    disarmPause()
-    const end = parseTime(until)
-    if (until === null || end === null) return
-    pauseTimerFor = until
-    pauseTimer = clock.setTimer(
-      () => {
-        pauseTimer = null
-        pauseTimerFor = null
-        refreshPause()
-      },
-      Math.min(Math.max(0, end - serverNow()), MAX_TIMER_MS)
-    )
-  }
-
-  function disarmPause() {
-    if (pauseTimer !== null) clock.clearTimer(pauseTimer)
-    pauseTimer = null
-    pauseTimerFor = null
-  }
-
-  /**
-   * Works the pause out again (its end may have passed, an operation settled): a new
-   * state only when what shows changes.
-   */
-  function refreshPause() {
-    if (destroyed) return
-    if (shownPause(get()) !== get().pausedUntil) patch({})
-    else armPause()
-  }
-
-  /** `refreshPause` with a fresh timer (after a sleep, or a new reading of the clock). */
-  function rearmPause() {
-    if (destroyed) return
-    disarmPause()
-    refreshPause()
-  }
-
-  /**
-   * Pauses until `until` (ISO), or resumes (`null`): shown at once over the server's
-   * value, until the answer. The answer's counts are taken like any write's and
-   * relayed to the other tabs. A failure goes back to the last known server value
-   * and sets `actionError`. A timeout reads the counts again (twice, a few seconds
-   * apart) before deciding; the pause stays on screen meanwhile.
-   */
-  async function setPause(until: string | null): Promise<void> {
-    const startEpoch = epoch
-    const op = { until }
-    pauseOps.push(op)
-    patch({ actionError: null })
-    // An answer settles its operation and every one made before it: the server read
-    // them first.
-    const settle = (answered: boolean) => {
-      const index = pauseOps.indexOf(op)
-      if (index === -1) return
-      pauseOps.splice(answered ? 0 : index, answered ? index + 1 : 1)
-    }
-    try {
-      const res = await ownWrite(() => (until === null ? http.resume() : http.pause(until)))
-      if (epoch !== startEpoch || destroyed) return
-      settle(true)
-      takeAnswerCounts(res.counts)
-      refreshPause()
-      emit({ event: 'changed', change: res.change, counts: res.counts })
-    } catch (error) {
-      // A newer operation answered meanwhile and settled this one: it reports for
-      // itself.
-      const superseded = () => !pauseOps.includes(op)
-      if (epoch !== startEpoch || destroyed || superseded()) return
-      if (error instanceof InboxTimeoutError) {
-        const counts = await pauseApplied(until, startEpoch)
-        if (epoch !== startEpoch || destroyed || superseded()) return
-        if (counts !== null) {
-          settle(true)
-          refreshPause()
-          // Saved after all: the other tabs hear of it as they would from the
-          // answer.
-          const action = until === null ? 'resume' : 'pause'
-          emit({ event: 'changed', change: { action, ids: [] }, counts })
-          return
-        }
-      }
-      settle(false)
-      patch({ actionError: toError(error) })
-    }
-  }
-
-  /**
-   * Whether a timed-out pause or resume was saved anyway: the server's counts read
-   * again show its end (`null`: resumed), twice at most. Resolves with the counts
-   * that showed it, or `null` when none did, they cannot be read, or the inbox
-   * changed meanwhile.
-   */
-  async function pauseApplied(
-    until: string | null,
-    startEpoch: number
-  ): Promise<InboxCounts | null> {
-    for (let read = 0; read < 2; read++) {
-      if (read > 0) await sleep(SECOND_REREAD_MS, startEpoch)
-      if (destroyed || epoch !== startEpoch) return null
-      let counts: InboxCounts
-      try {
-        const res = await http.counts()
-        counts = res.counts
-      } catch {
-        return null
-      }
-      if (destroyed || epoch !== startEpoch) return null
-      takeAnswerCounts(counts)
-      if (samePauseEnd(counts.pausedUntil ?? null, until)) return counts
-    }
-    return null
   }
 
   function createView(name: string): ViewCtl {
@@ -3082,7 +2510,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       subscribe(fn) {
         // A component that kept a reference across a release brings the view back
         // rather than watching a dead one.
-        if (v.released && !views.has(name) && !destroyed) {
+        if (v.released && !views.has(name) && !destroyed()) {
           v.released = false
           views.set(name, v)
         }
@@ -3132,7 +2560,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       reload: () => reloadInBackground(v),
       prime(initial, opts = {}) {
         const s = vget(v)
-        if (destroyed || v.released || v.subscribers > 0 || v.waiting) return
+        if (destroyed() || v.released || v.subscribers > 0 || v.waiting) return
         if (s.loaded || s.loading) return
         if (initial.filter !== undefined) v.requested = initial.filter
         vpatch(v, primed(initial))
@@ -3214,6 +2642,63 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   // The end of an announcement is watched on the same occasions as the wake.
   onRearm(armExpiry)
 
+  addWakeSource({
+    // The loaded rows' snoozes: an own one the server has not counted yet, a row
+    // listed with a time gone by. Stuck rows aside.
+    target() {
+      let target: number | null = null
+      for (const item of snoozedRows()) {
+        if (!stuckRow(item)) target = earliest(target, parseTime(item.snoozedUntil))
+      }
+      return target
+    },
+    before() {
+      // An announcement's snooze ends in place, under its id, and nothing
+      // tells it: the loaded rows come back here.
+      const returned = endAnnouncementSnoozes()
+      const visibleBefore = new Map(liveViews().map((v) => [v, v.visible]))
+      return { returned, visibleBefore }
+    },
+    after({ returned, visibleBefore }) {
+      // With realtime, a list that never held a returning announcement learns of it
+      // only from the counts: more rows visible than it was read with, beyond those
+      // brought back above. Only while announcements are on.
+      const visible = get().counts.visible
+      if (realtimeLive() && announcementsOn() && typeof visible === 'number') {
+        for (const [v, read] of visibleBefore) {
+          if (vget(v).loaded && read !== undefined && visible > read + returned) {
+            void reloadInBackground(v)
+          }
+        }
+      }
+    },
+    settle(_prepared, now) {
+      // The loaded rows the wake left due: a row the server cannot wake stops
+      // counting after a few.
+      const due = new Set<string>()
+      for (const item of snoozedRows()) {
+        const until = parseTime(item.snoozedUntil)
+        if (until === null || until > now) continue
+        due.add(item.id)
+        const entry = stuck.get(item.id)
+        if (entry && entry.until === item.snoozedUntil) entry.wakes++
+        else stuck.set(item.id, { until: item.snoozedUntil!, wakes: 1 })
+      }
+      for (const id of [...stuck.keys()]) if (!due.has(id)) stuck.delete(id)
+    },
+    reset: () => stuck.clear(),
+  })
+
+  // The messages say what arrives from now on: what was heard before is caught
+  // up first (`catchUpBeforeLive`).
+  onRealtime((live) => {
+    if (live) {
+      heardLatest = undefined
+      heardVisible = undefined
+    }
+  })
+  onCatchUp(() => settleArrivals({ force: true }))
+
   addReceiveStage(
     {
       // A relay from another tab or a realtime message: fewer visible rows
@@ -3240,7 +2725,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         // once, as without realtime (`hear`).
         const visible = received.counts.visible
         if (
-          realtimeLive &&
+          realtimeLive() &&
           msg.event === 'changed' &&
           (msg.change.action === 'unsnooze' || msg.change.action === 'unarchive') &&
           msg.change.ids.some((id) => !known.has(id)) &&
@@ -3253,7 +2738,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         }
         // Its counts may name an announcement nothing told (their broadcast
         // off): the lists reload for it, as for an answer's (`hear`).
-        if (realtimeLive && untold(received.counts.latest)) {
+        if (realtimeLive() && untold(received.counts.latest)) {
           if (newerMark(received.counts.latest, heardLatest ?? null)) {
             heardLatest = received.counts.latest
           }
@@ -3319,6 +2804,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
 
   onHydrate((h) => {
     const { prop } = h
+    if (!h.rendered) pageSeen = true
     if (prop === undefined) {
       for (const v of views.values()) if (v.waiting) vpatch(v, { loading: false })
       return
@@ -3406,124 +2892,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
   }, 'after')
 
   const api: InboxApi = {
-    store: shared.store,
+    ...countsPart.api,
     view,
-
-    hydrate(prop, opts = {}) {
-      if (destroyed) return
-      const rendered = opts.rendered === true
-      if (!rendered) pageSeen = true
-      const s = get()
-      const source = opts.source ?? 'server'
-      const info: HydrateInfo = {
-        prop,
-        source,
-        same: false,
-        switched: false,
-        stale: false,
-        old: source === 'history' || source === 'cached',
-        next: {},
-        rendered,
-      }
-      if (prop === undefined) {
-        runHydrate('before', info)
-        if (!s.ready && !s.inboxAbsent) patch({ inboxAbsent: true })
-        runHydrate('after', info)
-        return
-      }
-      if (prop === null) {
-        reset()
-        runHydrate('before', info)
-        // `pendingActions` also locks the actions still running; they release it
-        // when they settle. Dropping it here would let a second click run the action
-        // again.
-        setShared({
-          ...initialShared(),
-          pendingActions: get().pendingActions,
-          pendingChanges: get().pendingChanges,
-          inboxAbsent: true,
-          signedOut: true,
-        })
-        runHydrate('after', info)
-        return
-      }
-      // Props that did not just come from the server (client-side visit, history,
-      // prefetch) may predate a change this store confirmed: taking their counts
-      // would undo it. They still count as the first page or when they name another
-      // inbox.
-      info.same = s.ready && sameInbox(prop, s)
-      if (source !== 'server' && info.same) {
-        runHydrate('before', info)
-        runHydrate('after', info)
-        if (info.old) void refresh({ list: false })
-        return
-      }
-      // The identity key, the channel and the url: when any changes this is someone
-      // else's inbox, even if both revisions match (two users without notifications
-      // both have none). Nothing of the previous one may survive.
-      const switched = s.ready && !info.same
-      info.switched = switched
-      if (switched) reset()
-      info.stale = s.ready && !switched && prop.revision !== s.revision
-      // The lists lower what they were read with before the write below: its
-      // notification arms the wake, which reads them.
-      runHydrate('before', info)
-
-      // The revision only says whether the lists are stale; the rest of the prop is
-      // always the server's latest word. Equal values keep their references, so an
-      // unchanged visit re-renders nothing.
-      const categories = prop.categories ?? []
-      const tabs = prop.tabs ?? []
-      const filterCategories = chipsOf(prop)
-      const categoryFilter = filterCategories.length > 0
-      const selectable = prop.selectable ?? true
-      const identity = prop.identity ?? null
-      const next = info.next
-      if (!s.ready) next.ready = true
-      if (s.inboxAbsent) next.inboxAbsent = false
-      if (s.signedOut) next.signedOut = false
-      // The server's page is the inbox as it is now: count from here.
-      if (prop.url !== s.url) next.url = prop.url
-      if (prop.channel !== s.channel) next.channel = prop.channel
-      if (identity !== s.identity) next.identity = identity
-      if (prop.revision !== s.revision) next.revision = prop.revision
-      if (!sameList(prop.allowedActions, s.allowedActions)) {
-        next.allowedActions = prop.allowedActions
-      }
-      if (!sameEntries(categories, s.categories)) next.categories = categories
-      if (!sameEntries(tabs, s.tabs)) next.tabs = tabs
-      if (categoryFilter !== s.categoryFilter) next.categoryFilter = categoryFilter
-      if (!sameEntries(filterCategories, s.filterCategories)) {
-        next.filterCategories = filterCategories
-      }
-      if (selectable !== s.selectable) next.selectable = selectable
-      // Pausing and preferences turned on or off with the config: the
-      // prop says so on every page (absent keys are off).
-      const pauseOptions = pauseOf(prop)
-      if (!samePause(pauseOptions, s.pauseOptions)) next.pauseOptions = pauseOptions
-      const preferences = prop.preferences === true
-      if (preferences !== s.preferences) next.preferences = preferences
-      const announcements = announcementsOf(prop)
-      announcementsOn = typeof prop.announcements === 'object' && prop.announcements !== null
-      if (!sameList(announcements.channels, s.announcementChannels)) {
-        next.announcementChannels = announcements.channels
-      }
-      if (announcements.spread !== s.announcementSpread) {
-        next.announcementSpread = announcements.spread
-      }
-      // Another inbox starts from its own counts; the same one only moves
-      // forward in time.
-      const counts = switched || !s.ready ? prop.counts : latest(s.counts, prop.counts)
-      if (!sameCounts(counts, s.counts)) next.counts = counts
-      if (switched) next.actionError = null
-      if (Object.keys(next).length > 0) patch(next)
-      runHydrate('after', info)
-      // Another inbox starts with no timer (`reset`): armed for its own counts even
-      // if they equal the previous inbox's.
-      if (switched) rearm()
-      // Adopted for lack of anything better, but old: ask for the counts.
-      if (info.old) void refresh({ list: false })
-    },
 
     read: (id) => act(optimistic('read', byId(id), () => http.act(id, 'read'), { ids: [id] })),
     unread: (id) =>
@@ -3551,14 +2921,14 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
     async snooze(id, until) {
       const time = snoozeTime(until, clock.now())
-      if (destroyed) return
+      if (destroyed()) return
       await optimistic('snooze', byId(id), () => http.act(id, 'snooze', { until: time }), {
         until: time,
         ids: [id],
       })
     },
     async unsnooze(id) {
-      if (destroyed) return
+      if (destroyed()) return
       // A copy the lists show without a snooze is in the inbox already.
       const listed = findListed(id)
       if (listed !== undefined && listed.snoozedUntil === null) return
@@ -3569,15 +2939,15 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     async mutes() {
       // Abandoned (a destroyed store, another inbox meanwhile): rejected, never
       // `[]`, which a screen would show as "no muted threads".
-      if (destroyed) throw new InboxAbortedError()
-      const startEpoch = epoch
+      if (destroyed()) throw new InboxAbortedError()
+      const startEpoch = epoch()
       const res = await http.mutes()
-      if (epoch !== startEpoch || destroyed) throw new InboxAbortedError()
+      if (epoch() !== startEpoch || destroyed()) throw new InboxAbortedError()
       takeAnswerCounts(res.counts)
       return res.mutes
     },
     async unmuteGroup(group) {
-      if (destroyed || typeof group !== 'string' || group === '') return
+      if (destroyed() || typeof group !== 'string' || group === '') return
       await setGroupMute(
         group,
         false,
@@ -3585,41 +2955,13 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         (startEpoch) => groupUnmuted(group, startEpoch)
       )
     },
-    pause(until) {
-      // A preset counts from the server clock estimate, as the menu showing its end
-      // does (`pauseChoices` with `serverNow()`), so a wrong browser clock never
-      // picks another day than the menu showed. See `pauseEnd`.
-      const time =
-        until === 'tomorrow'
-          ? pauseEnd('tomorrow', new Date(serverNow())).getTime()
-          : typeof until === 'number'
-            ? Number.isFinite(until) && until > 0
-              ? pauseEnd(until, new Date(serverNow())).getTime()
-              : Number.NaN
-            : until instanceof Date
-              ? until.getTime()
-              : typeof until === 'string'
-                ? Date.parse(until)
-                : Number.NaN
-      if (Number.isNaN(time)) {
-        return Promise.reject(
-          new TypeError('[adonis-inertia-notifications] pause needs a valid date for `until`')
-        )
-      }
-      if (destroyed || !get().ready || get().pauseOptions === null) return Promise.resolve()
-      return setPause(new Date(time).toISOString())
-    },
-    resume() {
-      if (destroyed || get().pausedUntil === null) return Promise.resolve()
-      return setPause(null)
-    },
     markAllRead: (scope) => act(markAll('read', scope)),
     markAllSeen: (scope) => act(markAll('seen', { view: scope?.view })),
     archiveAll: (scope) => act(markAll('archive', scope)),
 
     async batch(action, ids, opts = {}) {
       const until = action === 'snooze' ? snoozeTime(opts.until, clock.now()) : undefined
-      if (destroyed) return []
+      if (destroyed()) return []
       const unique = [...new Set(ids)]
       const chunks: string[][] = []
       for (let i = 0; i < unique.length; i += BATCH_SIZE) {
@@ -3647,7 +2989,7 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
     },
 
     open(item, event) {
-      if (destroyed || event?.defaultPrevented) return
+      if (destroyed() || event?.defaultPrevented) return
       // The copy a list shows may be newer than the one the caller holds.
       const current = collectKnown().get(item.id) ?? item
       if (current.readAt === null) void api.read(item.id)
@@ -3661,17 +3003,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       runAction(linkTo(href), options.bindings ?? null)
     },
 
-    serverNow,
-
     onArrival(listener) {
       arrivalListeners.add(listener)
       return () => {
         arrivalListeners.delete(listener)
       }
-    },
-
-    clearError() {
-      if (get().actionError !== null) patch({ actionError: null })
     },
 
     releaseView(name) {
@@ -3688,69 +3024,8 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       waiting?.done.forEach((resolve) => resolve())
     },
 
-    destroy() {
-      if (destroyed) return
-      // Every view's seq moves, so whatever is in flight lands nowhere.
-      reset()
-      destroyed = true
-      resetWake()
-      disarmPause()
-      offWake()
-      offFront()
-      page?.removeEventListener('visibilitychange', onPageShown)
-      for (const v of views.values()) {
-        const waiting = v.waiting
-        v.waiting = null
-        waiting?.done.forEach((resolve) => resolve())
-      }
-      listeners.clear()
-      arrivalListeners.clear()
-      receiveListeners.clear()
-      resetListeners.clear()
-      replaceListeners.clear()
-      snoozeListeners.clear()
-      endListeners.clear()
-    },
-
-    // Both origins are handled the same way; the parameter lets the caller tell them
-    // apart.
-    async receive(received) {
-      if (destroyed) return
-      // The bell shows the new counts now; lists in flight wait for their page.
-      noteServerTime(received.counts)
-      setCounts(received.counts)
-      rearmPause()
-      const stages = receiveStages.map((e) => e.stage)
-      let msg: RealtimeMessage | null = received
-      for (const stage of stages) {
-        if (stage.filter) msg = stage.filter(msg)
-        if (msg === null) return
-      }
-      if (msg.event === 'arrived' && msg.replaces !== undefined) {
-        // A row came back on top: if a snooze woke, the next wake need not wait.
-        woke = true
-        if (wakeStreak > 0) wakeStreak = 0
-      }
-      // Per message: a listener a prepare calls may hand the store another one.
-      const prepared = stages.map((stage) => stage.prepare?.(msg))
-      const work: Array<Promise<void>> = []
-      stages.forEach((stage, i) => {
-        if (stage.apply) work.push(...stage.apply(msg, received, prepared[i]))
-      })
-      stages.forEach((stage, i) => {
-        if (stage.settle) work.push(...stage.settle(msg, received, prepared[i]))
-      })
-      rearm()
-      await Promise.all(work)
-      if (destroyed) return
-      rearm()
-      for (const fn of [...receiveListeners]) callListener(fn, msg)
-    },
-
-    refresh,
-
     receiveAnnouncement(msg) {
-      if (destroyed || !get().ready) return Promise.resolve()
+      if (destroyed() || !get().ready) return Promise.resolve()
       const { id, action } = msg
       if (action === 'withdrawn') {
         dropAnnouncement(id)
@@ -3761,25 +3036,11 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
       }
       return awaitAnnouncements()
     },
-
-    onChange(listener) {
-      listeners.add(listener)
-      return () => {
-        listeners.delete(listener)
-      }
-    },
-
-    onReceive(listener) {
-      receiveListeners.add(listener)
-      return () => {
-        receiveListeners.delete(listener)
-      }
-    },
   }
   listedLookups.set(api, findListed)
-  internals.set(api, {
-    fetchItem: (id) => (destroyed ? Promise.resolve(null) : fetchItem(id)),
-    onReset: (listener) => onReset(listener, 'public'),
+  aliasCounts(api, countsPart)
+  itemInternals.set(api, {
+    fetchItem: (id) => (destroyed() ? Promise.resolve(null) : fetchItem(id)),
     onReplace(listener) {
       replaceListeners.add(listener)
       return () => {
@@ -3798,30 +3059,21 @@ export function createInboxApi(http: InboxHttp, options: InboxApiOptions = {}): 
         endListeners.delete(listener)
       }
     },
-    setRealtime(live) {
-      realtimeLive = live
-      // The messages say what arrives from now on: what was heard before is caught
-      // up first (`catchUpBeforeLive`).
-      if (live) {
-        heardLatest = undefined
-        heardVisible = undefined
-      }
-    },
-    catchUp: () => settleArrivals({ force: true }),
-    refreshAfterLoss: async () => {
-      await refreshLists({}, true)
-    },
   })
-  // Every new reading of the counts (a page, a message, an answer, a
-  // refresh) arms the wake timer again for its `wakeAt`.
-  let wokenFor = get().counts
-  const offWake = shared.store.subscribe(() => {
-    if (get().counts === wokenFor) return
-    wokenFor = get().counts
-    rearm()
+  onDestroy(() => {
+    page?.removeEventListener('visibilitychange', onPageShown)
+    for (const v of views.values()) {
+      const waiting = v.waiting
+      v.waiting = null
+      waiting?.done.forEach((resolve) => resolve())
+    }
+    arrivalListeners.clear()
+    replaceListeners.clear()
+    snoozeListeners.clear()
+    endListeners.clear()
   })
   pendingSetters.set(api, (id, index) => {
-    if (destroyed) return
+    if (destroyed()) return
     const current = get().pendingActions
     if (index === null) {
       if (!(id in current)) return

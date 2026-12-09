@@ -1,15 +1,14 @@
 import type {
   InboxCategory,
   InboxCounts,
-  InboxItem,
   InboxSharedProp,
   InboxTab,
   RealtimeMessage,
 } from '../../wire.js'
-import type { InboxHttpError } from './http.js'
-import type { AnnouncementEnd } from './inbox_items.js'
-import type { InboxApi } from './inbox_store.js'
+import { InboxTimeoutError, type InboxHttp, type InboxHttpError } from './http.js'
+import { pauseEnd } from './inbox_reducers.js'
 import type { InertiaBindings, PageSource } from './inertia.js'
+import { createStore, type ExternalStore } from './store.js'
 
 /** What every list of the page shares: one per client. */
 export interface InboxSharedState {
@@ -82,6 +81,8 @@ export interface InboxSharedState {
    * real time; `0` without.
    */
   announcementSpread: number
+  /** Whether the notification center's panel is open (`setPanelOpen`). Kept at logout. */
+  panelOpen: boolean
 }
 
 /** The pause menu's presets: minutes, or `'tomorrow'` (see `pauseEnd`). */
@@ -195,6 +196,7 @@ export function initialShared(): InboxSharedState {
     preferences: false,
     announcementChannels: NO_CHANNELS,
     announcementSpread: 0,
+    panelOpen: false,
   }
 }
 
@@ -465,23 +467,151 @@ export function isRetiredFailure(error: unknown): boolean {
   return typeof error === 'object' && error !== null && retiredFailures.has(error)
 }
 
+/**
+ * A part's share of the snooze wake. `target` adds its own due times to
+ * `counts.wakeAt`. Around one wake: `before` runs ahead of the refresh, `after` once
+ * it landed and before the streak is worked out, `settle` after it; what `before`
+ * returns comes back to both. `reset` runs when the wake forgets what it learned.
+ */
+export interface WakeSource<C = unknown> {
+  target(): number | null
+  before?(): C
+  after?(prepared: C): void
+  settle?(prepared: C, now: number): void
+  reset?(): void
+}
+
+/** What the item and the lists reach of the counts. */
+export interface CountsInternal {
+  get(): InboxSharedState
+  /** Writes the shared state (the pause shown is worked out again). */
+  patch(next: Partial<InboxSharedState>): void
+  /** Takes counts when newer than the ones held. */
+  setCounts(next: InboxCounts): void
+  /** `setCounts` plus the server clock and the pause timer, as a message does. */
+  takeCounts(next: InboxCounts): void
+  /** The counts of an answer that reloads no first page; returns the reloads it started. */
+  takeAnswerCounts(next: InboxCounts, poll?: boolean): Array<Promise<void>>
+  /** Reads the counts and runs the refresh hooks; `false` when it could not. */
+  refreshLists(opts: { list?: boolean }, markTail: boolean): Promise<boolean>
+  epoch(): number
+  destroyed(): boolean
+  realtimeLive(): boolean
+  /** Whether the shared prop says announcements are on (its `announcements` key). */
+  announcementsOn(): boolean
+  clock: InboxClock
+  /** Waits `ms` on the store's clock; a reset or a destroy ends it early. */
+  sleep(ms: number, startEpoch: number): Promise<void>
+  /** Tells the `onChange` listeners (the cross-tab relay). */
+  emit(msg: RealtimeMessage): void
+  /** Runs an own write: a mark heard meanwhile waits for it. */
+  ownWrite<T>(call: () => Promise<T>): Promise<T>
+  writesInFlight(): number
+  /** A page fetch started: counts read before it are not the latest word. */
+  bumpPageSeq(): void
+  /** Marks an `actionError` as taken back (see `isRetiredFailure`). */
+  retireFailure(error: object): void
+  /** Arms the wake timer and every timer armed with it. */
+  rearm(): void
+  onReset(fn: () => void, phase: ResetPhase): () => void
+  onHydrate(fn: (info: HydrateInfo) => void, phase: HydratePhase): () => void
+  onAnswer(fn: (counts: InboxCounts, opts: { poll: boolean }) => Array<Promise<void>>): () => void
+  onRefresh(fn: (opts: { list?: boolean }, markTail: boolean) => Array<Promise<void>>): () => void
+  addReceiveStage<C>(stage: ReceiveStage<C>, order: number): () => void
+  addWakeSource<C>(source: WakeSource<C>): () => void
+  /** Timers armed on the same occasions as the wake, ahead of it. */
+  onRearm(fn: () => void): () => void
+  /** Realtime went live or dropped (`setInboxRealtime`). */
+  onRealtime(fn: (live: boolean) => void): () => void
+  /** Realtime is about to go live for the first time (`catchUpBeforeLive`). */
+  onCatchUp(fn: () => Array<Promise<void>>): () => void
+  /** The store is being destroyed, after the counts stopped their timers. */
+  onDestroy(fn: () => void): () => void
+}
+
+export interface InboxCountsApi {
+  /** What every view shares; each view has its own store (`view(name).store`). */
+  store: ExternalStore<InboxSharedState>
+  /**
+   * Feeds the store from the shared prop; `null` clears it (logout). Only a page
+   * from the server (the default) carries fresh counts; from another source the prop
+   * only counts for a first page or another inbox, and a `history` or `cached` page
+   * asks the server for counts. `undefined` is a page without the key: the store is
+   * left alone, but a `load()` waiting for the prop ends.
+   *
+   * `rendered` marks a prop from the page being rendered, not from a page event.
+   */
+  hydrate(
+    prop: InboxSharedProp | null | undefined,
+    opts?: { source?: PageSource; rendered?: boolean }
+  ): void
+  /** Applies a change that happened elsewhere (realtime channel or another tab). */
+  receive(msg: RealtimeMessage, origin?: 'realtime' | 'tab'): Promise<void>
+  /**
+   * Catches up after missed messages (reconnect, polling): fetches the counts and,
+   * unless `list` is false, reloads every loaded view in the background. Without
+   * realtime, a newer `latest` mark reloads a view too. A failure is silent; the
+   * next poll tries again.
+   */
+  refresh(opts?: { list?: boolean }): Promise<void>
+  /**
+   * Pauses notifications until `until`: a preset (minutes, or `'tomorrow'`: 08:00
+   * next day, browser zone), a `Date` or an ISO string. `pausedUntil` shows it at
+   * once. While paused, new notifications are stored and counted but arrive quietly;
+   * locked and critical ones aside. Rejects with a `TypeError` for an invalid date
+   * or preset; does nothing while `pauseOptions` is `null`.
+   */
+  pause(until: number | 'tomorrow' | Date | string): Promise<void>
+  /** Ends the pause now, as `pause()` does; nothing is sent while not paused. */
+  resume(): Promise<void>
+  /**
+   * The store's estimate of the server's clock (ms): the newest `counts.at` plus the
+   * time since it came. Give it as `now` to `pauseChoices` and `pausedLine`.
+   */
+  serverNow(): number
+  /** Clears `actionError`. */
+  clearError(): void
+  /** Local changes that succeeded, for the cross-tab relay. */
+  onChange(listener: (msg: RealtimeMessage) => void): () => void
+  /**
+   * Every message `receive()` applied, once the views took it. Returns a function
+   * that stops it.
+   */
+  onReceive(listener: (msg: RealtimeMessage) => void): () => void
+  /** Whether the notification center's panel is open (`panelOpen`). */
+  setPanelOpen(open: boolean): void
+  /** Stops everything: answers in flight are ignored, later calls do nothing. */
+  destroy(): void
+}
+
+export interface CountsHandle {
+  api: InboxCountsApi
+  internal: CountsInternal
+}
+
 interface Internals {
-  fetchItem(id: string): Promise<InboxItem | null>
   onReset(listener: () => void): () => void
-  onReplace(listener: (moved: { id: string; replaces: string }) => void): () => void
-  onSnooze(listener: (ids: string[]) => void): () => void
-  onAnnouncementEnd(listener: (ended: AnnouncementEnd) => void): () => void
   setRealtime(live: boolean): void
   catchUp(): Promise<void>[]
   refreshAfterLoss(): Promise<void>
 }
-export const internals = new WeakMap<InboxApi, Internals>()
+/**
+ * Each store's counts hooks, by its api. A composed store registers its own api
+ * too, with the same entry, so these functions take either.
+ */
+export const internals = new WeakMap<object, Internals>()
+
+/** Lets `alias` (a store built on these counts) stand for them in the functions below. */
+export function aliasCounts(alias: object, counts: CountsHandle) {
+  const entry = internals.get(counts.api)
+  if (entry) internals.set(alias, entry)
+}
 
 /**
  * Calls `listener` each time the store forgets whose inbox it held (logout, another
  * user or tenant). Internal.
  */
-export function onInboxReset(api: InboxApi, listener: () => void): () => void {
+export function onInboxReset(api: InboxCountsApi, listener: () => void): () => void {
   return internals.get(api)?.onReset(listener) ?? (() => {})
 }
 
@@ -489,7 +619,7 @@ export function onInboxReset(api: InboxApi, listener: () => void): () => void {
  * Tells the store whether its realtime channel is subscribed and connected: the wake
  * then reads only the counts, and a moved revision needs no tail check. Internal.
  */
-export function setInboxRealtime(api: InboxApi, live: boolean): void {
+export function setInboxRealtime(api: InboxCountsApi, live: boolean): void {
   internals.get(api)?.setRealtime(live)
 }
 
@@ -498,7 +628,7 @@ export function setInboxRealtime(api: InboxApi, live: boolean): void {
  * `InboxCounts.latest`) is in no message to come, so the lists behind it reload now.
  * A reconnect uses `refreshAfterLoss`. Internal.
  */
-export function catchUpBeforeLive(api: InboxApi): void {
+export function catchUpBeforeLive(api: InboxCountsApi): void {
   internals.get(api)?.catchUp()
 }
 
@@ -506,6 +636,785 @@ export function catchUpBeforeLive(api: InboxApi): void {
  * `refresh()` after realtime messages may have been lost (a reconnect): the rows
  * below a merged first page are marked to verify. Internal.
  */
-export function refreshAfterLoss(api: InboxApi): Promise<void> {
+export function refreshAfterLoss(api: InboxCountsApi): Promise<void> {
   return internals.get(api)?.refreshAfterLoss() ?? Promise.resolve()
+}
+
+/** A list of hooks; `add` returns the function that removes one. */
+function hooks<F>() {
+  const set = new Set<F>()
+  return {
+    set,
+    add(fn: F): () => void {
+      set.add(fn)
+      return () => {
+        set.delete(fn)
+      }
+    },
+    list: () => [...set],
+  }
+}
+
+/**
+ * The counts of the inbox on their own: the shared state, the server clock, the
+ * pause, the snooze wake, `refresh` and the entry of realtime messages. The item and
+ * the lists hook into it (`internal`); without them it is a bell.
+ */
+export function createInboxCounts(http: InboxHttp, options: InboxApiOptions = {}): CountsHandle {
+  const shared = createStore<InboxSharedState>(initialShared(), SERVER_SHARED)
+  const get = shared.get
+  const changeListeners = hooks<(msg: RealtimeMessage) => void>()
+  const receiveListeners = hooks<(msg: RealtimeMessage) => void>()
+
+  const resetHooks: Record<ResetPhase, ReturnType<typeof hooks<() => void>>> = {
+    list: hooks(),
+    items: hooks(),
+    public: hooks(),
+  }
+  const answerHooks =
+    hooks<(counts: InboxCounts, opts: { poll: boolean }) => Array<Promise<void>>>()
+  const refreshHooks =
+    hooks<(opts: { list?: boolean }, markTail: boolean) => Array<Promise<void>>>()
+  const hydrateHooks: Record<
+    HydratePhase,
+    ReturnType<typeof hooks<(info: HydrateInfo) => void>>
+  > = { before: hooks(), after: hooks() }
+  const runHydrate = (phase: HydratePhase, info: HydrateInfo) => {
+    for (const fn of hydrateHooks[phase].list()) fn(info)
+  }
+  const rearmHooks = hooks<() => void>()
+  const realtimeHooks = hooks<(live: boolean) => void>()
+  const catchUpHooks = hooks<() => Array<Promise<void>>>()
+  const destroyHooks = hooks<() => void>()
+  const wakeSources = hooks<WakeSource<unknown>>()
+
+  // Kept sorted by `order`; equal orders run in the order they were added.
+  const receiveStages: Array<{ stage: ReceiveStage<unknown>; order: number }> = []
+  function addReceiveStage<C>(stage: ReceiveStage<C>, order: number): () => void {
+    const entry = { stage: stage as ReceiveStage<unknown>, order }
+    const at = receiveStages.findIndex((e) => e.order > order)
+    receiveStages.splice(at === -1 ? receiveStages.length : at, 0, entry)
+    return () => {
+      const i = receiveStages.indexOf(entry)
+      if (i !== -1) receiveStages.splice(i, 1)
+    }
+  }
+
+  /** Arms the wake timer and every timer armed with it. */
+  function rearm() {
+    for (const fn of rearmHooks.list()) fn()
+    armWake()
+  }
+
+  // The clock and timers of the snooze wake and of the pause. Declared
+  // before anything that writes the state, which reads it (`shownPause`).
+  const clock: InboxClock = options.clock ?? {
+    now: () => Date.now(),
+    monotonic:
+      typeof performance !== 'undefined' && typeof performance.now === 'function'
+        ? () => performance.now()
+        : undefined,
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
+  }
+
+  // The store's estimate of the server's clock: the newest `counts.at` plus the time
+  // since it came, taking the larger of the monotonic and wall clocks (in some
+  // browsers the monotonic one stops while a laptop sleeps). Each stamp is a lower
+  // bound, so the largest is kept and an old page never pulls it back. `null` until
+  // stamped counts come.
+  let serverAnchor: { at: number; mono: number; wall: number } | null = null
+  const monotonic = () => clock.monotonic?.() ?? clock.now()
+  function serverNow(): number {
+    if (serverAnchor === null) return clock.now()
+    const elapsed = Math.max(monotonic() - serverAnchor.mono, clock.now() - serverAnchor.wall, 0)
+    return serverAnchor.at + elapsed
+  }
+  function noteServerTime(counts: InboxCounts) {
+    const at = counts.at
+    if (typeof at !== 'number' || !Number.isFinite(at) || at <= 0) return
+    if (serverAnchor !== null && at <= serverNow()) return
+    // Anchored on arrival, not when the server read the counts: the estimate starts
+    // behind by the page's load time until newer counts come (known, not fixed).
+    serverAnchor = { at, mono: monotonic(), wall: clock.now() }
+  }
+
+  // `pause()` and `resume()` waiting for their answer, oldest first: the
+  // newest one shows over the server's value (see `pausedUntil`).
+  const pauseOps: Array<{ until: string | null }> = []
+  // The pause the state shows, worked out on every write so it matches the counts
+  // and operations. Uses `serverNow()`, so `clock` is declared above.
+  const shownPause = (s: InboxSharedState): string | null => {
+    const pending = pauseOps.length > 0 ? pauseOps[pauseOps.length - 1].until : undefined
+    const until = pending === undefined ? s.counts.pausedUntil : pending
+    return pauseShown(s.pauseOptions, until, serverNow())
+  }
+  const setShared = (next: InboxSharedState) => {
+    if (next.counts !== get().counts) noteServerTime(next.counts)
+    const pausedUntil = shownPause(next)
+    shared.set(pausedUntil === next.pausedUntil ? next : { ...next, pausedUntil })
+    armPause()
+  }
+  const patch = (next: Partial<InboxSharedState>) => setShared({ ...get(), ...next })
+  const setCounts = (next: InboxCounts) => {
+    const counts = latest(get().counts, next)
+    if (counts !== get().counts) patch({ counts })
+  }
+  const takeCounts = (next: InboxCounts) => {
+    noteServerTime(next)
+    setCounts(next)
+    rearmPause()
+  }
+
+  // Bumped when the inbox starts belonging to someone else (logout, another
+  // user or tenant, another endpoint). An answer from before that describes
+  // the previous inbox and must not touch the new one.
+  let epoch = 0
+
+  // Bumped by every page fetch of any view and by a reset: counts read
+  // before one of them are not the latest word.
+  let pageSeq = 0
+
+  let destroyed = false
+
+  // The waits before a second re-read (see `optimistic`), each with its timer: a
+  // reset ends them.
+  const sleeps = new Map<() => void, unknown>()
+
+  // Whether the shared prop says announcements are on (its `announcements` key).
+  let announcementsOn = false
+
+  function emit(msg: RealtimeMessage) {
+    for (const fn of changeListeners.list()) callListener(fn, msg)
+  }
+
+  function sleep(ms: number, startEpoch: number): Promise<void> {
+    return new Promise((resolve) => {
+      if (destroyed || epoch !== startEpoch) return resolve()
+      const done = () => {
+        sleeps.delete(done)
+        resolve()
+      }
+      const handle = clock.setTimer(done, ms)
+      sleeps.set(done, handle)
+    })
+  }
+
+  /** Forgets everything tied to the current inbox (logout or another one). */
+  function reset() {
+    epoch++
+    pageSeq++
+    // The previous inbox's requests are aborted so none runs on, or keeps its timer,
+    // up to the timeout. Their answers would be ignored anyway (`epoch`, `seq`).
+    http.abortAll()
+    // The lists first, then the item records, then the counts, then the app.
+    for (const fn of resetHooks.list.list()) fn()
+    for (const fn of resetHooks.items.list()) fn()
+    for (const [done, handle] of [...sleeps]) {
+      clock.clearTimer(handle)
+      done()
+    }
+    // Their answers are the previous inbox's (see `setPause`).
+    pauseOps.length = 0
+    serverAnchor = null
+    resetWake()
+    announcementsOn = false
+    for (const fn of resetHooks.public.list()) callListener(fn, undefined)
+  }
+
+  const refresh = async (opts: { list?: boolean } = {}) => {
+    await refreshLists(opts, false)
+  }
+
+  /**
+   * The counts of an answer that reloads no first page: a write, the muted threads,
+   * `loadMore`, a tail check, a poll. Without realtime, a newer `latest` mark or a
+   * higher `visible` count than a list's says something arrived that it lacks (see
+   * `heardLatest`). Returns the reloads it started.
+   */
+  function takeAnswerCounts(next: InboxCounts, poll = false) {
+    noteServerTime(next)
+    setCounts(next)
+    // Every counts answer works the pause out again with a fresh timer: one that
+    // slept through part of the pause would fire late.
+    rearmPause()
+    return answerHooks.list().flatMap((fn) => fn(next, { poll }))
+  }
+
+  /**
+   * Own writes waiting for their answer: a mark heard meanwhile waits for them. Each
+   * answer settles it (`takeAnswerCounts`); a write that fails reads the counts
+   * again or reloads the lists, or else leaves it to the next answer or poll.
+   */
+  let writesInFlight = 0
+  async function ownWrite<T>(call: () => Promise<T>): Promise<T> {
+    writesInFlight++
+    try {
+      return await call()
+    } finally {
+      writesInFlight--
+    }
+  }
+
+  /**
+   * `refresh()`; `markTail` when realtime messages may have been lost (a reconnect):
+   * the rows below a merged first page are then to verify.
+   */
+  async function refreshLists(opts: { list?: boolean }, markTail: boolean): Promise<boolean> {
+    if (destroyed || !get().ready) return false
+    const reloads = refreshHooks.list().flatMap((fn) => fn(opts, markTail))
+    // Taken after the reloads start, so only a later load or a logout
+    // makes this answer stale.
+    const mine = pageSeq
+    try {
+      const res = await http.counts()
+      // A logout or a newer load since then already decided the counts. A newer mark
+      // than the lists' is an arrival no message announced; it waits for the reloads
+      // above to land.
+      if (mine === pageSeq) reloads.push(...takeAnswerCounts(res.counts, true))
+    } catch {
+      // The next poll, reconnect or server answer tries again.
+      await Promise.all(reloads)
+      return false
+    }
+    await Promise.all(reloads)
+    return true
+  }
+
+  // Whether the realtime channel is subscribed and connected (see
+  // `setInboxRealtime`): then the server's messages keep the lists right.
+  let realtimeLive = false
+
+  // ---- the snooze wake timer ----------------------------------------------
+
+  // The armed timer and the time it was armed for.
+  let wakeTimer: unknown = null
+  let wakeFireAt: number | null = null
+  // A wake refresh in flight: the timer is armed again once it is over.
+  let waking = false
+  // How many wake refreshes in a row left a snooze due without bringing anything
+  // back, and when the next may run. Back to 0 once nothing is due or a wake brings
+  // a row back.
+  let wakeStreak = 0
+  let retryAt = 0
+  // An arrival that moved a row to the top (`replaces`) came: a wake did
+  // bring something back.
+  let woke = false
+
+  /**
+   * When the next snooze ends: the earliest of `counts.wakeAt` and what the other
+   * parts know (the loaded rows). `null` when none runs.
+   */
+  function wakeTarget(): number | null {
+    if (!get().ready) return null
+    let target = parseTime(get().counts.wakeAt)
+    for (const source of wakeSources.list()) target = earliest(target, source.target())
+    return target
+  }
+
+  /**
+   * Arms the timer for the next snooze end, or for the wait a snooze still due after
+   * a wake owes. The counts, the loaded rows and the page coming back to the front
+   * call it.
+   */
+  function armWake() {
+    // A server render has no use for it, and a timer would hold its process.
+    if (destroyed || waking || (options.clock === undefined && typeof window === 'undefined')) {
+      return
+    }
+    const target = wakeTarget()
+    const now = clock.now()
+    // Nothing due any more: the next due snooze starts over.
+    if (target === null || target > now) wakeStreak = 0
+    if (target === null) return disarmWake()
+    // Due already: at once (on the next tick), or after the wait it owes.
+    const fireAt = target > now ? target : wakeStreak > 0 ? Math.max(now, retryAt) : now
+    if (wakeTimer !== null && wakeFireAt === fireAt && fireAt > now) return
+    disarmWake()
+    wakeFireAt = fireAt
+    // Past the longest timeout, it wakes up to arm again, closer.
+    const delay = Math.min(Math.max(0, fireAt - now), MAX_TIMER_MS)
+    const clamped = fireAt - now > MAX_TIMER_MS
+    wakeTimer = clock.setTimer(() => {
+      wakeTimer = null
+      wakeFireAt = null
+      if (clamped) rearm()
+      else void wake()
+    }, delay)
+  }
+
+  function disarmWake() {
+    if (wakeTimer !== null) clock.clearTimer(wakeTimer)
+    wakeTimer = null
+    wakeFireAt = null
+  }
+
+  /** Forgets the timer and what the wakes so far learned (another inbox, destroy). */
+  function resetWake() {
+    disarmWake()
+    wakeStreak = 0
+    retryAt = 0
+    woke = false
+    for (const source of wakeSources.list()) source.reset?.()
+  }
+
+  /**
+   * A snooze ended: the server's read brings it back on top as new. With realtime
+   * the counts are all it takes; without, `refresh()` reloads the lists too. An
+   * automatic action: a failure is silent. A snooze still due after it waits 5 s,
+   * then twice as long each wake that brings nothing back, up to 5 minutes.
+   */
+  async function wake() {
+    if (destroyed || waking) return
+    waking = true
+    woke = false
+    const before = get().counts.unread
+    const sources = wakeSources.list()
+    const prepared = sources.map((source) => source.before?.())
+    try {
+      // Without realtime the reload brings the row back, and the rows below its
+      // first page are to verify: one may be the old id of the row that came back on
+      // top.
+      await refreshLists({ list: !realtimeLive }, !realtimeLive)
+    } finally {
+      waking = false
+    }
+    if (destroyed) return
+    sources.forEach((source, i) => source.after?.(prepared[i]))
+    const now = clock.now()
+    const target = wakeTarget()
+    if (target !== null && target <= now) {
+      if (woke || get().counts.unread > before) {
+        wakeStreak = 0
+      } else {
+        wakeStreak++
+        retryAt = now + Math.min(WAKE_RETRY_MS * 2 ** (wakeStreak - 1), WAKE_RETRY_MAX_MS)
+      }
+    }
+    sources.forEach((source, i) => source.settle?.(prepared[i], now))
+    rearm()
+  }
+
+  // A timer can sleep through its time (a laptop asleep, a background tab):
+  // the page coming back to the front arms it again.
+  const onFront = () => {
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') {
+      rearm()
+      rearmPause()
+    }
+  }
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onFront)
+  if (typeof window !== 'undefined') {
+    window.addEventListener('pageshow', onFront)
+    window.addEventListener('focus', onFront)
+  }
+  const offFront = () => {
+    if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onFront)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('pageshow', onFront)
+      window.removeEventListener('focus', onFront)
+    }
+  }
+
+  // ---- the pause --------------------------------------------------------
+  // Adapted from inertiaui/notifications (js/inbox.ts: `pausedUntil`,
+  // `watchPause`, `pause()` and `resume()`), MIT, © Protone Media B.V.
+
+  // The timer that clears the pause at its end, and the end it waits for.
+  let pauseTimer: unknown = null
+  let pauseTimerFor: string | null = null
+
+  /**
+   * Arms the timer for the end of the pause shown (`pausedUntil`), or disarms it
+   * when nothing is paused. Every write of the state calls it.
+   */
+  function armPause() {
+    // A server render has no use for it, and a timer would hold its process.
+    if (destroyed || (options.clock === undefined && typeof window === 'undefined')) return
+    const until = get().pausedUntil
+    if (until !== null && until === pauseTimerFor && pauseTimer !== null) return
+    disarmPause()
+    const end = parseTime(until)
+    if (until === null || end === null) return
+    pauseTimerFor = until
+    pauseTimer = clock.setTimer(
+      () => {
+        pauseTimer = null
+        pauseTimerFor = null
+        refreshPause()
+      },
+      Math.min(Math.max(0, end - serverNow()), MAX_TIMER_MS)
+    )
+  }
+
+  function disarmPause() {
+    if (pauseTimer !== null) clock.clearTimer(pauseTimer)
+    pauseTimer = null
+    pauseTimerFor = null
+  }
+
+  /**
+   * Works the pause out again (its end may have passed, an operation settled): a new
+   * state only when what shows changes.
+   */
+  function refreshPause() {
+    if (destroyed) return
+    if (shownPause(get()) !== get().pausedUntil) patch({})
+    else armPause()
+  }
+
+  /** `refreshPause` with a fresh timer (after a sleep, or a new reading of the clock). */
+  function rearmPause() {
+    if (destroyed) return
+    disarmPause()
+    refreshPause()
+  }
+
+  /**
+   * Pauses until `until` (ISO), or resumes (`null`): shown at once over the server's
+   * value, until the answer. The answer's counts are taken like any write's and
+   * relayed to the other tabs. A failure goes back to the last known server value
+   * and sets `actionError`. A timeout reads the counts again (twice, a few seconds
+   * apart) before deciding; the pause stays on screen meanwhile.
+   */
+  async function setPause(until: string | null): Promise<void> {
+    const startEpoch = epoch
+    const op = { until }
+    pauseOps.push(op)
+    patch({ actionError: null })
+    // An answer settles its operation and every one made before it: the server read
+    // them first.
+    const settle = (answered: boolean) => {
+      const index = pauseOps.indexOf(op)
+      if (index === -1) return
+      pauseOps.splice(answered ? 0 : index, answered ? index + 1 : 1)
+    }
+    try {
+      const res = await ownWrite(() => (until === null ? http.resume() : http.pause(until)))
+      if (epoch !== startEpoch || destroyed) return
+      settle(true)
+      takeAnswerCounts(res.counts)
+      refreshPause()
+      emit({ event: 'changed', change: res.change, counts: res.counts })
+    } catch (error) {
+      // A newer operation answered meanwhile and settled this one: it reports for
+      // itself.
+      const superseded = () => !pauseOps.includes(op)
+      if (epoch !== startEpoch || destroyed || superseded()) return
+      if (error instanceof InboxTimeoutError) {
+        const counts = await pauseApplied(until, startEpoch)
+        if (epoch !== startEpoch || destroyed || superseded()) return
+        if (counts !== null) {
+          settle(true)
+          refreshPause()
+          // Saved after all: the other tabs hear of it as they would from the
+          // answer.
+          const action = until === null ? 'resume' : 'pause'
+          emit({ event: 'changed', change: { action, ids: [] }, counts })
+          return
+        }
+      }
+      settle(false)
+      patch({ actionError: toError(error) })
+    }
+  }
+
+  /**
+   * Whether a timed-out pause or resume was saved anyway: the server's counts read
+   * again show its end (`null`: resumed), twice at most. Resolves with the counts
+   * that showed it, or `null` when none did, they cannot be read, or the inbox
+   * changed meanwhile.
+   */
+  async function pauseApplied(
+    until: string | null,
+    startEpoch: number
+  ): Promise<InboxCounts | null> {
+    for (let read = 0; read < 2; read++) {
+      if (read > 0) await sleep(SECOND_REREAD_MS, startEpoch)
+      if (destroyed || epoch !== startEpoch) return null
+      let counts: InboxCounts
+      try {
+        const res = await http.counts()
+        counts = res.counts
+      } catch {
+        return null
+      }
+      if (destroyed || epoch !== startEpoch) return null
+      takeAnswerCounts(counts)
+      if (samePauseEnd(counts.pausedUntil ?? null, until)) return counts
+    }
+    return null
+  }
+
+  const api: InboxCountsApi = {
+    store: shared.store,
+
+    hydrate(prop, opts = {}) {
+      if (destroyed) return
+      const rendered = opts.rendered === true
+      const s = get()
+      const source = opts.source ?? 'server'
+      const info: HydrateInfo = {
+        prop,
+        source,
+        same: false,
+        switched: false,
+        stale: false,
+        old: source === 'history' || source === 'cached',
+        next: {},
+        rendered,
+      }
+      if (prop === undefined) {
+        runHydrate('before', info)
+        if (!s.ready && !s.inboxAbsent) patch({ inboxAbsent: true })
+        runHydrate('after', info)
+        return
+      }
+      if (prop === null) {
+        reset()
+        runHydrate('before', info)
+        // `pendingActions` also locks the actions still running; they release it
+        // when they settle. Dropping it here would let a second click run the action
+        // again. The panel is the page's, not the inbox's.
+        setShared({
+          ...initialShared(),
+          pendingActions: get().pendingActions,
+          pendingChanges: get().pendingChanges,
+          panelOpen: get().panelOpen,
+          inboxAbsent: true,
+          signedOut: true,
+        })
+        runHydrate('after', info)
+        return
+      }
+      // Props that did not just come from the server (client-side visit, history,
+      // prefetch) may predate a change this store confirmed: taking their counts
+      // would undo it. They still count as the first page or when they name another
+      // inbox.
+      info.same = s.ready && sameInbox(prop, s)
+      if (source !== 'server' && info.same) {
+        runHydrate('before', info)
+        runHydrate('after', info)
+        if (info.old) void refresh({ list: false })
+        return
+      }
+      // The identity key, the channel and the url: when any changes this is someone
+      // else's inbox, even if both revisions match (two users without notifications
+      // both have none). Nothing of the previous one may survive.
+      const switched = s.ready && !info.same
+      info.switched = switched
+      if (switched) reset()
+      info.stale = s.ready && !switched && prop.revision !== s.revision
+      // The lists lower what they were read with before the write below: its
+      // notification arms the wake, which reads them.
+      runHydrate('before', info)
+
+      // The revision only says whether the lists are stale; the rest of the prop is
+      // always the server's latest word. Equal values keep their references, so an
+      // unchanged visit re-renders nothing.
+      const categories = prop.categories ?? []
+      const tabs = prop.tabs ?? []
+      const filterCategories = chipsOf(prop)
+      const categoryFilter = filterCategories.length > 0
+      const selectable = prop.selectable ?? true
+      const identity = prop.identity ?? null
+      const next = info.next
+      if (!s.ready) next.ready = true
+      if (s.inboxAbsent) next.inboxAbsent = false
+      if (s.signedOut) next.signedOut = false
+      // The server's page is the inbox as it is now: count from here.
+      if (prop.url !== s.url) next.url = prop.url
+      if (prop.channel !== s.channel) next.channel = prop.channel
+      if (identity !== s.identity) next.identity = identity
+      if (prop.revision !== s.revision) next.revision = prop.revision
+      if (!sameList(prop.allowedActions, s.allowedActions)) {
+        next.allowedActions = prop.allowedActions
+      }
+      if (!sameEntries(categories, s.categories)) next.categories = categories
+      if (!sameEntries(tabs, s.tabs)) next.tabs = tabs
+      if (categoryFilter !== s.categoryFilter) next.categoryFilter = categoryFilter
+      if (!sameEntries(filterCategories, s.filterCategories)) {
+        next.filterCategories = filterCategories
+      }
+      if (selectable !== s.selectable) next.selectable = selectable
+      // Pausing and preferences turned on or off with the config: the
+      // prop says so on every page (absent keys are off).
+      const pauseOptions = pauseOf(prop)
+      if (!samePause(pauseOptions, s.pauseOptions)) next.pauseOptions = pauseOptions
+      const preferences = prop.preferences === true
+      if (preferences !== s.preferences) next.preferences = preferences
+      const announcements = announcementsOf(prop)
+      announcementsOn = typeof prop.announcements === 'object' && prop.announcements !== null
+      if (!sameList(announcements.channels, s.announcementChannels)) {
+        next.announcementChannels = announcements.channels
+      }
+      if (announcements.spread !== s.announcementSpread) {
+        next.announcementSpread = announcements.spread
+      }
+      // Another inbox starts from its own counts; the same one only moves
+      // forward in time.
+      const counts = switched || !s.ready ? prop.counts : latest(s.counts, prop.counts)
+      if (!sameCounts(counts, s.counts)) next.counts = counts
+      if (switched) next.actionError = null
+      if (Object.keys(next).length > 0) patch(next)
+      runHydrate('after', info)
+      // Another inbox starts with no timer (`reset`): armed for its own counts even
+      // if they equal the previous inbox's.
+      if (switched) rearm()
+      // Adopted for lack of anything better, but old: ask for the counts.
+      if (info.old) void refresh({ list: false })
+    },
+
+    // Both origins are handled the same way; the parameter lets the caller tell them
+    // apart.
+    async receive(received) {
+      if (destroyed) return
+      // The bell shows the new counts now; lists in flight wait for their page.
+      takeCounts(received.counts)
+      const stages = receiveStages.map((e) => e.stage)
+      let msg: RealtimeMessage | null = received
+      for (const stage of stages) {
+        if (stage.filter) msg = stage.filter(msg)
+        if (msg === null) return
+      }
+      if (msg.event === 'arrived' && msg.replaces !== undefined) {
+        // A row came back on top: if a snooze woke, the next wake need not wait.
+        woke = true
+        if (wakeStreak > 0) wakeStreak = 0
+      }
+      // Per message: a listener a prepare calls may hand the store another one.
+      const prepared = stages.map((stage) => stage.prepare?.(msg))
+      const work: Array<Promise<void>> = []
+      stages.forEach((stage, i) => {
+        if (stage.apply) work.push(...stage.apply(msg, received, prepared[i]))
+      })
+      stages.forEach((stage, i) => {
+        if (stage.settle) work.push(...stage.settle(msg, received, prepared[i]))
+      })
+      rearm()
+      await Promise.all(work)
+      if (destroyed) return
+      rearm()
+      for (const fn of receiveListeners.list()) callListener(fn, msg)
+    },
+
+    refresh,
+
+    pause(until) {
+      // A preset counts from the server clock estimate, as the menu showing its end
+      // does (`pauseChoices` with `serverNow()`), so a wrong browser clock never
+      // picks another day than the menu showed. See `pauseEnd`.
+      const time =
+        until === 'tomorrow'
+          ? pauseEnd('tomorrow', new Date(serverNow())).getTime()
+          : typeof until === 'number'
+            ? Number.isFinite(until) && until > 0
+              ? pauseEnd(until, new Date(serverNow())).getTime()
+              : Number.NaN
+            : until instanceof Date
+              ? until.getTime()
+              : typeof until === 'string'
+                ? Date.parse(until)
+                : Number.NaN
+      if (Number.isNaN(time)) {
+        return Promise.reject(
+          new TypeError('[adonis-inertia-notifications] pause needs a valid date for `until`')
+        )
+      }
+      if (destroyed || !get().ready || get().pauseOptions === null) return Promise.resolve()
+      return setPause(new Date(time).toISOString())
+    },
+
+    resume() {
+      if (destroyed || get().pausedUntil === null) return Promise.resolve()
+      return setPause(null)
+    },
+
+    serverNow,
+
+    clearError() {
+      if (get().actionError !== null) patch({ actionError: null })
+    },
+
+    onChange: changeListeners.add,
+
+    onReceive: receiveListeners.add,
+
+    setPanelOpen(open) {
+      if (destroyed || get().panelOpen === open) return
+      patch({ panelOpen: open })
+    },
+
+    destroy() {
+      if (destroyed) return
+      // Every view's seq moves, so whatever is in flight lands nowhere.
+      reset()
+      destroyed = true
+      resetWake()
+      disarmPause()
+      offWake()
+      offFront()
+      for (const fn of destroyHooks.list()) fn()
+      changeListeners.set.clear()
+      receiveListeners.set.clear()
+      resetHooks.public.set.clear()
+    },
+  }
+
+  internals.set(api, {
+    onReset: (listener) => resetHooks.public.add(listener),
+    setRealtime(live) {
+      realtimeLive = live
+      for (const fn of realtimeHooks.list()) fn(live)
+    },
+    catchUp: () => catchUpHooks.list().flatMap((fn) => fn()),
+    refreshAfterLoss: async () => {
+      await refreshLists({}, true)
+    },
+  })
+
+  // Every new reading of the counts (a page, a message, an answer, a
+  // refresh) arms the wake timer again for its `wakeAt`.
+  let wokenFor = get().counts
+  const offWake = shared.store.subscribe(() => {
+    if (get().counts === wokenFor) return
+    wokenFor = get().counts
+    rearm()
+  })
+
+  const internal: CountsInternal = {
+    get,
+    patch,
+    setCounts,
+    takeCounts,
+    takeAnswerCounts,
+    refreshLists,
+    epoch: () => epoch,
+    destroyed: () => destroyed,
+    realtimeLive: () => realtimeLive,
+    announcementsOn: () => announcementsOn,
+    clock,
+    sleep,
+    emit,
+    ownWrite,
+    writesInFlight: () => writesInFlight,
+    bumpPageSeq: () => {
+      pageSeq++
+    },
+    retireFailure: (error) => {
+      retiredFailures.add(error)
+    },
+    rearm,
+    onReset: (fn, phase) => resetHooks[phase].add(fn),
+    onHydrate: (fn, phase) => hydrateHooks[phase].add(fn),
+    onAnswer: answerHooks.add,
+    onRefresh: refreshHooks.add,
+    addReceiveStage,
+    addWakeSource: (source) => wakeSources.add(source as WakeSource<unknown>),
+    onRearm: rearmHooks.add,
+    onRealtime: realtimeHooks.add,
+    onCatchUp: catchUpHooks.add,
+    onDestroy: destroyHooks.add,
+  }
+  return { api, internal }
 }
