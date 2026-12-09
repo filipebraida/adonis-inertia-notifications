@@ -124,4 +124,14 @@ test.group('Inbox counts | on their own', () => {
     api.setPanelOpen(false)
     assert.isFalse(state().panelOpen)
   })
+
+  // Fails if a logout closes the panel: it belongs to the page, not the inbox.
+  test('the panel stays open through a logout', ({ assert }) => {
+    const { api, state } = setup()
+    api.hydrate(prop({ counts: c(1, 3) }))
+    api.setPanelOpen(true)
+    api.hydrate(null)
+    assert.isTrue(state().signedOut)
+    assert.isTrue(state().panelOpen)
+  })
 })
