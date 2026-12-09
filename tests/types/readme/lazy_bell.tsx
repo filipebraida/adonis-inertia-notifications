@@ -6,7 +6,7 @@
  */
 // #region readme
 // inertia/components/bell.tsx
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useCounts } from 'adonis-inertia-notifications/react/counts'
 
 const loadCenter = () => import('./lazy_center')
@@ -18,6 +18,7 @@ export function Bell() {
   const [open, setOpen] = useState(false)
   if (signedOut) return null
 
+  // The center's badge counts the unseen ones by default: show the same.
   const bell = (
     <button
       type="button"
@@ -29,14 +30,28 @@ export function Bell() {
       }}
     >
       Notifications
-      {counts.unread > 0 && <span className="badge">{counts.unread}</span>}
+      {counts.unseen > 0 && <span className="badge">{counts.unseen}</span>}
     </button>
   )
   if (!wanted) return bell
   return (
     <Suspense fallback={bell}>
-      <NotificationCenter open={open} onOpenChange={setOpen} href="/notifications" />
+      <Center open={open} onOpenChange={setOpen} />
     </Suspense>
+  )
+}
+
+// Mounts with the module, and puts the focus on the center's own bell: the
+// plain one the user pressed is gone.
+function Center(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const box = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('[data-inbox-bell]')?.focus()
+  }, [])
+  return (
+    <span ref={box} style={{ display: 'contents' }}>
+      <NotificationCenter {...props} href="/notifications" />
+    </span>
   )
 }
 // #endregion

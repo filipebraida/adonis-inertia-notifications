@@ -649,7 +649,7 @@ export { NotificationCenter as default } from 'adonis-inertia-notifications/reac
 
 ```tsx
 // inertia/components/bell.tsx
-import { lazy, Suspense, useState } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { useCounts } from 'adonis-inertia-notifications/react/counts'
 
 const loadCenter = () => import('./lazy_center')
@@ -661,6 +661,7 @@ export function Bell() {
   const [open, setOpen] = useState(false)
   if (signedOut) return null
 
+  // The center's badge counts the unseen ones by default: show the same.
   const bell = (
     <button
       type="button"
@@ -672,14 +673,28 @@ export function Bell() {
       }}
     >
       Notifications
-      {counts.unread > 0 && <span className="badge">{counts.unread}</span>}
+      {counts.unseen > 0 && <span className="badge">{counts.unseen}</span>}
     </button>
   )
   if (!wanted) return bell
   return (
     <Suspense fallback={bell}>
-      <NotificationCenter open={open} onOpenChange={setOpen} href="/notifications" />
+      <Center open={open} onOpenChange={setOpen} />
     </Suspense>
+  )
+}
+
+// Mounts with the module, and puts the focus on the center's own bell: the
+// plain one the user pressed is gone.
+function Center(props: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const box = useRef<HTMLSpanElement>(null)
+  useEffect(() => {
+    box.current?.querySelector<HTMLElement>('[data-inbox-bell]')?.focus()
+  }, [])
+  return (
+    <span ref={box} style={{ display: 'contents' }}>
+      <NotificationCenter {...props} href="/notifications" />
+    </span>
   )
 }
 ```
@@ -687,6 +702,11 @@ export function Bell() {
 - Pointing at the bell, or focusing it, loads the module ahead of the click.
 - The click mounts the center open. Until the module is there, the plain bell
   shows.
+- The plain bell counts what the center's badge counts: `unseen` by default.
+  With `count="unread"` on the center, show `counts.unread` in both.
+- The center's bell takes the place of the plain one, so the focus moves to
+  it (`[data-inbox-bell]`). Without that, a bell opened from the keyboard
+  leaves the focus on the page.
 - `use()` skips a part already running, so the module can load twice
   (hot reload, two bells).
 - On the server `getNotificationsClient()` is `null` and nothing starts. The
@@ -707,26 +727,28 @@ export { NotificationCenter as default } from 'adonis-inertia-notifications/vue/
 ```vue
 <!-- inertia/components/Bell.vue -->
 <script setup lang="ts">
-import { defineAsyncComponent, ref } from 'vue'
+import { nextTick, ref, shallowRef, type Component } from 'vue'
 import { useCounts } from 'adonis-inertia-notifications/vue/counts'
 
 const loadCenter = () => import('./lazy_center')
-const NotificationCenter = defineAsyncComponent(loadCenter)
 
 const { counts, signedOut } = useCounts()
-const wanted = ref(false)
+const center = shallowRef<Component>()
 const open = ref(false)
+const box = ref<HTMLElement>()
 
 async function openCenter() {
-  await loadCenter()
-  wanted.value = true
+  center.value = (await loadCenter()).default
   open.value = true
+  // The plain bell is gone: the focus goes to the center's own.
+  await nextTick()
+  box.value?.querySelector<HTMLElement>('[data-inbox-bell]')?.focus()
 }
 </script>
 
 <template>
-  <template v-if="!signedOut">
-    <NotificationCenter v-if="wanted" v-model:open="open" href="/notifications" />
+  <span v-if="!signedOut" ref="box" style="display: contents">
+    <component :is="center" v-if="center" v-model:open="open" href="/notifications" />
     <button
       v-else
       type="button"
@@ -735,9 +757,9 @@ async function openCenter() {
       @click="openCenter"
     >
       Notifications
-      <span v-if="counts.unread > 0" class="badge">{{ counts.unread }}</span>
+      <span v-if="counts.unseen > 0" class="badge">{{ counts.unseen }}</span>
     </button>
-  </template>
+  </span>
 </template>
 ```
 
