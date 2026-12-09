@@ -1,33 +1,33 @@
 {
   "react-toast": {
-    "total": 58611,
+    "total": 71998,
     "byDependency": {
       "adonis-inertia-notifications/tag.js": 1366,
       "adonis-inertia-notifications/wire.js": 436,
-      "adonis-inertia-notifications/src/client/core.js": 63910,
+      "adonis-inertia-notifications/src/client/core.js": 79983,
       "tailwind-merge": 16624,
-      "@inertiaui/vanilla": 10249,
-      "adonis-inertia-notifications/src/client/facade.js": 6090,
-      "adonis-inertia-notifications/src/client/react/index.js": 8081,
-      "fixture": 64
+      "@inertiaui/vanilla": 10946,
+      "adonis-inertia-notifications/src/client/facade.js": 12945,
+      "adonis-inertia-notifications/src/client/react/index.js": 10852,
+      "fixture": 127
     }
   },
   "vue-toast": {
-    "total": 94101,
+    "total": 101612,
     "byDependency": {
       "adonis-inertia-notifications/tag.js": 1366,
       "adonis-inertia-notifications/wire.js": 436,
       "adonis-inertia-notifications/inbox_scope.js": 653,
-      "adonis-inertia-notifications/src/client/core.js": 75960,
+      "adonis-inertia-notifications/src/client/core.js": 90976,
       "tailwind-merge": 16624,
       "@inertiaui/vanilla": 13220,
       "adonis-inertia-notifications/src/client/facade.js": 30870,
-      "adonis-inertia-notifications/src/client/vue/index.js": 34133,
-      "fixture": 62
+      "adonis-inertia-notifications/src/client/vue/index.js": 34244,
+      "fixture": 130
     }
   },
   "react-first-screen": {
-    "total": 90773,
+    "total": 90792,
     "byDependency": {
       "@adonisjs/transmit-client": 3230,
       "adonis-inertia-notifications/tag.js": 1366,
@@ -38,11 +38,11 @@
       "@inertiaui/vanilla": 13220,
       "adonis-inertia-notifications/src/client/facade.js": 22902,
       "adonis-inertia-notifications/src/client/react/index.js": 22374,
-      "fixture": 147
+      "fixture": 185
     }
   },
   "vue-first-screen": {
-    "total": 104604,
+    "total": 104715,
     "byDependency": {
       "@adonisjs/transmit-client": 3230,
       "adonis-inertia-notifications/tag.js": 1366,
@@ -53,34 +53,34 @@
       "@inertiaui/vanilla": 13220,
       "adonis-inertia-notifications/src/client/facade.js": 30870,
       "adonis-inertia-notifications/src/client/vue/index.js": 34244,
-      "fixture": 147
+      "fixture": 181
     }
   },
   "react-toast-barrel": {
-    "total": 58611,
+    "total": 71998,
     "byDependency": {
       "adonis-inertia-notifications/tag.js": 1366,
       "adonis-inertia-notifications/wire.js": 436,
-      "adonis-inertia-notifications/src/client/core.js": 63910,
+      "adonis-inertia-notifications/src/client/core.js": 79983,
       "tailwind-merge": 16624,
-      "@inertiaui/vanilla": 10249,
-      "adonis-inertia-notifications/src/client/facade.js": 6090,
-      "adonis-inertia-notifications/src/client/react/index.js": 8081,
-      "fixture": 71
+      "@inertiaui/vanilla": 10946,
+      "adonis-inertia-notifications/src/client/facade.js": 12945,
+      "adonis-inertia-notifications/src/client/react/index.js": 10852,
+      "fixture": 131
     }
   },
   "vue-toast-barrel": {
-    "total": 94101,
+    "total": 101612,
     "byDependency": {
       "adonis-inertia-notifications/tag.js": 1366,
       "adonis-inertia-notifications/wire.js": 436,
       "adonis-inertia-notifications/inbox_scope.js": 653,
-      "adonis-inertia-notifications/src/client/core.js": 75960,
+      "adonis-inertia-notifications/src/client/core.js": 90976,
       "tailwind-merge": 16624,
       "@inertiaui/vanilla": 13220,
       "adonis-inertia-notifications/src/client/facade.js": 30870,
-      "adonis-inertia-notifications/src/client/vue/index.js": 34133,
-      "fixture": 69
+      "adonis-inertia-notifications/src/client/vue/index.js": 34244,
+      "fixture": 134
     }
   }
 }

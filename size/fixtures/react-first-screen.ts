@@ -1,4 +1,6 @@
 import { Transmit } from '@adonisjs/transmit-client'
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
 import {
   NotificationCenter,
   Toaster,
@@ -7,4 +9,6 @@ import {
 } from 'adonis-inertia-notifications/react'
 
 initNotifications({ realtime: transmitAdapter(new Transmit({ baseUrl: '' })) })
-console.log(Toaster, NotificationCenter)
+createRoot(document.body).render(
+  createElement('div', null, createElement(Toaster), createElement(NotificationCenter))
+)
