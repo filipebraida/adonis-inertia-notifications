@@ -713,8 +713,8 @@ Options (all optional):
 Close reasons: `timeout`, `dismiss`, `swipe`, `escape`, `action`,
 `replaced`, `overflow`, `programmatic` (a `dismiss()` call).
 
-Before `initNotifications()`, the top-level helpers do nothing and warn
-once. `toast.promise` and `toast.track` still run the work and your
+Before `initNotifications()`, or without the `toasts` part, the top-level
+helpers do nothing and warn once. `toast.promise` and `toast.track` still run the work and your
 callbacks.
 
 ### Toast actions
@@ -778,20 +778,19 @@ open is counted ("×2", `count`) instead of stacked.
 **Queue.** Beyond `limit` per toaster, toasts wait. Errors go first, then
 warnings, then toasts with actions, then the rest.
 
-The settings:
+The settings are options of the `toasts` part (or the `toasts` object of
+`allParts()`):
 
 ```ts
-initNotifications({
-  toasts: {
-    limit: 3, // per toaster; default 5
-    overflow: 'queue', // or 'drop-oldest' / 'hide'
-    defaultDuration: 6000, // or (toast) => ms | null; unset = by length
-    persistentErrors: true, // errors stay open
-    durationScale: 1, // multiply every timed toast
-    autoDismiss: true, // false keeps every toast open
-    removeDelay: 200, // exit animation, ms; 0 removes at once
-    dedupe: true,
-  },
+toasts({
+  limit: 3, // per toaster; default 5
+  overflow: 'queue', // or 'drop-oldest' / 'hide'
+  defaultDuration: 6000, // or (toast) => ms | null; unset = by length
+  persistentErrors: true, // errors stay open
+  durationScale: 1, // multiply every timed toast
+  autoDismiss: true, // false keeps every toast open
+  removeDelay: 200, // exit animation, ms; 0 removes at once
+  dedupe: true,
 })
 ```
 
@@ -1447,7 +1446,8 @@ function too.
 
 | Purpose                     | Functions and classes                                                                                                                         | Also in `./react` / `./vue`                                                                                                                                                                                  | Types                                                                                                                                                                  |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Start and reach the client  | `initNotifications(bindings, opts?)`, `getNotificationsClient()`                                                                              | `getNotificationsClient`. Their `initNotifications(opts?)` takes no bindings: it builds them from Inertia.                                                                                                  | `InitOptions`, `RuntimeOptions`, `NotificationsClient`, `ArrivalToastsOption`                                                                                          |
+| Start and reach the client  | `initNotifications(bindings, opts)`, `getNotificationsClient()`                                                                               | `getNotificationsClient`. Their `initNotifications(opts)` takes no bindings: it builds them from Inertia.                                                                                                  | `InitOptions`, `RuntimeOptions`, `NotificationsClient`, `NotificationsPart`, `PartName`, `ArrivalToastsOption`                                                                                          |
+| Parts                       | `toasts`, `counts`, `item`, `realtime`, `arrivalToasts`, `crossTab`, `announcements`, `inbox`, `preferences`, `push`, `alerts`, `allParts` (each also in `./client/<entry>`) | all | `ToastsOptions`, `CountsOptions`, `RealtimePartOptions`, `ArrivalToastsOptions`, `AllPartsOptions` |
 | Inertia and realtime        | `createInertiaBindings(router, http, options?)`, `transmitAdapter`                                                                            | `transmitAdapter`                                                                                                                                                                                            | `InertiaBindings`, `BindingsOptions`, `PageSource`, `RequestFailure`, `VisitOptions`, `RealtimeAdapter`                                                               |
 | Actions                     | `runAction(action, bindings)`, `runItemAction(inbox, item, index, bindings, event?)`                                                          | `runItemAction`. Their `runAction(action)` runs through the active client.                                                                                                                                  | `RunnableAction`, `ActionOutcome`, `ActionClick`                                                                                                                       |
 | Errors                      | `InboxHttpError`, `InboxTimeoutError`, `InboxAbortedError`, `claimActionErrors(inbox)`                                                        | all                                                                                                                                                                                                          | `ErrorToastContent`, `ErrorToastEntry`, `ErrorToastKey`, `ErrorToastMessages`, `ErrorToastsOption`                                                                    |

@@ -6,6 +6,7 @@ import { createInertiaApp } from '@inertiajs/vue3'
 import { resolvePageComponent } from '@adonisjs/inertia/helpers'
 import { Transmit } from '@adonisjs/transmit-client'
 import {
+  allParts,
   initNotifications,
   NotificationsProvider,
   Toaster,
@@ -14,7 +15,9 @@ import {
 
 // Before createInertiaApp, in the browser entry only.
 initNotifications({
-  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+  parts: allParts({
+    realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+  }),
 })
 
 createInertiaApp({

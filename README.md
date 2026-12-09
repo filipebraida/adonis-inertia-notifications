@@ -52,6 +52,14 @@ async update({ toast, response }: HttpContext) {
 }
 ```
 
+The browser client is made of parts, started once in the browser entry.
+`allParts()` starts them all; a screen with toasts alone can start just
+`toasts()` (see [Pick the parts](docs/getting-started.md#pick-the-parts)):
+
+```ts
+initNotifications({ parts: allParts({ realtime: transmitAdapter(transmit) }) })
+```
+
 And the bell goes in your layout.
 
 **React**
@@ -121,7 +129,7 @@ configure it.
 - SQLite, PostgreSQL or MySQL 8.0.17 or newer
 - React 19 with `@inertiajs/react` ^3.11, or Vue 3.5 with `@inertiajs/vue3`
   ^3.11
-- Tailwind CSS ^4.1 for the ready-made components
+- Tailwind CSS ^4.1 and `tailwind-merge` ^3.7 for the ready-made components
 
 The optional features have their own requirements, listed in
 [Getting started](docs/getting-started.md#requirements).
@@ -136,6 +144,9 @@ node ace migration:run
 Then follow [Getting started](docs/getting-started.md): it goes from here to
 a working bell, step by step, in React and in Vue. A complete Vue app is in
 [`examples/vue`](examples/vue).
+
+Coming from 0.5? `initNotifications()` now takes its parts, and
+`tailwind-merge` must be installed: see [Upgrading](docs/migration.md#05--06).
 
 ## Documentation
 
@@ -165,6 +176,7 @@ a working bell, step by step, in React and in Vue. A complete Vue app is in
 - [Reference](docs/reference.md): configuration, routes, commands, errors
 - [Testing](docs/testing.md)
 - [Production](docs/production.md)
+- [Upgrading](docs/migration.md): from 0.5 to 0.6
 - [Coming from inertiaui/notifications](docs/coming-from-inertiaui.md)
 
 ## Credits

@@ -8,7 +8,7 @@ two levels. Pick one, or turn on both: they are separate options.
 | When the user sees it | While a tab of the app is open, even in the background | Even with every tab of the app closed                   |
 | What the user gets  | The count in the tab title and on the app icon, a sound, a system notification | A system notification on each device where they turned push on |
 | Server setup        | None                                                   | VAPID keys, a table, `.push()` on each message            |
-| Client setup        | The `alerts` option of `initNotifications()`           | A device control where the user clicks "Turn on"          |
+| Client setup        | The `alerts()` part, or `alerts` in `allParts()`       | The `push()` part and a device control where the user clicks "Turn on" |
 | Service worker      | No                                                     | Yes, the package serves it                                |
 
 Both are off until you turn them on.
@@ -23,13 +23,15 @@ system notification when something arrives.
 
 ```ts
 initNotifications({
-  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
-  alerts: {
-    titleCount: true, // "(3) Dashboard"
-    appBadge: true, // the count on the installed app's icon
-    desktopNotifications: true, // after the user allowed them (below)
-    sound: true, // the built-in chime, or '/sounds/ping.mp3'
-  },
+  parts: allParts({
+    realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+    alerts: {
+      titleCount: true, // "(3) Dashboard"
+      appBadge: true, // the count on the installed app's icon
+      desktopNotifications: true, // after the user allowed them (below)
+      sound: true, // the built-in chime, or '/sounds/ping.mp3'
+    },
+  }),
 })
 ```
 
@@ -41,12 +43,17 @@ initNotifications({
 | `sound`                | `false` | A sound for each arrival, also while the tab is visible. `true` plays a built-in two-note chime (no file to ship). A string is the URL of your own audio file. |
 | `soundInterval`        | `2000`  | At most one sound per this many ms: a burst of arrivals plays once (the toasts and the count still show each one). `0` plays every one. |
 
+With parts of your own, list `alerts({ ... })` from
+`adonis-inertia-notifications/client/alerts`, with the same options, after
+`counts()` and `item()`. With `push()` too, the system notifications go
+through the push worker, so a click on one behaves as on a push.
+
 Only arrivals in real time make a sound or a system notification: they need
-the `realtime` option (see [Turn on realtime with Transmit](./realtime.md#turn-on-realtime-with-transmit)). Without it,
+the `realtime` part (see [Turn on realtime with Transmit](./realtime.md#turn-on-realtime-with-transmit)). Without it,
 the title and the badge still follow the counts that pages and `poll`
 bring, but nothing plays or pops up.
 
-In Vue the option is the same: `initNotifications()` comes from
+In Vue the parts are the same: `initNotifications()` comes from
 `adonis-inertia-notifications/vue`.
 
 ### Ask for permission and let users mute
@@ -449,9 +456,10 @@ the shared prop has no `push` key, and no service worker is registered.
 
 6. **Show the device control.** `<NotificationPreferences>` shows it below
    the table: "Push notifications on this device", a "Turn on for this
-   device" button, and the user's other devices. Nothing else is needed on
-   the client: `initNotifications()` reads the `push` key of the shared
-   prop. To put the control elsewhere, see
+   device" button, and the user's other devices. On the client, the `push()`
+   part (in `allParts()`, or from `adonis-inertia-notifications/client/push`)
+   reads the `push` key of the shared prop. Without it, the control is not
+   shown. To put the control elsewhere, see
    [Show the device control](#show-the-device-control).
 
 7. **Check it.** `node ace inbox:push:check` checks each part (the keys,

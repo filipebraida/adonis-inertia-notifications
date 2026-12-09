@@ -5,17 +5,19 @@
  * tests/readme_mirrors.spec.ts. Never executed.
  */
 import { Transmit } from '@adonisjs/transmit-client'
-import { initNotifications, transmitAdapter } from 'adonis-inertia-notifications/react'
+import { allParts, initNotifications, transmitAdapter } from 'adonis-inertia-notifications/react'
 
 // #region readme
 initNotifications({
-  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
-  alerts: {
-    titleCount: true, // "(3) Dashboard"
-    appBadge: true, // the count on the installed app's icon
-    desktopNotifications: true, // after the user allowed them (below)
-    sound: true, // the built-in chime, or '/sounds/ping.mp3'
-  },
+  parts: allParts({
+    realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+    alerts: {
+      titleCount: true, // "(3) Dashboard"
+      appBadge: true, // the count on the installed app's icon
+      desktopNotifications: true, // after the user allowed them (below)
+      sound: true, // the built-in chime, or '/sounds/ping.mp3'
+    },
+  }),
 })
 // #endregion
 

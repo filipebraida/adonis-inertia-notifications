@@ -1,8 +1,8 @@
 # Running it in production
 
 This page lists what to check before you deploy: scheduled commands,
-realtime with several servers or short-lived processes, and time zones. Each
-item applies only when you use the feature it names.
+realtime with several servers or short-lived processes, time zones and the
+size of the client. Each item applies only when you use the feature it names.
 
 ## Checklist
 
@@ -15,6 +15,7 @@ item applies only when you use the feature it names.
 | Digests or `unlessReadWithin`   | Run `node ace inbox:digests:send` every minute. Run the `inbox_digest_items` migration first.               |
 | Digests or notification hours   | Run every process with the same `TZ`, preferably `TZ=UTC` (SQLite and MySQL).                               |
 | Announcements                   | Run `node ace inbox:prune` every day.                                                                       |
+| The ready-made components       | Install `tailwind-merge`. Start only the parts each screen uses.                                            |
 
 ## Realtime
 
@@ -83,6 +84,26 @@ Why, and what fixed-offset zone names such as `EST` do, is explained in
 With `announcements` configured, run `node ace inbox:prune` every day. It
 deletes the ended announcements, and those older than `pruneAfterDays`, with
 every person's state. See [Announcements](./announcements.md).
+
+## The client bundle
+
+The ready-made components need `tailwind-merge`, a peer dependency: a build
+without it fails to resolve the import.
+
+The browser downloads the parts `initNotifications({ parts })` lists, and
+the components the app renders. `allParts()` brings every part, including
+the lists, preferences, push and browser alerts. A screen that needs only
+toasts, or toasts and a bell, can list fewer (see
+[Pick the parts](./getting-started.md#pick-the-parts)). Gzipped, with the
+peers left out and the Transmit client counted in:
+
+| App | React | Vue |
+| --- | --- | --- |
+| Toasts only | 19.7 KB | 20.9 KB |
+| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 36.1 KB | 37.2 KB |
+
+How these are measured, and how to measure them yourself, is in
+[Bundle sizes](./migration.md#bundle-sizes).
 
 ## Modular apps: where migrations go
 

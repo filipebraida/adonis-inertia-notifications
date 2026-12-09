@@ -1,5 +1,44 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `initNotifications()` takes the parts it starts:
+  `toasts`, `counts`, `item`, `realtime`, `arrivalToasts`, `crossTab`,
+  `announcements`, `inbox`, `preferences`, `push` and `alerts`, each from
+  `adonis-inertia-notifications/client/<part>`. Without `parts` it throws.
+  `initNotifications({ parts: allParts() })` keeps the 0.5 behaviour, and
+  `allParts()` takes the old options. See [Upgrading](docs/migration.md#05--06).
+- **Breaking:** the options of `initNotifications()` moved to their parts
+  (`realtime(adapter, { poll, fallbackPoll })`,
+  `counts({ sharedProp, requestTimeout })`, `toasts({ limit, errorToasts })`,
+  `arrivalToasts({ mode })`, `alerts(options)`). The `maxToasts` alias is
+  gone: use `toasts({ limit })`.
+- **Breaking:** cross-tab relaying is the `crossTab()` part: a list of parts
+  without it leaves each tab on its own.
+- **Breaking:** `tailwind-merge` is an optional peer dependency, no longer
+  bundled. Apps that render the components install it.
+- **Breaking:** each part registers its default texts when it starts, and
+  each component when it first renders. `trans()` of a key whose part has not
+  started returns the key, in the browser and in a server render without a
+  client. `setTranslations()` texts still win, and `DEFAULT_TRANSLATIONS`
+  still lists every key.
+- A part whose needs are not listed throws at init, naming what to add and
+  its entry. A component whose part does not run throws in the browser,
+  naming the part; on the server it renders without a client, as before.
+  `toast()` without the `toasts` part warns once and does nothing.
+- `client.use(part)` starts a part after init, `client.has(name)` tells
+  whether one runs, and `client.configure()` warns once for an option whose
+  part does not run.
+- `useCounts()` (React and Vue) reads the counts alone, for a bell without
+  the center.
+- Smaller entries for the components: `./react/toaster`, `./react/counts`,
+  `./react/inbox` and `./react/preferences`, and the same under `./vue/`.
+  `./react`, `./vue` and `./client` still export everything.
+- A toast-only app downloads about 20 KB gzipped (React 19.7 KB, Vue
+  20.9 KB), and a first screen with toasts, a bell, realtime and arrival
+  toasts about 37 KB (React 36.1 KB, Vue 37.2 KB). `npm run size` checks
+  both, and CI fails above 25 KB and 40 KB.
+
 ## 0.5.0
 
 - **Breaking (React):** `onItemClick` and `onAction` take the click first,

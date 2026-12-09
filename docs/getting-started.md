@@ -27,6 +27,8 @@ For the client, one of:
 | Vue | `vue` ^3.5 and `@inertiajs/vue3` ^3.11 |
 
 These are optional peer dependencies: the server side does not need them.
+The ready-made components also need `tailwind-merge` (`npm i tailwind-merge`),
+which most Tailwind and shadcn apps already have.
 `react-dom` must be installed even if you use only the React hooks, because
 the `adonis-inertia-notifications/react` entry imports it for the Toaster's
 portal. Every React DOM app already has it. The Vue client needs no build
@@ -38,7 +40,7 @@ Optional, for one feature each:
 
 | Feature | What it needs |
 | --- | --- |
-| The `<Toaster>` | Tailwind CSS ^4.1. Your app's Tailwind generates its classes. |
+| The `<Toaster>` and the other components | Tailwind CSS ^4.1 and `tailwind-merge` ^3.7. Your app's Tailwind generates their classes. |
 | Translated titles | `@adonisjs/i18n` ^3 |
 | [Realtime](./realtime.md) | `@adonisjs/transmit` ^3 and `@adonisjs/transmit-client` ^1.1 |
 | The per-category `throttle` ([item lifecycle](./item-lifecycle.md)) | `@adonisjs/limiter` ^3.1 |
@@ -241,11 +243,13 @@ the base layer: move the kit's `inertia/css/app.css`, unchanged, to
 
 Three things go in your Inertia entries:
 
-1. `initNotifications()`, in the **browser entry only**, called once and
-   **before `createInertiaApp`**. Inertia 3 has no getter for the current
-   page. The first page's props (the inbox counts, the first toasts) only
-   reach listeners that are already attached when Inertia boots. Later
-   calls return the same client and ignore their options.
+1. `initNotifications({ parts })`, in the **browser entry only**, called
+   once and **before `createInertiaApp`**. `parts` lists what the client
+   runs: the toasts, the counts, the lists, realtime... `allParts()` is all
+   of them. Inertia 3 has no getter for the current page. The first page's
+   props (the inbox counts, the first toasts) only reach listeners that are
+   already attached when Inertia boots. Later calls return the same client
+   and ignore their options.
 2. One `<Toaster>`, next to `<App>`.
 3. `<NotificationsProvider>` around both, given the page the app renders
    first.
@@ -259,11 +263,13 @@ same markup.
 different tree or a different number of siblings breaks the hydration. In
 React it shifts every `useId` under `<App>` (Radix ids, for example).
 
-The examples below turn on realtime through Transmit. Realtime also needs
-setup on the server: see [Realtime](./realtime.md). Without Transmit, call
-`initNotifications()` with no options: the counts then follow page visits,
-or refresh on a timer with `poll` (see
-[In the browser](./realtime.md#in-the-browser)). All the options are in
+The examples below start every part with `allParts()` and turn on realtime
+through Transmit. Realtime also needs setup on the server: see
+[Realtime](./realtime.md). Without Transmit, call
+`initNotifications({ parts: allParts() })`: the counts then follow page
+visits, or refresh on a timer with `poll` (see
+[In the browser](./realtime.md#in-the-browser)). To start fewer parts, see
+[Pick the parts](#pick-the-parts). Every part and option is in
 [Client options](./reference.md#client-options).
 
 **React**
@@ -274,6 +280,7 @@ import { createInertiaApp } from '@inertiajs/react'
 import { hydrateRoot } from 'react-dom/client'
 import { Transmit } from '@adonisjs/transmit-client'
 import {
+  allParts,
   initNotifications,
   NotificationsProvider,
   Toaster,
@@ -281,13 +288,15 @@ import {
 } from 'adonis-inertia-notifications/react'
 
 initNotifications({
-  realtime: transmitAdapter(
-    new Transmit({
-      baseUrl: window.location.origin,
-      // keep retrying through a network outage (the default gives up after ~15 s)
-      maxReconnectAttempts: Number.POSITIVE_INFINITY,
-    })
-  ),
+  parts: allParts({
+    realtime: transmitAdapter(
+      new Transmit({
+        baseUrl: window.location.origin,
+        // keep retrying through a network outage (the default gives up after ~15 s)
+        maxReconnectAttempts: Number.POSITIVE_INFINITY,
+      })
+    ),
+  }),
 })
 
 createInertiaApp({
@@ -351,6 +360,7 @@ import { createInertiaApp } from '@inertiajs/vue3'
 import { resolvePageComponent } from '@adonisjs/inertia/helpers'
 import { Transmit } from '@adonisjs/transmit-client'
 import {
+  allParts,
   initNotifications,
   NotificationsProvider,
   Toaster,
@@ -359,7 +369,9 @@ import {
 
 // Before createInertiaApp, in the browser entry only.
 initNotifications({
-  realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+  parts: allParts({
+    realtime: transmitAdapter(new Transmit({ baseUrl: window.location.origin })),
+  }),
 })
 
 createInertiaApp({
@@ -412,6 +424,80 @@ export default function render(page: Page) {
 
 The provider's other props, the time zone and the rules of server rendering
 are in [Details and limits](#details-and-limits).
+
+### Pick the parts
+
+`allParts()` is the simple choice, and the right one for an app with the
+bell and the notifications page. A screen that uses less can start less, and
+download less: each part comes from an entry of its own and brings only the
+code it runs. Each part also checks that the parts it needs are listed, and
+throws at init naming the missing one. The parts, their entries and their
+options are in [Client options](./reference.md#client-options).
+
+The framework layers are split the same way:
+
+| Entry | What it has |
+| --- | --- |
+| `adonis-inertia-notifications/react/toaster` | `initNotifications`, `<NotificationsProvider>`, `<Toaster>`, `useToasts`, `toast` |
+| `adonis-inertia-notifications/react/counts` | `useCounts` |
+| `adonis-inertia-notifications/react/inbox` | `<NotificationCenter>`, `<NotificationList>`, the building blocks, `useNotifications`, `useSelection` |
+| `adonis-inertia-notifications/react/preferences` | `<NotificationPreferences>`, `<NotificationHoursEditor>`, `usePreferences`, `<PushDevices>`, `usePush` |
+
+Vue has the same four under `adonis-inertia-notifications/vue/`. The
+barrels `./react` and `./vue` still export everything, the parts too.
+
+**Toasts only.** The server's toasts and `toast()`, no inbox:
+
+<!-- mirror: tests/types/readme/parts_toast_only.ts -->
+
+```ts
+// inertia/app.tsx (browser entry): toasts only
+import { toasts } from 'adonis-inertia-notifications/client/toasts'
+import { initNotifications } from 'adonis-inertia-notifications/react/toaster'
+
+initNotifications({ parts: [toasts()] })
+```
+
+`<NotificationsProvider>` and `<Toaster>` come from the same
+`/react/toaster` entry and go where the entries above put them.
+
+**The first screen.** Toasts, a bell with the counts, real time and a toast
+for each arrival, but not the list until the user opens it:
+
+<!-- mirror: tests/types/readme/parts_first_screen.ts -->
+
+```ts
+// inertia/app.tsx (browser entry): the toasts and a bell, no list
+import { Transmit } from '@adonisjs/transmit-client'
+import { arrivalToasts } from 'adonis-inertia-notifications/client/arrival-toasts'
+import { counts } from 'adonis-inertia-notifications/client/counts'
+import { crossTab } from 'adonis-inertia-notifications/client/cross-tab'
+import { item } from 'adonis-inertia-notifications/client/item'
+import { realtime, transmitAdapter } from 'adonis-inertia-notifications/client/realtime'
+import { toasts } from 'adonis-inertia-notifications/client/toasts'
+import { initNotifications } from 'adonis-inertia-notifications/react/toaster'
+
+initNotifications({
+  parts: [
+    toasts(),
+    counts(),
+    item(),
+    realtime(transmitAdapter(new Transmit({ baseUrl: window.location.origin }))),
+    arrivalToasts(),
+    crossTab(),
+  ],
+})
+```
+
+The bell is then [`useCounts()`](./components.md#a-bell-of-your-own-usecounts).
+`<NotificationCenter>` needs the `inbox` part too. A screen loaded later can
+start it with `getNotificationsClient()!.use(inbox())`, from
+`adonis-inertia-notifications/client/inbox`: the lists start from the page
+the counts already took.
+
+`crossTab()` keeps the tabs in step: list it, as `allParts()` does, unless
+you want each tab on its own. In Vue the parts are the same, with
+`initNotifications` from `adonis-inertia-notifications/vue/toaster`.
 
 ## Send the first notification
 
@@ -609,9 +695,11 @@ is `--muted-foreground` mixed 15% toward `--foreground`. This keeps it above
 
 ### `initNotifications()` options
 
-`initNotifications()` takes `realtime`, `poll`, `fallbackPoll`, `crossTab`,
-the toast settings, `errorToasts`, `arrivalToasts`, `requestTimeout`,
-`alerts`, `flashKey` and `sharedProp`. Every option, with its default, is in
+`initNotifications()` takes `parts` and `flashKey`. The other options belong
+to the parts: `realtime(adapter, { poll, fallbackPoll })`,
+`counts({ sharedProp, requestTimeout })`, `toasts({ limit, errorToasts, … })`,
+`arrivalToasts({ mode })` and `alerts(options)`. `allParts()` takes them all
+in one object. Every part and option, with its default, is in
 [Client options](./reference.md#client-options). To load the Transmit client
 lazily, see [Realtime](./realtime.md#load-the-transmit-client-lazily).
 
@@ -726,9 +814,9 @@ for itself: `VueIconResolver` in place of `ReactIconResolver`, and, in Vue
 only, the composables' return types `UseNotifications`, `UseToasts` and
 `UseNotificationLabels` and the `item` slot's payload `ItemSlotProps`. So it
 has the provider, the `<Toaster>`, the components, the building blocks, the
-hooks as **composables** (`useNotifications`, `useToasts`, `useSelection`,
-`usePreferences`, `usePush`, `useNotificationLabels`), `toast`, `runAction`
-and the types. The components render the same markup, classes, ARIA, texts
+hooks as **composables** (`useNotifications`, `useCounts`, `useToasts`,
+`useSelection`, `usePreferences`, `usePush`, `useNotificationLabels`),
+`toast`, `runAction`, the parts and the types. The components render the same markup, classes, ARIA, texts
 and keyboard as React's, on the server too. Render props become slots,
 callbacks become events, and the controlled props become `v-model`s: see
 [Components](./components.md) and [Custom UI](./custom-ui.md).

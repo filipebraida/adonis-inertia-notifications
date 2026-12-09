@@ -7,6 +7,9 @@ from [inertiaui/notifications](https://github.com/inertiaui/notifications).
 
 Every component exists in `adonis-inertia-notifications/react` and in
 `adonis-inertia-notifications/vue`, with the same names, props and defaults.
+Each also has a smaller entry of its own, and reads one part of the client,
+which `initNotifications()` must start (see
+[Entries and parts](#entries-and-parts)).
 
 | Component                                                    | What it is                                         | Where it is documented                                                              |
 | ------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------------------------------------------------- |
@@ -27,6 +30,74 @@ The components read the client's stores. A notification read in the panel
 shows as read on the page, in another tab and on another device at once. For
 markup that is entirely your own, use the hooks and composables in
 [Custom UI](./custom-ui.md).
+
+They need `tailwind-merge`, a peer dependency most Tailwind and shadcn apps
+already have (`npm i tailwind-merge` otherwise).
+
+## Entries and parts
+
+The client is made of parts, which `initNotifications({ parts })` starts
+([Pick the parts](./getting-started.md#pick-the-parts)). Each component reads
+one, and comes from the entry of its group. Import from these entries, or
+from the `./react` and `./vue` barrels: both give the same components.
+
+| Component or hook | Entry (`/react/…` or `/vue/…`) | Part |
+| --- | --- | --- |
+| `<Toaster>`, `useToasts` | `toaster` | `toasts` |
+| `<NotificationsProvider>`, `initNotifications`, `toast` | `toaster` | none |
+| `useCounts` | `counts` | `counts` |
+| `<NotificationCenter>`, `<NotificationList>`, `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useNotifications` | `inbox` | `inbox` |
+| `<NotificationPreferences>`, `<NotificationHoursEditor>`, `usePreferences` | `preferences` | `preferences` |
+| `<PushDevices>`, `usePush` | `preferences` | `push` |
+
+An app that shows the inbox and no toasts still imports `initNotifications`
+and `<NotificationsProvider>` from the `toaster` entry: a `<Toaster>` it never
+renders is left out of the bundle.
+
+A component whose part was not started throws in the browser, naming the
+part and its entry:
+
+```
+[adonis-inertia-notifications] NotificationCenter needs the "inbox" part: add inbox() from 'adonis-inertia-notifications/client/inbox'
+```
+
+On the server, where no client runs, the components render without one (see
+[Rules of server rendering](./getting-started.md#rules-of-server-rendering)).
+`toast()` without the `toasts` part warns once and does nothing.
+
+`<NotificationPreferences>` shows the device control only with the `push`
+part.
+
+## A bell of your own: `useCounts`
+
+`useCounts()` reads the counts alone, for a bell that does not open the
+panel. It needs only the `counts` part, so a screen with this bell does not
+load the lists. It returns `counts` (`unread`, `unseen` and their `at`),
+`signedOut` (the inbox prop is `null`; the counts are zero) and `ready` (a
+page with the prop was seen).
+
+<!-- mirror: tests/types/readme/use_counts_bell.tsx -->
+
+```tsx
+// inertia/components/bell.tsx
+import { Link } from '@inertiajs/react'
+import { useCounts } from 'adonis-inertia-notifications/react/counts'
+
+export function Bell() {
+  const { counts, signedOut } = useCounts()
+  if (signedOut) return null
+  return (
+    <Link href="/notifications">
+      Notifications
+      {counts.unread > 0 && <span className="badge">{counts.unread}</span>}
+    </Link>
+  )
+}
+```
+
+In Vue, `useCounts()` from `adonis-inertia-notifications/vue/counts` returns
+the same fields as read-only refs. Inside `<NotificationsProvider>`, the
+server renders the page's counts, and hydration keeps them.
 
 ## The shortest setup
 
@@ -187,7 +258,7 @@ appear once the page is hydrated, in an element of their own appended to
 | `renderIcon`    |                  | `(toast) => node`. Replaces the icon of every toast. Vue: slot `#icon`.                                                                             |
 
 The Toaster has no prop for the most toasts shown at once. That limit is set
-for the whole app with `initNotifications({ toasts: { limit } })`. The default
+for the whole app with the `toasts` part: `toasts({ limit })`. The default
 is 5 per Toaster; the other toasts wait in the queue. How long a toast stays,
 how repeated toasts are counted and how the queue is ordered are on
 [Durations, duplicates and the queue](./custom-ui.md#durations-duplicates-and-the-queue).
@@ -800,8 +871,10 @@ The page's parts are `[data-inbox-page]`, `[data-inbox-day]`,
 ## Arrival toasts
 
 A notification that arrives in real time shows a toast when its message asked
-for one (`InboxMessage.toast('success')`, see [Sending](./sending.md)). The
-`arrivalToasts` option of `initNotifications` sets this:
+for one (`InboxMessage.toast('success')`, see [Sending](./sending.md)). This
+is the `arrivalToasts` part (`/client/arrival-toasts`, in `allParts()`), and
+its `mode` sets which arrivals show a toast: `arrivalToasts({ mode: 'all' })`,
+or `allParts({ arrivalToasts: 'all' })`.
 
 | Value                   | Toasts shown                                                          |
 | ----------------------- | --------------------------------------------------------------------- |
@@ -1012,7 +1085,7 @@ Error toasts are off by default, as in inertiaui/notifications. The
 recommended setup turns them on in production only:
 
 ```ts
-initNotifications({ errorToasts: import.meta.env.PROD })
+toasts({ errorToasts: import.meta.env.PROD }) // or allParts({ errorToasts: import.meta.env.PROD })
 ```
 
 The reasons:
@@ -1051,8 +1124,8 @@ status to Inertia, even a 5xx that `default` would cover. As in
 inertiaui/notifications, the status's own entry always wins:
 
 ```ts
-initNotifications({ errorToasts: true }) // the defaults
-initNotifications({
+toasts({ errorToasts: true }) // the defaults
+toasts({
   errorToasts: {
     419: 'Your session expired. Refresh the page.', // on, with this title
     403: { title: 'Not allowed', description: 'Ask an admin for access.' },

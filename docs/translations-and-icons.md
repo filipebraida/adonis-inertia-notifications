@@ -166,8 +166,8 @@ All of these come from `adonis-inertia-notifications/react` and from
 |---|---|
 | `setTranslations(table)` | Changes built-in texts for the whole app. Keys left out keep their current text. A value may be a function of the parameters, for plurals. Browser only: never call it on a server. |
 | `setTranslations(table, { replace: true })` | Starts over from the English defaults, then applies `table`. Nothing of an earlier call stays. |
-| `trans(key, params?)` | Returns the text of one key, with its `{placeholders}` filled. |
-| `DEFAULT_TRANSLATIONS` | The English defaults, by key. |
+| `trans(key, params?)` | Returns the text of one key, with its `{placeholders}` filled. A default text is known once its part started (see below). |
+| `DEFAULT_TRANSLATIONS` | The English defaults, by key: every key, whichever parts run. |
 | `useNotificationLabels()` | The `labels` and `locale` of the nearest `<NotificationsProvider>`. |
 
 Rules for the values:
@@ -180,6 +180,13 @@ Rules for the values:
 - A custom toast type gets the word that screen readers announce before its
   title with a `toast_type_<type>` key:
   `setTranslations({ toast_type_deployment: 'Deployment' })`.
+- Each part of the client brings its default texts when it starts, and each
+  component when it first renders. Before that, `trans()` of one of their
+  keys returns the key: in an app with only the `toasts` part,
+  `trans('inbox_title')` is `'inbox_title'`. The same holds in a server
+  render without a client. Your `setTranslations()` texts win whenever you
+  set them, before or after the part started. For the English text of a part
+  your app does not start, read `DEFAULT_TRANSLATIONS`.
 
 ### Imports for a custom toast component
 

@@ -4,6 +4,7 @@ import { createInertiaApp } from '@inertiajs/vue3'
 import { Transmit } from '@adonisjs/transmit-client'
 import { resolvePageComponent } from '@adonisjs/inertia/helpers'
 import {
+  allParts,
   initNotifications,
   setTranslations,
   transmitAdapter,
@@ -17,12 +18,14 @@ const appName = import.meta.env.VITE_APP_NAME || 'AdonisJS'
 // Before createInertiaApp: the first page's inbox prop only reaches a client
 // that is already listening when Inertia boots.
 initNotifications({
-  realtime: transmitAdapter(
-    new Transmit({
-      baseUrl: window.location.origin,
-      maxReconnectAttempts: Number.POSITIVE_INFINITY,
-    })
-  ),
+  parts: allParts({
+    realtime: transmitAdapter(
+      new Transmit({
+        baseUrl: window.location.origin,
+        maxReconnectAttempts: Number.POSITIVE_INFINITY,
+      })
+    ),
+  }),
 })
 
 // The browser tells the server its time zone (read back in the Inertia middleware).

@@ -12,21 +12,20 @@ Without Transmit, the bell's counts and lists still stay correct:
   shared prop.
 - The answer of every action (read, archive, snooze...) carries fresh counts.
 - The tabs of the same browser tell each other about their actions
-  (`BroadcastChannel`, the `crossTab` option, on by default). A tab only
+  (`BroadcastChannel`, the `crossTab()` part, in `allParts()`). A tab only
   relays changes to tabs that show the same inbox: the same inbox URL, when
   there is no realtime.
 - To make the counts move on their own, add polling:
 
   ```tsx
-  initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
+  initNotifications({ parts: allParts({ poll: 30_000 }) }) // refresh the counts every 30 s
   ```
 
 - Announcements show on the next read.
 
 What you do not get: a toast or a new row the moment a notification arrives
-in another request. The client options (`realtime`, `poll`, `fallbackPoll`,
-`crossTab`) are listed in
-[Getting started](./getting-started.md).
+in another request. The `realtime()` and `crossTab()` parts and their options
+are listed in [Client options](./reference.md#client-options).
 
 ## Turn on realtime with Transmit
 
@@ -65,8 +64,10 @@ the AdonisJS starter kits), that middleware is enough.
 
 ### In the browser
 
-Pass a Transmit adapter to `initNotifications()`, in the browser entry, before
-`createInertiaApp`.
+Give the `realtime` part a Transmit adapter, in the browser entry, before
+`createInertiaApp`. With `allParts()`, pass it as the `realtime` option. With
+parts of your own, it is `realtime(transmitAdapter(transmit))`, from
+`adonis-inertia-notifications/client/realtime`, after `counts()`.
 
 **React**
 
@@ -74,16 +75,18 @@ Pass a Transmit adapter to `initNotifications()`, in the browser entry, before
 // inertia/app.tsx
 import { createInertiaApp } from '@inertiajs/react'
 import { Transmit } from '@adonisjs/transmit-client'
-import { initNotifications, transmitAdapter } from 'adonis-inertia-notifications/react'
+import { allParts, initNotifications, transmitAdapter } from 'adonis-inertia-notifications/react'
 
 initNotifications({
-  realtime: transmitAdapter(
-    new Transmit({
-      baseUrl: window.location.origin,
-      // keep retrying through a network outage (the default gives up after ~15 s)
-      maxReconnectAttempts: Number.POSITIVE_INFINITY,
-    })
-  ),
+  parts: allParts({
+    realtime: transmitAdapter(
+      new Transmit({
+        baseUrl: window.location.origin,
+        // keep retrying through a network outage (the default gives up after ~15 s)
+        maxReconnectAttempts: Number.POSITIVE_INFINITY,
+      })
+    ),
+  }),
 })
 
 createInertiaApp({/* ... */})
@@ -95,30 +98,54 @@ createInertiaApp({/* ... */})
 // inertia/app.ts
 import { createInertiaApp } from '@inertiajs/vue3'
 import { Transmit } from '@adonisjs/transmit-client'
-import { initNotifications, transmitAdapter } from 'adonis-inertia-notifications/vue'
+import { allParts, initNotifications, transmitAdapter } from 'adonis-inertia-notifications/vue'
 
 initNotifications({
-  realtime: transmitAdapter(
-    new Transmit({
-      baseUrl: window.location.origin,
-      maxReconnectAttempts: Number.POSITIVE_INFINITY,
-    })
-  ),
+  parts: allParts({
+    realtime: transmitAdapter(
+      new Transmit({
+        baseUrl: window.location.origin,
+        maxReconnectAttempts: Number.POSITIVE_INFINITY,
+      })
+    ),
+  }),
 })
 
 createInertiaApp({/* ... */})
 ```
 
-`realtime: false`, or no `realtime` option, turns realtime off on the client.
-Without realtime, the counts follow page visits. To make them move on their
-own, add polling:
+The same with the parts listed one by one:
 
 ```tsx
-initNotifications({ poll: 30_000 }) // refresh the counts every 30 s
+import { counts } from 'adonis-inertia-notifications/client/counts'
+import { realtime, transmitAdapter } from 'adonis-inertia-notifications/client/realtime'
+
+initNotifications({
+  parts: [
+    counts(),
+    realtime(transmitAdapter(transmit), { fallbackPoll: 30_000 }),
+    // toasts(), item(), arrivalToasts(), crossTab()... as the screen needs
+  ],
+})
 ```
 
-`poll` also works next to `realtime`, as a fallback. The other options of
-`initNotifications()` are in [Client options](./reference.md#client-options).
+`realtime(null)` (or `realtime: false` in `allParts()`) turns realtime off on
+the client. Without realtime, the counts follow page visits. To make them
+move on their own, add polling:
+
+```tsx
+realtime(null, { poll: 30_000 }) // refresh the counts every 30 s
+```
+
+`poll` also works next to an adapter, as a fallback. The options of each part
+are in [Client options](./reference.md#client-options).
+
+**Announcements.** The `announcements()` part (from
+`adonis-inertia-notifications/client/announcements`, in `allParts()`)
+subscribes the announcement channels the shared prop names and fetches what
+they tell (see [Announcements](./announcements.md#with-broadcast-true)). It
+needs `realtime`, `counts` and `item`. Without it, an announcement shows on
+the next read.
 
 ### Load the Transmit client lazily
 
@@ -127,9 +154,7 @@ The factory runs once, on the first subscription. Until it resolves,
 nothing subscribes and the client id is `null`.
 
 ```tsx
-initNotifications({
-  realtime: transmitAdapter(() => getTransmitSingleton()),
-})
+realtime(transmitAdapter(() => getTransmitSingleton())) // or allParts({ realtime: ... })
 ```
 
 A factory that fails (a chunk that did not download) is called again after

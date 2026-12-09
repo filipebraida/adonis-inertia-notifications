@@ -8,7 +8,16 @@
     "paths": {
       "adonis-inertia-notifications": ["./index.ts"],
       "adonis-inertia-notifications/react": ["./src/client/react/index.ts"],
+      "adonis-inertia-notifications/react/*": ["./src/client/react/entries/*"],
       "adonis-inertia-notifications/vue": ["./src/client/vue/index.ts"],
+      "adonis-inertia-notifications/vue/*": ["./src/client/vue/entries/*"],
+      "adonis-inertia-notifications/client": ["./src/client/core/index.ts"],
+      // The part entries; two of them are hyphenated, their files are not.
+      "adonis-inertia-notifications/client/arrival-toasts": [
+        "./src/client/entries/arrival_toasts.ts"
+      ],
+      "adonis-inertia-notifications/client/cross-tab": ["./src/client/entries/cross_tab.ts"],
+      "adonis-inertia-notifications/client/*": ["./src/client/entries/*"],
       "adonis-inertia-notifications/services/main": ["./services/main.ts"],
       "adonis-inertia-notifications/testing": ["./src/testing/main.ts"],
       // The testing example imports the test channel from the app's config.
@@ -27,9 +36,6 @@
     "coverage",
     "playground",
     "examples",
-    "tests/types/vue_templates",
-    // Mirrors of the 0.5 init, which needs its parts now; back when the docs show them.
-    "tests/types/readme/browser_alerts.ts",
-    "tests/types/readme/vue_setup.ts"
+    "tests/types/vue_templates"
   ]
 }

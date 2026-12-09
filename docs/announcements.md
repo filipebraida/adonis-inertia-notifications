@@ -511,6 +511,10 @@ else: no title, audience, category or counts. It goes on a shared channel:
 
 An edit that moves it to another tenant is told on both channels.
 
+In the browser, the `announcements()` part subscribes these channels. It is
+in `allParts()`; a list of parts of your own must name it (see
+[Realtime](./realtime.md#in-the-browser)).
+
 **Who may listen.** Any request whose resolver gives an owner may subscribe
 to `notifications/announcements`. The tenant channel accepts only requests
 from that tenant. Both are refused while announcements or `broadcast` are
