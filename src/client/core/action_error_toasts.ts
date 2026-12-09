@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (js/toast.ts: `inboxStore.connect(inertia, { onFailure })`
 // and `preferencesStore.connect(inertia, { onFailure })`), MIT, © Protone Media B.V.
 import { trans } from '../ui/translations.js'
-import { isRetiredFailure, type InboxApi } from './inbox_store.js'
+import { isRetiredFailure, type InboxCountsApi } from './inbox_counts.js'
 import type { ToastApi } from './toast_store.js'
 
 /** The id of the failed-action toast; one id, so a repeat replaces it instead of stacking. */
@@ -11,7 +11,7 @@ export const ACTION_ERROR_TOAST_ID = 'inbox:update-failed'
 export const PREFERENCES_ERROR_TOAST_ID = 'inbox:preferences-save-failed'
 
 /** How many surfaces on screen show `actionError` themselves, per inbox. */
-const claims = new WeakMap<InboxApi, number>()
+const claims = new WeakMap<InboxCountsApi, number>()
 
 /** The failures a toast already told the user about. */
 const announced = new WeakSet<object>()
@@ -24,7 +24,7 @@ const announced = new WeakSet<object>()
  * `<NotificationList>` and an open `<NotificationCenter>` claim it. A custom
  * list that renders `actionError` should call this in an effect.
  */
-export function claimActionErrors(inbox: InboxApi): () => void {
+export function claimActionErrors(inbox: InboxCountsApi): () => void {
   claims.set(inbox, (claims.get(inbox) ?? 0) + 1)
   let released = false
   return () => {
@@ -45,7 +45,7 @@ export function actionErrorAnnounced(error: unknown): boolean {
  * arrival toast with the panel closed. Load failures and automatic actions
  * raise nothing. Returns the disposer.
  */
-export function connectActionErrorToasts(inbox: InboxApi, toast: ToastApi): () => void {
+export function connectActionErrorToasts(inbox: InboxCountsApi, toast: ToastApi): () => void {
   let last = inbox.store.getSnapshot().actionError
   return inbox.store.subscribe(() => {
     const error = inbox.store.getSnapshot().actionError

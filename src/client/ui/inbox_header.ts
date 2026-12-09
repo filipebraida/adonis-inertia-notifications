@@ -6,7 +6,7 @@
 
 import { askedScope, INBOX_FILTERS, scopeFallback } from '../../inbox_scope.js'
 import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
-import type { InboxSharedState } from '../core/inbox_store.js'
+import type { InboxSharedState } from '../core/inbox_counts.js'
 import { snoozeTime } from './inbox_item.js'
 import {
   formatTranslation,

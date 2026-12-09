@@ -3,7 +3,7 @@
 import type { ActionData, JsonObject, ToastData, ToastPosition, ToastType } from '../../wire.js'
 import { isImageUrl, isSafeUrl } from '../../url_rule.js'
 import { TOASTS_HEADER } from '../../wire.js'
-import { runAction } from './actions.js'
+import { runAction } from './run_action.js'
 import type { InertiaBindings } from './inertia.js'
 import type { ExternalStore } from './store.js'
 

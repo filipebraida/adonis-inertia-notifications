@@ -1,5 +1,4 @@
 import type {
-  ActionData,
   AnnouncementMessage,
   ChangeResponse,
   InboxCounts,
@@ -9,7 +8,7 @@ import type {
   RealtimeMessage,
 } from '../../wire.js'
 import { isSafeUrl } from '../../url_rule.js'
-import { runAction } from './actions.js'
+import { linkTo, runAction } from './run_action.js'
 import { InboxTimeoutError, type InboxHttp } from './http.js'
 import {
   HIDDEN_SPREAD_MS,
@@ -97,26 +96,6 @@ export function appliedTo(item: InboxItem, action: string): boolean {
       return item.snoozedUntil === null
     default:
       return false
-  }
-}
-
-/** A plain link action, so `open()` follows the url rule and visit logic of every action. */
-export function linkTo(url: string): ActionData {
-  return {
-    label: '',
-    url,
-    method: 'get',
-    data: null,
-    external: false,
-    newTab: false,
-    event: null,
-    payload: null,
-    preserveScroll: null,
-    preserveState: null,
-    only: null,
-    keepOpen: false,
-    altText: null,
-    result: null,
   }
 }
 

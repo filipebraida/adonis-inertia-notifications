@@ -18,7 +18,8 @@ import type {
   RealtimeMessage,
 } from '../../wire.js'
 import { InboxHttpError, type InboxHttp } from './http.js'
-import { fetchInboxItem, listedItem, onInboxReset, type InboxApi } from './inbox_store.js'
+import { onInboxReset, type InboxCountsApi } from './inbox_counts.js'
+import { fetchInboxItem, listedItem, type InboxItemsApi } from './inbox_items.js'
 import type { InertiaBindings } from './inertia.js'
 
 /** The Web Lock every write of this browser's subscription runs under, in every tab. */
@@ -230,7 +231,7 @@ export interface PushStoreOptions {
     InboxHttp,
     'pushSubscribe' | 'pushUnsubscribe' | 'pushRelease' | 'pushDevices' | 'removePushDevice'
   >
-  inbox: InboxApi
+  inbox: InboxCountsApi & InboxItemsApi
   /** What a clicked push visits through. */
   bindings?: InertiaBindings | null
   /** Whether this item's toast is open; in a tab in front, its push closes. */

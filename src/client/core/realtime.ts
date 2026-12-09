@@ -6,8 +6,9 @@ import {
   catchUpBeforeLive,
   refreshAfterLoss,
   setInboxRealtime,
-  type InboxApi,
-} from './inbox_store.js'
+  type InboxCountsApi,
+} from './inbox_counts.js'
+import type { InboxItemsApi } from './inbox_items.js'
 
 /** What the inbox needs from a realtime transport. Transmit has a shipped adapter; any pub/sub client fits. */
 export interface RealtimeAdapter {
@@ -490,7 +491,7 @@ export interface ConnectRealtimeOptions {
  * not refetched: the reconnect's counts and the next page's revision catch up.
  */
 export function connectRealtime(
-  inbox: InboxApi,
+  inbox: InboxCountsApi & Pick<InboxItemsApi, 'receiveAnnouncement'>,
   adapter: RealtimeAdapter,
   opts: ConnectRealtimeOptions = {}
 ): () => void {
@@ -603,7 +604,7 @@ export function connectRealtime(
  * tab hidden for `ms` or more refreshes at once when shown. Does nothing
  * without a document (SSR).
  */
-export function startPolling(inbox: InboxApi, ms: number): () => void {
+export function startPolling(inbox: InboxCountsApi, ms: number): () => void {
   if (!(ms > 0)) throw new RangeError(`${LOG_PREFIX} polling interval must be positive`)
   if (typeof document === 'undefined') return () => {}
 

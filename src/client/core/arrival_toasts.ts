@@ -2,16 +2,16 @@
 // showArrival, syncArrivalToasts, toastCompleter, markToastRead), MIT, © Protone Media B.V.
 import type { InboxItem, RealtimeMessage } from '../../wire.js'
 import { trans } from '../ui/translations.js'
+import { onInboxReset, type InboxCountsApi } from './inbox_counts.js'
 import {
   fetchInboxItem,
   itemHref,
   listedItem,
   onInboxReplace,
   onInboxSnooze,
-  onInboxReset,
   setPendingAction,
-  type InboxApi,
-} from './inbox_store.js'
+  type InboxItemsApi,
+} from './inbox_items.js'
 import {
   onServerToast,
   setToastActionHooks,
@@ -80,7 +80,7 @@ interface PanelTracker {
 }
 
 /** The open-panel count of each connected inbox (the notification center's panels). */
-const trackers = new WeakMap<InboxApi, PanelTracker>()
+const trackers = new WeakMap<InboxItemsApi, PanelTracker>()
 
 /**
  * Tells the arrival toasts that a panel showing the inbox's items is open:
@@ -88,7 +88,7 @@ const trackers = new WeakMap<InboxApi, PanelTracker>()
  * new one shows until every panel released it. Returns the release, safe to
  * call more than once; a no-op for an inbox without arrival toasts.
  */
-export function openPanel(inbox: InboxApi): () => void {
+export function openPanel(inbox: InboxItemsApi): () => void {
   return trackers.get(inbox)?.open() ?? (() => {})
 }
 
@@ -108,7 +108,7 @@ export function openPanel(inbox: InboxApi): () => void {
  * disposer.
  */
 export function connectArrivalToasts(
-  inbox: InboxApi,
+  inbox: InboxCountsApi & InboxItemsApi,
   toast: ToastApi,
   mode: () => ArrivalToastsOption
 ): () => void {

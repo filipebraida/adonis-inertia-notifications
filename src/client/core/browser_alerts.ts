@@ -12,12 +12,8 @@ import type { InboxItem, InboxPushSettings, RealtimeMessage } from '../../wire.j
 import { badgeText } from '../ui/badge_text.js'
 import { trans } from '../ui/translations.js'
 import { CROSS_TAB_CHANNEL } from './cross_tab.js'
-import {
-  onAnnouncementEnd,
-  onInboxReset,
-  type AnnouncementEnd,
-  type InboxApi,
-} from './inbox_store.js'
+import { onInboxReset, type InboxCountsApi } from './inbox_counts.js'
+import { onAnnouncementEnd, type AnnouncementEnd, type InboxItemsApi } from './inbox_items.js'
 
 /**
  * What reaches a user who is not looking at the page. Each is off until
@@ -366,7 +362,7 @@ const CLOSING_ACTIONS = new Set(['read', 'archive', 'delete', 'retract', 'snooze
  * instance per window: creating one destroys the previous.
  */
 export function connectBrowserAlerts(
-  inbox: InboxApi,
+  inbox: InboxCountsApi & InboxItemsApi,
   options: AlertsOptions = {},
   env: AlertsEnvironment = {}
 ): BrowserAlerts {

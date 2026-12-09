@@ -15,7 +15,7 @@ import {
   type HttpTimers,
   type InboxHttp,
 } from './http.js'
-import { SECOND_REREAD_MS } from './inbox_store.js'
+import { SECOND_REREAD_MS } from './inbox_counts.js'
 
 /** The days of the notification hours, Monday first. */
 export const INBOX_WEEKDAYS: readonly InboxWeekday[] = Object.freeze([

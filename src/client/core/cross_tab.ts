@@ -1,5 +1,5 @@
 import type { RealtimeMessage } from '../../wire.js'
-import type { InboxApi } from './inbox_store.js'
+import type { InboxCountsApi } from './inbox_counts.js'
 import { isRealtimeMessage } from './realtime.js'
 
 export const CROSS_TAB_CHANNEL = 'adonis-inertia-notifications'
@@ -23,7 +23,7 @@ interface Envelope {
  * identity key plus channel and url, falling back to the channel, then the
  * url. `null` until the shared prop is seen.
  */
-function scopeOf(inbox: InboxApi): string | null {
+function scopeOf(inbox: InboxCountsApi): string | null {
   const s = inbox.store.getSnapshot()
   if (!s.ready) return null
   if (s.identity === null) return s.channel ?? s.url
@@ -42,7 +42,7 @@ function randomId() {
  * again. Messages carry absolute counts, so a realtime echo of the same
  * change is never counted twice.
  */
-export function connectCrossTab(inbox: InboxApi, opts: CrossTabOptions = {}): () => void {
+export function connectCrossTab(inbox: InboxCountsApi, opts: CrossTabOptions = {}): () => void {
   const Ctor = opts.BroadcastChannel ?? globalThis.BroadcastChannel
   if (typeof Ctor !== 'function') return () => {}
 
