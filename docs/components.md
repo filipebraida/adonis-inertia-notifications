@@ -224,6 +224,11 @@ value. Classes are joined, with yours last; your `style` goes over the
 component's. When you and the component both handle an event, yours runs
 first, then the component's.
 
+In Vue the attributes follow Vue's own fallthrough rules: an attribute you
+pass replaces the component's, and a Tailwind class of yours that conflicts
+with one of the component's is decided by the stylesheet, not by the order.
+To change a part's classes in either framework, use `classes`.
+
 Two more Vue facts are in [Details and limits](#details-and-limits).
 
 ## Show toasts: `<Toaster>`
