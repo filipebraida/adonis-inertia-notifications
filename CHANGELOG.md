@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.1
 
 - `reconnectingEventSource()` (`./client/realtime`, `./client`, `./react`,
   `./vue`), passed to Transmit as `eventSourceFactory`, opens the event
