@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A locale written with an underscore (`pt_BR`) is read as `pt-BR` in
+  plurals, dates, times and numbers. It fell back to the browser's locale,
+  so 0 took English's "other" form instead of Portuguese's "one", and the
+  weekday names of the notification hours threw.
+
 ## 0.7.0
 
 - "Yesterday" in a notification's time is the day before today in the

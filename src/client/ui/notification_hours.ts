@@ -26,6 +26,7 @@ import {
   type TranslationValue,
 } from './translations.js'
 import { PREFERENCES_TRANSLATIONS } from './translations/preferences.js'
+import { intlFor } from './locale.js'
 
 /** The ranges of each day. */
 export type HoursDays = Record<InboxWeekday, string[]>
@@ -127,9 +128,10 @@ export function notificationHoursLabel(
 /** The name of a weekday in the locale, such as "Monday" or "segunda-feira". */
 export const weekdayName = (day: InboxWeekday, locale?: string): string =>
   // 1 January 2024 is a Monday.
-  new Intl.DateTimeFormat(locale, { weekday: 'long', timeZone: 'UTC' }).format(
-    Date.UTC(2024, 0, 1 + INBOX_WEEKDAYS.indexOf(day))
-  )
+  intlFor(
+    locale,
+    (tag) => new Intl.DateTimeFormat(tag, { weekday: 'long', timeZone: 'UTC' })
+  ).format(Date.UTC(2024, 0, 1 + INBOX_WEEKDAYS.indexOf(day)))
 
 const rangeTimes = (range: string): [start: string, end: string] => {
   const [start = '', end = ''] = range.split('-')

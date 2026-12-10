@@ -402,8 +402,15 @@ test.group('translations', (group) => {
     assert.equal((labels.selected as (v: object) => string)({ count: 0 }), '0 selecionada')
   })
 
-  test('a malformed locale for plurals falls back rather than throwing', ({ assert }) => {
+  test('a locale with an underscore reads as its hyphenated tag', ({ assert }) => {
+    // Fails if pt_BR falls back to the default locale: English puts 0 in "other".
     setTranslations({ inbox_selected: { one: 'one', other: 'other' } }, { locale: 'pt_BR' })
+    assert.equal(trans('inbox_selected', { count: 0 }), 'one')
+    assert.equal(trans('inbox_selected', { count: 2 }), 'other')
+  })
+
+  test('a locale Intl rejects falls back rather than throwing', ({ assert }) => {
+    setTranslations({ inbox_selected: { one: 'one', other: 'other' } }, { locale: 'not a tag' })
     assert.equal(trans('inbox_selected', { count: 2 }), 'other')
   })
 

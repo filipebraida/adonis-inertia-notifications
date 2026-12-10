@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (js/translations.ts), MIT, © Protone Media B.V.
 
 import type { DEFAULT_TRANSLATIONS } from './translations/all.js'
+import { intlFor } from './locale.js'
 
 export type TranslationParams = Record<string, unknown>
 
@@ -93,12 +94,7 @@ function pluralRules(given: string | undefined): Intl.PluralRules {
     given ?? pluralLocale ?? (typeof document === 'undefined' ? '' : document.documentElement.lang)
   let cached = rules.get(locale)
   if (!cached) {
-    try {
-      cached = new Intl.PluralRules(locale || undefined)
-    } catch {
-      // A tag Intl rejects, such as pt_BR: the default locale.
-      cached = new Intl.PluralRules()
-    }
+    cached = intlFor(locale || undefined, (tag) => new Intl.PluralRules(tag))
     rules.set(locale, cached)
   }
   return cached

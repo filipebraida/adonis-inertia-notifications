@@ -15,6 +15,7 @@ import {
   type TranslationValue,
 } from './translations.js'
 import { INBOX_TRANSLATIONS } from './translations/inbox.js'
+import { intlFor } from './locale.js'
 
 /**
  * A control of an item, named as the server names it in `allowedActions`.
@@ -160,11 +161,7 @@ function formatter<T extends Intl.RelativeTimeFormat | Intl.DateTimeFormat>(
   const key = `${kind}:${locale ?? ''}`
   let cached = formatters.get(key) as T | undefined
   if (!cached) {
-    try {
-      cached = create(locale)
-    } catch {
-      cached = create(undefined)
-    }
+    cached = intlFor(locale, create)
     formatters.set(key, cached)
   }
   return cached
@@ -478,13 +475,7 @@ export function snoozeTime(
     const hour = cycle === 'h23' || cycle === 'h24' ? '2-digit' : 'numeric'
     return new Intl.DateTimeFormat(tag, { ...options, hour })
   }
-  let format: Intl.DateTimeFormat
-  try {
-    format = make(locale)
-  } catch {
-    format = make(undefined)
-  }
-  return format.format(date)
+  return intlFor(locale, make).format(date)
 }
 
 /** `timeZone` when `Intl` knows it, else `undefined` (the zone in effect). */

@@ -17,6 +17,7 @@ import {
   type TranslationValue,
 } from './translations.js'
 import { INBOX_TRANSLATIONS } from './translations/inbox.js'
+import { intlFor } from './locale.js'
 
 /**
  * What a list shows: a filter, and optionally a configured tab and a
@@ -295,12 +296,7 @@ function pauseForLabel(
     unit: hours ? 'hour' : 'minute',
     unitDisplay: 'long',
   }
-  let format: Intl.NumberFormat
-  try {
-    format = new Intl.NumberFormat(locale, options)
-  } catch {
-    format = new Intl.NumberFormat(undefined, options)
-  }
+  const format = intlFor(locale, (tag) => new Intl.NumberFormat(tag, options))
   return headerLabel(labels, 'pauseFor', {
     duration: format.format(hours ? minutes / 60 : minutes),
     minutes,

@@ -1,6 +1,8 @@
 // Day headings of a list page (Today, Yesterday, then the date). Pure, so
 // server and browser compute the same groups from the same `now` and zone.
 
+import { intlFor } from './locale.js'
+
 const keyFormats = new Map<string, Intl.DateTimeFormat>()
 const labelFormats = new Map<string, Intl.DateTimeFormat>()
 
@@ -40,11 +42,7 @@ function labelFormat(locale: string | undefined, timeZone: string, year: boolean
       day: 'numeric',
       ...(year ? { year: 'numeric' } : {}),
     }
-    try {
-      format = new Intl.DateTimeFormat(locale, options)
-    } catch {
-      format = new Intl.DateTimeFormat(undefined, options)
-    }
+    format = intlFor(locale, (tag) => new Intl.DateTimeFormat(tag, options))
     labelFormats.set(cacheKey, format)
   }
   return format
