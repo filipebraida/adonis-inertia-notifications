@@ -4,7 +4,11 @@ import { arrivalToasts } from 'adonis-inertia-notifications/client/arrival-toast
 import { counts } from 'adonis-inertia-notifications/client/counts'
 import { crossTab } from 'adonis-inertia-notifications/client/cross-tab'
 import { item } from 'adonis-inertia-notifications/client/item'
-import { realtime, transmitAdapter } from 'adonis-inertia-notifications/client/realtime'
+import {
+  realtime,
+  reconnectingEventSource,
+  transmitAdapter,
+} from 'adonis-inertia-notifications/client/realtime'
 import { toasts } from 'adonis-inertia-notifications/client/toasts'
 import { useCounts } from 'adonis-inertia-notifications/vue/counts'
 import {
@@ -18,7 +22,9 @@ initNotifications({
     toasts(),
     counts(),
     item(),
-    realtime(transmitAdapter(new Transmit({ baseUrl: '' }))),
+    realtime(
+      transmitAdapter(new Transmit({ baseUrl: '', eventSourceFactory: reconnectingEventSource() }))
+    ),
     arrivalToasts(),
     crossTab(),
   ],

@@ -75,7 +75,12 @@ parts of your own, it is `realtime(transmitAdapter(transmit))`, from
 // inertia/app.tsx
 import { createInertiaApp } from '@inertiajs/react'
 import { Transmit } from '@adonisjs/transmit-client'
-import { allParts, initNotifications, transmitAdapter } from 'adonis-inertia-notifications/react'
+import {
+  allParts,
+  initNotifications,
+  reconnectingEventSource,
+  transmitAdapter,
+} from 'adonis-inertia-notifications/react'
 
 initNotifications({
   parts: allParts({
@@ -84,6 +89,8 @@ initNotifications({
         baseUrl: window.location.origin,
         // keep retrying through a network outage (the default gives up after ~15 s)
         maxReconnectAttempts: Number.POSITIVE_INFINITY,
+        // A 502 from a proxy during a deploy closes the stream for good: open it again.
+        eventSourceFactory: reconnectingEventSource(),
       })
     ),
   }),
@@ -98,7 +105,12 @@ createInertiaApp({/* ... */})
 // inertia/app.ts
 import { createInertiaApp } from '@inertiajs/vue3'
 import { Transmit } from '@adonisjs/transmit-client'
-import { allParts, initNotifications, transmitAdapter } from 'adonis-inertia-notifications/vue'
+import {
+  allParts,
+  initNotifications,
+  reconnectingEventSource,
+  transmitAdapter,
+} from 'adonis-inertia-notifications/vue'
 
 initNotifications({
   parts: allParts({
@@ -106,6 +118,8 @@ initNotifications({
       new Transmit({
         baseUrl: window.location.origin,
         maxReconnectAttempts: Number.POSITIVE_INFINITY,
+        // A 502 from a proxy during a deploy closes the stream for good: open it again.
+        eventSourceFactory: reconnectingEventSource(),
       })
     ),
   }),
@@ -113,6 +127,13 @@ initNotifications({
 
 createInertiaApp({/* ... */})
 ```
+
+The two Transmit options keep realtime through an outage and a deploy.
+`maxReconnectAttempts` keeps the client retrying after a network error;
+without it, Transmit gives up after about 15 s. `reconnectingEventSource()`
+opens the stream again after an HTTP error, such as a proxy's 502 while the
+app restarts, which the browser never retries. Without them, the counts
+fall back to polling, but arrivals stop until a reload.
 
 The same with the parts listed one by one:
 

@@ -44,6 +44,8 @@ export type {
 export { createInertiaBindings } from './inertia.js'
 export type { BindingsOptions, InertiaBindings, PageSource, RequestFailure } from './inertia.js'
 export { transmitAdapter } from './realtime.js'
+export { reconnectingEventSource } from './reopening_event_source.js'
+export type { ReconnectingEventSourceOptions } from './reopening_event_source.js'
 export type {
   RealtimeAdapter,
   TransmitLike,

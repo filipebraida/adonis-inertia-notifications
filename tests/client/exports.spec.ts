@@ -247,6 +247,7 @@ test.group('public exports', () => {
         'pushTagOf',
         'receives',
         'removeRange',
+        'reconnectingEventSource',
         'requestNotificationPermission',
         'resolveIcon',
         'runAction',
@@ -307,6 +308,7 @@ test.group('public exports', () => {
         'listHref',
         'listScope',
         'openPanel',
+        'reconnectingEventSource',
         'requestNotificationPermission',
         'resolveIcon',
         'runAction',
@@ -503,10 +505,11 @@ const ENTRIES: Entry[] = [
   clientEntry('item', ['item']),
   clientEntry(
     'realtime',
-    ['realtime', 'transmitAdapter'],
+    ['realtime', 'reconnectingEventSource', 'transmitAdapter'],
     [
       'RealtimeAdapter',
       'RealtimePartOptions',
+      'ReconnectingEventSourceOptions',
       'TransmitLike',
       'TransmitSource',
       'TransmitSubscriptionLike',

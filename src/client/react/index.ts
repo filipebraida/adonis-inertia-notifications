@@ -18,6 +18,7 @@ export {
   snoozeOptions,
   snoozeTime,
   stackedActors,
+  reconnectingEventSource,
   trans,
   transmitAdapter,
 } from '../core/index.js'
@@ -85,6 +86,7 @@ export type {
   NotificationsClient,
   PromiseMessages,
   PromiseToast,
+  ReconnectingEventSourceOptions,
   RealtimeAdapter,
   ToastAction,
   ToastActionInput,

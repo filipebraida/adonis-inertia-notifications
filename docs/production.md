@@ -9,7 +9,7 @@ size of the client. Each item applies only when you use the feature it names.
 | You use                         | Do this                                                                                                     |
 | ------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Realtime, more than one server  | Configure Transmit with its Redis transport.                                                                 |
-| Realtime                        | Create the Transmit client with `maxReconnectAttempts: Number.POSITIVE_INFINITY`.                            |
+| Realtime                        | Create the Transmit client as in [Restarts and outages](#restarts-and-outages).                             |
 | Scripts or jobs that send       | Shut the app down gracefully; with web push, await `inbox.push.settled()` first.                            |
 | Web push                        | Run `node ace inbox:push:check` in the deploy.                                                              |
 | Digests or `unlessReadWithin`   | Run `node ace inbox:digests:send` every minute. Run the `inbox_digest_items` migration first.               |
@@ -40,6 +40,13 @@ another node.
 `maxReconnectAttempts: Number.POSITIVE_INFINITY`, and it keeps retrying (see
 [Realtime](./realtime.md)).
 
+That covers a network outage, which the browser retries. A proxy that
+answers the event stream with an HTTP error (a 502 or 503 while the app
+restarts) makes the browser close it for good, and Transmit does not open
+another. `eventSourceFactory: reconnectingEventSource()` opens it again,
+after 1 s, 2 s, 5 s, 10 s, then every 30 s, each wait shortened at random so
+the tabs do not all come back at once.
+
 After it reconnects, and once its channels are subscribed again, the inbox
 refreshes its counts and its loaded list, so whatever was sent meanwhile
 shows up. A subscription the server fails then (a 5xx during a deploy) keeps
@@ -47,9 +54,7 @@ realtime down and is retried (see
 [Realtime](./realtime.md#when-a-subscription-is-refused)).
 
 While realtime is down, the counts are polled every 30 s
-(`fallbackPoll`). This also covers a case the browser does not recover from:
-a proxy that answers the event stream with an HTTP error (a 502 or 503 during
-a deploy) closes it for good.
+(`fallbackPoll`).
 
 ## Web push
 
@@ -99,8 +104,8 @@ peers left out and the Transmit client counted in:
 
 | App | React | Vue |
 | --- | --- | --- |
-| Toasts only | 19.7 KB | 20.9 KB |
-| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 36.1 KB | 37.2 KB |
+| Toasts only | 20.2 KB | 21.1 KB |
+| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 37.0 KB | 37.9 KB |
 
 The peers include `tailwind-merge`: an app that does not ship it already
 adds it on top. How these are measured, and how to measure them yourself,

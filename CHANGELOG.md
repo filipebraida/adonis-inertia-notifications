@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `reconnectingEventSource()` (`./client/realtime`, `./client`, `./react`,
+  `./vue`), passed to Transmit as `eventSourceFactory`, opens the event
+  stream again after an HTTP error. A proxy's 502 or 503 during a deploy
+  made the browser close it for good, and arrivals stopped until a reload.
+  The setups in the docs use it. See
+  [Restarts and outages](docs/production.md#restarts-and-outages).
 - A locale written with an underscore (`pt_BR`) is read as `pt-BR` in
   plurals, dates, times and numbers. It fell back to the browser's locale,
   so 0 took English's "other" form instead of Portuguese's "one", and the
