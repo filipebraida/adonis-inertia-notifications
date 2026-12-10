@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/NotificationList.tsx behaviour, js/hydration.test.ts, docs/notification-center/notifications-page.md), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { StrictMode, type ReactNode } from 'react'
+import { StrictMode, createRef, type ReactNode } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
@@ -246,6 +246,34 @@ test.group('NotificationList', (group) => {
     cleanup()
     getNotificationsClient()?.destroy()
     restore.reverse().forEach((fn) => fn())
+  })
+
+  test('puts the app’s class, attributes, handlers and ref on the page', async ({ assert }) => {
+    await boot()
+    const ref = createRef<HTMLDivElement>()
+    const keys: string[] = []
+    const m = mount()
+    await settle()
+    m.view.rerender(
+      <NotificationList
+        className="mt-2"
+        data-test="x"
+        id="inbox"
+        tabIndex={2}
+        onKeyDown={(event) => keys.push(event.key)}
+        ref={ref}
+      />
+    )
+    const page = m.page()
+    assert.strictEqual(ref.current, page)
+    assert.equal(page.id, 'inbox')
+    assert.equal(page.dataset.test, 'x')
+    assert.isTrue(page.classList.contains('mt-2'))
+    assert.equal(page.tabIndex, -1)
+    m.itemEl(ID1).focus()
+    await key(m.itemEl(ID1), 'j')
+    assert.deepEqual(keys, ['j'])
+    assert.strictEqual(document.activeElement, m.itemEl(ID2))
   })
 
   test('a direct link loads its tab: ?filter=unread is the current tab', async ({ assert }) => {

@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/Toaster.tsx behaviour, docs/toasts/toaster.md), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
-import { StrictMode } from 'react'
+import { StrictMode, createRef } from 'react'
 import { renderToString } from 'react-dom/server'
 
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
@@ -59,6 +59,37 @@ test.group('Toaster', (group) => {
     cleanup()
     getNotificationsClient()?.destroy()
     setIconResolver(null)
+  })
+
+  test('puts the app’s class, attributes, handlers and ref on the region', async ({ assert }) => {
+    boot()
+    const ref = createRef<HTMLElement>()
+    const keys: string[] = []
+    render(
+      <Toaster
+        className="mt-2"
+        style={{ zIndex: 5 }}
+        id="toasts"
+        data-test="x"
+        tabIndex={3}
+        onKeyDown={(event) => keys.push(event.key)}
+        ref={ref}
+      />
+    )
+    await show(() => toast('Saved', { duration: null }))
+
+    const root = document.querySelector<HTMLElement>('section[data-toaster]')!
+    assert.strictEqual(ref.current, root)
+    assert.equal(root.id, 'toasts')
+    assert.equal(root.dataset.test, 'x')
+    assert.equal(root.style.zIndex, '5')
+    assert.isTrue(root.classList.contains('mt-2'))
+    assert.isTrue(root.classList.contains('notifications-toaster'))
+    // Its own attributes stay.
+    assert.equal(root.tabIndex, -1)
+    assert.equal(root.getAttribute('data-toaster'), '')
+    fireEvent.keyDown(root, { key: 'a' })
+    assert.deepEqual(keys, ['a'])
   })
 
   test('shows a toast with its title, description, action and dismiss button', async ({

@@ -6,9 +6,14 @@
 // handler. A new prop on one side only fails here until it is added to the
 // other side, or to this table with the reason.
 //
+// React's side leaves out the root element's attributes, handlers and `ref`,
+// which every component takes as Vue's take fallthrough attributes; a prop
+// of that name and another type (`onChange`, `onSelect`, `itemRef`) is its own.
+//
 // Vue's side is the component's declared props (its runtime `props` and the
 // `on*` handlers of its `emits`; `tests/types/vue_props.ts` ties them to the
 // exported interface) and the slots of its `SlotsType`.
+import type { HTMLAttributes, Ref } from 'react'
 import type { AllowedComponentProps, VNodeProps } from 'vue'
 
 import type * as R from 'adonis-inertia-notifications/react'
@@ -25,6 +30,16 @@ type SlotNames<C> = C extends abstract new (...args: never) => { $slots: infer S
     ? never
     : keyof S
   : never
+
+/** What a React component hands to its root element. */
+type Inherited = Omit<HTMLAttributes<Element>, 'children' | 'dangerouslySetInnerHTML'> & {
+  ref?: Ref<Element>
+}
+
+/** The names of a React component's own props. */
+type Own<P> = {
+  [K in keyof P]-?: K extends keyof Inherited ? (P[K] extends Inherited[K] ? never : K) : K
+}[keyof P]
 
 interface Twin {
   /** React render prop (or `children`) → the Vue slot. */
@@ -49,12 +64,12 @@ type Values<T> = T[keyof T]
  */
 type Twins<P, C, M extends Twin> = [
   Equal<
-    Exclude<keyof P, keyof Declared<C>>,
+    Exclude<Own<P>, keyof Declared<C>>,
     keyof M['slots'] | keyof M['renamed'],
     'reactOnly (add the Vue twin, or a line in the table)'
   >,
   Equal<
-    Exclude<keyof Declared<C>, keyof P>,
+    Exclude<keyof Declared<C>, Own<P>>,
     Values<M['renamed']> | M['vueOnly'],
     'vueOnly (add the React twin, or a line in the table)'
   >,
@@ -62,12 +77,8 @@ type Twins<P, C, M extends Twin> = [
 ] extends [true, true, true]
   ? true
   : [
-      Equal<
-        Exclude<keyof P, keyof Declared<C>>,
-        keyof M['slots'] | keyof M['renamed'],
-        'reactOnly'
-      >,
-      Equal<Exclude<keyof Declared<C>, keyof P>, Values<M['renamed']> | M['vueOnly'], 'vueOnly'>,
+      Equal<Exclude<Own<P>, keyof Declared<C>>, keyof M['slots'] | keyof M['renamed'], 'reactOnly'>,
+      Equal<Exclude<keyof Declared<C>, Own<P>>, Values<M['renamed']> | M['vueOnly'], 'vueOnly'>,
       Equal<SlotNames<C>, Values<M['slots']>, 'slots'>,
     ]
 

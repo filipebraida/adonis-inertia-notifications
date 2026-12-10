@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/SelectionBar.tsx behaviour, js/notificationCenter.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render, renderHook } from '@testing-library/react'
-import { useMemo } from 'react'
+import { createRef, useMemo } from 'react'
 import { renderToString } from 'react-dom/server'
 
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
@@ -64,6 +64,37 @@ test.group('SelectionBar', (group) => {
   group.each.teardown(() => {
     cleanup()
     getNotificationsClient()?.destroy()
+  })
+
+  test('puts the app’s class, attributes, handlers and ref on the bar', async ({ assert }) => {
+    await boot()
+    const ref = createRef<HTMLDivElement>()
+    const keys: string[] = []
+    const changes: string[][] = []
+    const view = render(
+      <SelectionBar
+        view="center"
+        selected={[ID1]}
+        onChange={(next) => changes.push(next)}
+        className="mt-2"
+        data-test="x"
+        id="bar"
+        role="toolbar"
+        onKeyDown={(event) => keys.push(event.key)}
+        ref={ref}
+      />
+    )
+    const bar = view.container.querySelector<HTMLElement>('[data-inbox-selection]')!
+    assert.strictEqual(ref.current, bar)
+    assert.equal(bar.id, 'bar')
+    assert.equal(bar.dataset.test, 'x')
+    assert.isTrue(bar.classList.contains('mt-2'))
+    assert.equal(bar.getAttribute('role'), 'group')
+    assert.equal(bar.tabIndex, -1)
+    fireEvent.keyDown(bar, { key: 'a' })
+    assert.deepEqual(keys, ['a'])
+    fireEvent.click(bar.querySelector('[data-inbox-clear-selection]')!)
+    assert.deepEqual(changes, [[]])
   })
 
   test('renders nothing without a selection, or when the app turned selection off', async ({

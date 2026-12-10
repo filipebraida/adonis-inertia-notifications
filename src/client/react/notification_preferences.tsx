@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type ReactNode,
+  type Ref,
 } from 'react'
 
 import type { PreferencesResponse } from '../../wire.js'
@@ -45,11 +46,12 @@ import { inertCounts } from '../core/inert/counts.js'
 import { useClientPart } from './use_part.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon } from './parts.js'
+import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 import { usePreferences } from './use_preferences.js'
 import { useOptionalPush } from './push_state.js'
 import type { UsePush } from './use_push.js'
 
-export interface NotificationPreferencesProps {
+export interface NotificationPreferencesProps extends RootAttributes<HTMLDivElement> {
   /**
    * The table the page already has (the answer of `GET /preferences`),
    * rendered on the server and on the first browser render. The current
@@ -84,7 +86,9 @@ export interface NotificationPreferencesProps {
 
 const NO_CLASSES: PreferencesClasses = {}
 
-export interface PushDevicesProps {
+const NO_ATTRIBUTES = {}
+
+export interface PushDevicesProps extends RootAttributes<HTMLDivElement> {
   /** Texts, in place of the `inbox_push_*` translations. */
   labels?: PushLabels
   /** Class names added to its parts: `push` on the section, `label` and `description` on its texts. */
@@ -119,6 +123,8 @@ export function PushDeviceControl({
   labels,
   classes,
   locale,
+  ref,
+  attributes = NO_ATTRIBUTES,
 }: {
   /** The component the control is in, named when a part is missing. */
   owner: string
@@ -126,6 +132,9 @@ export function PushDeviceControl({
   labels: (PreferencesLabels & PushLabels) | PushLabels | undefined
   classes: Pick<PreferencesClasses, 'push' | 'label' | 'description'>
   locale: string | undefined
+  ref?: Ref<HTMLDivElement>
+  /** The app's attributes of `<PushDevices>`, for the section. */
+  attributes?: Record<string, unknown>
 }) {
   // `push` requires `counts`, and so does `preferences`: either way the client has them.
   const counts = useClientPart('counts', owner, inertCounts)
@@ -134,6 +143,7 @@ export function PushDeviceControl({
   const titleId = useId()
   const devicesId = useId()
   const section = useRef<HTMLDivElement>(null)
+  const sectionRef = useMergedRef(ref, section)
   const button = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLUListElement>(null)
 
@@ -178,14 +188,16 @@ export function PushDeviceControl({
 
   return (
     <div
-      ref={section}
-      tabIndex={-1}
-      data-inbox-push-device=""
-      data-state={view.state}
-      aria-busy={busy || undefined}
-      aria-labelledby={titleId}
-      role="group"
-      className={cn(styles.preferencesPushClass, classes.push)}
+      {...rootProps(attributes, {
+        'ref': sectionRef,
+        'tabIndex': -1,
+        'data-inbox-push-device': '',
+        'data-state': view.state,
+        'aria-busy': busy || undefined,
+        'aria-labelledby': titleId,
+        'role': 'group',
+        'className': cn(styles.preferencesPushClass, classes.push),
+      })}
     >
       <div className={styles.preferencesPushHeaderClass}>
         <div className={styles.preferencesPushTextClass}>
@@ -295,6 +307,7 @@ export function NotificationPreferences({
   renderGroup,
   renderChannel,
   renderEmpty,
+  ...attributes
 }: NotificationPreferencesProps) {
   const preferences = usePreferences({ initial })
   const standaloneEditor = useStandaloneHoursEditor()
@@ -320,7 +333,12 @@ export function NotificationPreferences({
   if (view === null) {
     if (pushView === null) return null
     return (
-      <div data-inbox-preferences="" className={cn(styles.preferencesClass, classes.preferences)}>
+      <div
+        {...rootProps(attributes, {
+          'data-inbox-preferences': '',
+          'className': cn(styles.preferencesClass, classes.preferences),
+        })}
+      >
         <PushDeviceControl
           owner="NotificationPreferences"
           push={push}
@@ -356,9 +374,11 @@ export function NotificationPreferences({
 
   const root = (children: ReactNode) => (
     <div
-      data-inbox-preferences=""
-      aria-busy={reloading || undefined}
-      className={cn(styles.preferencesClass, classes.preferences)}
+      {...rootProps(attributes, {
+        'data-inbox-preferences': '',
+        'aria-busy': reloading || undefined,
+        'className': cn(styles.preferencesClass, classes.preferences),
+      })}
     >
       {children}
     </div>

@@ -8,6 +8,7 @@ import {
   useState,
   useSyncExternalStore,
   type FocusEvent,
+  type Ref,
 } from 'react'
 
 import type { InboxWeekday, PreferencesResponse } from '../../wire.js'
@@ -35,6 +36,7 @@ import type { PreferencesClasses } from '../ui/classes.js'
 import { inertPreferences } from '../core/inert/preferences.js'
 import { useClientPart } from './use_part.js'
 import { useLabels, useLocale } from './notifications_provider.js'
+import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 import { usePreferences } from './use_preferences.js'
 
 /** Class names added to the parts of the editor. */
@@ -43,7 +45,7 @@ export type NotificationHoursClasses = Pick<
   'hours' | 'label' | 'description' | 'switch' | 'time' | 'error'
 >
 
-export interface NotificationHoursEditorProps {
+export interface NotificationHoursEditorProps extends RootAttributes<HTMLDivElement> {
   /**
    * The table the page already has (the answer of `GET /preferences`), so
    * the server renders the editor. The current table still loads after mount.
@@ -58,6 +60,8 @@ export interface NotificationHoursEditorProps {
 }
 
 const NO_CLASSES: NotificationHoursClasses = {}
+
+const NO_ATTRIBUTES = {}
 
 export { TYPED_SAVE_DELAY_MS }
 
@@ -74,6 +78,8 @@ export function HoursEditor({
   labels,
   classes,
   locale,
+  ref,
+  attributes = NO_ATTRIBUTES,
 }: {
   data: PreferencesResponse
   invalid: Readonly<Record<string, PreferencesInvalid>> | undefined
@@ -81,9 +87,13 @@ export function HoursEditor({
   labels: NotificationHoursLabels | undefined
   classes: NotificationHoursClasses
   locale: string | undefined
+  ref?: Ref<HTMLDivElement>
+  /** The app's attributes of `<NotificationHoursEditor>`, for the root. */
+  attributes?: Record<string, unknown>
 }) {
   const idBase = useId()
   const root = useRef<HTMLDivElement>(null)
+  const rootRef = useMergedRef(ref, root)
   // Resolved at each render, so a hot reload's new client is picked up.
   const preferences = useClientPart('preferences', 'NotificationHoursEditor', inertPreferences)
   const current = useRef(preferences)
@@ -135,13 +145,15 @@ export function HoursEditor({
 
   return (
     <div
-      ref={root}
-      role="group"
-      aria-labelledby={titleId}
-      aria-describedby={view.offNote ? offNoteId : undefined}
-      data-inbox-hours=""
-      data-state={view.enabled ? 'on' : 'off'}
-      className={cn(styles.hoursClass, classes.hours)}
+      {...rootProps(attributes, {
+        'ref': rootRef,
+        'role': 'group',
+        'aria-labelledby': titleId,
+        'aria-describedby': view.offNote ? offNoteId : undefined,
+        'data-inbox-hours': '',
+        'data-state': view.enabled ? 'on' : 'off',
+        'className': cn(styles.hoursClass, classes.hours),
+      })}
     >
       <div className={styles.hoursHeaderClass}>
         <button
@@ -445,6 +457,8 @@ export function NotificationHoursEditor({
   labels: labelsProp,
   classes = NO_CLASSES,
   locale: localeProp,
+  ref,
+  ...attributes
 }: NotificationHoursEditorProps) {
   const preferences = usePreferences({ initial })
   const labels = useLabels(labelsProp, NOTIFICATION_HOURS_LABEL_KEYS)
@@ -464,9 +478,12 @@ export function NotificationHoursEditor({
     }
     return (
       <div
-        data-inbox-hours-load-error=""
-        aria-busy={retrying || undefined}
-        className={cn(styles.stateClass, classes.error)}
+        {...rootProps(attributes, {
+          'ref': ref,
+          'data-inbox-hours-load-error': '',
+          'aria-busy': retrying || undefined,
+          'className': cn(styles.stateClass, classes.error),
+        })}
       >
         <p role="alert">{notificationHoursLabel(labels, 'loadFailed')}</p>
         <button
@@ -490,6 +507,8 @@ export function NotificationHoursEditor({
       labels={labels}
       classes={classes}
       locale={locale}
+      ref={ref}
+      attributes={attributes}
     />
   )
 }

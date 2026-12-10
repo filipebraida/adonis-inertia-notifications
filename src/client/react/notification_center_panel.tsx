@@ -44,6 +44,7 @@ import {
   useTailVerification,
 } from './inbox_list.js'
 import type { NotificationCenterProps } from './notification_center.js'
+import type { RootAttributes } from './root_props.js'
 import { useLabels, useLocale } from './provided.js'
 import { SelectionBar } from './selection_bar.js'
 import { useNotifications } from './use_notifications.js'
@@ -60,7 +61,15 @@ export interface CenterIds {
 /** Internal: what the bell hands its panel, besides the center's own props. */
 export interface NotificationCenterPanelProps extends Omit<
   NotificationCenterProps,
-  'badge' | 'count' | 'renderTrigger' | 'renderBadge' | 'view' | 'maxCount' | 'group' | 'placement'
+  | 'badge'
+  | 'count'
+  | 'renderTrigger'
+  | 'renderBadge'
+  | 'view'
+  | 'maxCount'
+  | 'group'
+  | 'placement'
+  | keyof RootAttributes<HTMLDivElement>
 > {
   view: string
   maxCount: number

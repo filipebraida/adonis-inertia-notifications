@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/NotificationPreferences.tsx: the notification hours editor, behaviour), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { createRef, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
@@ -191,6 +191,47 @@ test.group('NotificationHoursEditor', (group) => {
       plain.$('[data-inbox-hours-description]')!.textContent,
       'Outside these hours, notifications arrive without a toast or a sound. Categories that are always on still send.'
     )
+  })
+
+  test('puts the app’s class, attributes, handlers and ref on its root', async ({ assert }) => {
+    const ref = createRef<HTMLDivElement>()
+    const clicks: string[] = []
+    const { main, $ } = await editor(digestTable(), {
+      element: (
+        <NotificationHoursEditor
+          className="mt-2"
+          data-test="x"
+          id="hours"
+          role="region"
+          onClick={() => clicks.push('app')}
+          ref={ref}
+        />
+      ),
+    })
+    const root = $('[data-inbox-hours]')!
+    assert.strictEqual(ref.current, root)
+    assert.equal(root.id, 'hours')
+    assert.equal(root.dataset.test, 'x')
+    assert.isTrue(root.classList.contains('mt-2'))
+    assert.equal(root.getAttribute('role'), 'group')
+    await act(async () => fireEvent.click(main()))
+    assert.deepEqual(clicks, ['app'])
+    assert.equal(main().getAttribute('aria-checked'), 'true')
+  })
+
+  test('puts them on the message of a failed load too', async ({ assert }) => {
+    const booted = await boot()
+    const view = render(
+      <NotificationsProvider
+        page={{ url: '/settings', props: { inbox: prop({ preferences: true }) } }}
+      >
+        <NotificationHoursEditor className="mt-2" data-test="x" />
+      </NotificationsProvider>
+    )
+    await booted.answer(0, { status: 500, headers: {}, data: {} })
+    const error = view.container.querySelector<HTMLElement>('[data-inbox-hours-load-error]')!
+    assert.equal(error.dataset.test, 'x')
+    assert.isTrue(error.classList.contains('mt-2'))
   })
 
   // Fails if the switch waits for the server, or sends more than `enabled`.

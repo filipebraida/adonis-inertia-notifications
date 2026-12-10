@@ -27,9 +27,10 @@ import * as styles from '../ui/classes.js'
 import type { InboxHeaderClasses } from '../ui/classes.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
+import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 import { useNotifications } from './use_notifications.js'
 
-export interface SelectionBarProps {
+export interface SelectionBarProps extends RootAttributes<HTMLDivElement, 'onChange'> {
   /** The view whose loaded items the bar selects and acts on. */
   view: string
   /** The ids of the selected items (`useSelection(view).selected`). */
@@ -104,6 +105,8 @@ export function SelectionBar({
   iconResolver,
   snooze,
   locale: localeProp,
+  ref,
+  ...attributes
 }: SelectionBarProps): ReactNode {
   const state = useNotifications({ view })
   const labels = useLabels(labelsProp, HEADER_LABEL_KEYS)
@@ -113,6 +116,7 @@ export function SelectionBar({
   const choicesElement = useRef<HTMLDivElement>(null)
   const snoozeButton = useRef<HTMLButtonElement>(null)
   const barElement = useRef<HTMLDivElement>(null)
+  const barRef = useMergedRef(ref, barElement)
   // The snooze times, counted from when they opened. An item's times may stay open.
   const [menuState, setMenuState] = useState<SnoozeMenuState>(CLOSED_MENU)
   const choices = menuState.options
@@ -177,13 +181,15 @@ export function SelectionBar({
   return (
     <>
       <div
-        role="group"
-        aria-label={t('selection')}
-        data-inbox-selection=""
-        ref={barElement}
-        // Focusable from code only: takes focus when the times and their button both leave.
-        tabIndex={-1}
-        className={cn(styles.selectionBarClass, classes.selection)}
+        {...rootProps(attributes, {
+          'role': 'group',
+          'aria-label': t('selection'),
+          'data-inbox-selection': '',
+          'ref': barRef,
+          // Focusable from code only: takes focus when the times and their button both leave.
+          'tabIndex': -1,
+          'className': cn(styles.selectionBarClass, classes.selection),
+        })}
       >
         <div className={styles.selectAllClass}>
           <input

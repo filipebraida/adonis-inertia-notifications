@@ -1,7 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/NotificationCenter.tsx behaviour, js/notificationCenterSlots.test.ts, docs/notification-center/component.md), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { StrictMode } from 'react'
+import { StrictMode, createRef } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
@@ -244,6 +244,34 @@ test.group('NotificationCenter', (group) => {
     cleanup()
     getNotificationsClient()?.destroy()
     restore.forEach((fn) => fn())
+  })
+
+  test('puts the app’s class, attributes, handlers and ref on its root', async ({ assert }) => {
+    await boot()
+    const ref = createRef<HTMLDivElement>()
+    const clicks: string[] = []
+    const view = render(
+      <NotificationCenter
+        className="ml-2"
+        data-test="x"
+        id="bell"
+        data-inbox="nope"
+        onClick={() => clicks.push('app')}
+        ref={ref}
+      />
+    )
+    const root = view.container.firstElementChild as HTMLElement
+    assert.strictEqual(ref.current, root)
+    assert.equal(root.id, 'bell')
+    assert.equal(root.dataset.test, 'x')
+    assert.isTrue(root.classList.contains('ml-2'))
+    assert.equal(root.getAttribute('data-inbox'), '')
+    fireEvent.click(root.querySelector('[data-inbox-bell]')!)
+    assert.deepEqual(clicks, ['app'])
+    // The panel gets none of them.
+    const panel = document.querySelector<HTMLElement>('[data-inbox-panel]')!
+    assert.isFalse(panel.hasAttribute('data-test'))
+    assert.lengthOf(document.querySelectorAll('[data-test]'), 1)
   })
 
   test('the bell: a popover trigger named after the count, with the badge', async ({ assert }) => {

@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/InboxHeader.tsx behaviour, js/notificationCenter.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
+import { createRef } from 'react'
 import { renderToString } from 'react-dom/server'
 
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
@@ -73,6 +74,38 @@ test.group('InboxHeader', (group) => {
   group.each.teardown(() => {
     cleanup()
     getNotificationsClient()?.destroy()
+  })
+
+  test('puts the app’s class, attributes, handlers and ref on the header', async ({ assert }) => {
+    await boot()
+    const ref = createRef<HTMLDivElement>()
+    const keys: string[] = []
+    const view = render(
+      <InboxHeader
+        variant="panel"
+        titleId="inbox-title"
+        view="center"
+        className="mt-2"
+        data-test="x"
+        id="head"
+        data-inbox-header="nope"
+        onKeyDown={(event) => keys.push(event.key)}
+        ref={ref}
+      />
+    )
+    const header = view.container.firstElementChild as HTMLElement
+    assert.strictEqual(ref.current, header)
+    assert.equal(header.id, 'head')
+    assert.equal(header.dataset.test, 'x')
+    assert.isTrue(header.classList.contains('mt-2'))
+    assert.equal(header.getAttribute('data-inbox-header'), '')
+    fireEvent.keyDown(header, { key: 'a' })
+    assert.deepEqual(keys, ['a'])
+    await act(async () => {
+      fireEvent.click(header.querySelector('[data-inbox-menu-button]')!)
+      await tick()
+    })
+    assert.isNotNull(header.querySelector('[data-inbox-menu]'))
   })
 
   test('the panel header: title, actions, tabs with their counts, category chips', async ({

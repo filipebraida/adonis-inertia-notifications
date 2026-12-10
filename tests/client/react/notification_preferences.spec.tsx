@@ -2,7 +2,7 @@
 import { readFileSync } from 'node:fs'
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { createRef, type ReactNode } from 'react'
 import { renderToString } from 'react-dom/server'
 
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
@@ -249,6 +249,37 @@ test.group('NotificationPreferences', (group) => {
     assert.equal(mail.getAttribute('aria-label'), 'Billing: Email')
     assert.isNull(mail.getAttribute('aria-disabled'))
     assert.equal(switchOf('billing.inbox').getAttribute('aria-checked'), 'true')
+  })
+
+  test('puts the app’s class, attributes, handlers and ref on its root', async ({ assert }) => {
+    const { calls, answer } = await boot()
+    const ref = createRef<HTMLDivElement>()
+    const clicks: string[] = []
+    const view = render(
+      <NotificationPreferences
+        className="mt-2"
+        data-test="x"
+        id="prefs"
+        data-inbox-preferences="nope"
+        onClick={() => clicks.push('app')}
+        ref={ref}
+      />
+    )
+    const root = () => view.container.firstElementChild as HTMLElement
+    // The same root while loading and with the table.
+    assert.strictEqual(ref.current, root())
+    assert.equal(root().id, 'prefs')
+    await answer(0, ok(table()))
+    assert.strictEqual(ref.current, root())
+    assert.equal(root().id, 'prefs')
+    assert.equal(root().dataset.test, 'x')
+    assert.isTrue(root().classList.contains('mt-2'))
+    assert.equal(root().getAttribute('data-inbox-preferences'), '')
+
+    const mail = root().querySelector<HTMLElement>('[data-inbox-preference="billing.mail"]')!
+    await act(async () => fireEvent.click(mail))
+    assert.deepEqual(clicks, ['app'])
+    assert.lengthOf(posts(calls), 1)
   })
 
   test('a click turns a switch over at once and saves only that switch', async ({ assert }) => {
@@ -1200,6 +1231,41 @@ test.group('NotificationPreferences | push on this device', (group) => {
     assert.isNull($('table'))
     assert.isNull($('[data-inbox-preferences]'))
     assert.isTrue(root.firstElementChild!.hasAttribute('data-inbox-push-device'))
+  })
+
+  test('<PushDevices> puts the app’s class, attributes, handlers and ref on the section', async ({
+    assert,
+  }) => {
+    const b = browser({ permission: 'granted' })
+    b.installed().subscribed()
+    const ref = createRef<HTMLDivElement>()
+    const clicks: string[] = []
+    const { control } = await bootPush(b, settings(true), {
+      devices: [laptop],
+      element: (
+        <PushDevices
+          className="mt-2"
+          data-test="x"
+          id="push"
+          tabIndex={3}
+          onClick={() => clicks.push('app')}
+          ref={ref}
+        />
+      ),
+    })
+    const section = control()!
+    assert.strictEqual(ref.current, section)
+    assert.equal(section.id, 'push')
+    assert.equal(section.dataset.test, 'x')
+    assert.isTrue(section.classList.contains('mt-2'))
+    assert.equal(section.tabIndex, -1)
+    assert.equal(section.getAttribute('data-state'), 'on')
+    await act(async () => {
+      fireEvent.click(section.querySelector('[data-inbox-push-device-button]')!)
+      await settle()
+    })
+    assert.deepEqual(clicks, ['app'])
+    assert.equal(section.getAttribute('data-state'), 'off')
   })
 
   test('<PushDevices> renders nothing while the app sends no pushes', async ({ assert }) => {

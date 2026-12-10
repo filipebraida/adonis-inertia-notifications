@@ -1300,6 +1300,22 @@ test.group('NotificationItem and ItemGroup parity', (group) => {
     tooltipScenarios(fw)
   }
 
+  // Fails if the app's attributes land elsewhere in one framework.
+  test('both frameworks put the app’s attributes on the item', async ({ assert }) => {
+    const markup: string[] = []
+    for (const fw of frameworks) {
+      await boot(fw)
+      const { view, root } = await mountItem(fw, { 'data-test': 'x', 'id': 'row', 'title': 'Row' })
+      assert.lengthOf(view.container.querySelectorAll('[data-test]'), 1, fw.name)
+      assert.equal(root.dataset.test, 'x', fw.name)
+      assert.equal(root.id, 'row', fw.name)
+      markup.push(canonical(root))
+      cleanupFrameworks()
+      getNotificationsClient()!.destroy()
+    }
+    assert.equal(markup[1], markup[0])
+  })
+
   // Fails if the two frameworks draw an item or a group differently.
   test('both frameworks render the same markup for the same rows', async ({ assert }) => {
     const markup: string[] = []

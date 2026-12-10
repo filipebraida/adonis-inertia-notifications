@@ -43,10 +43,11 @@ import { inertInbox } from '../core/inert/inbox.js'
 import { useClientPart } from './use_part.js'
 import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
+import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 import { Tooltip } from './tooltip.js'
 import { useNotifications } from './use_notifications.js'
 
-export interface InboxHeaderProps {
+export interface InboxHeaderProps extends RootAttributes<HTMLDivElement> {
   /**
    * `panel`: a title, a tab list and category toggles that switch the view
    * in place. `page`: no title, and links with `aria-current`, so the tabs
@@ -164,6 +165,8 @@ export function InboxHeader({
   iconResolver,
   renderTab,
   renderHeader,
+  ref,
+  ...attributes
 }: InboxHeaderProps) {
   const state = useNotifications({ view: viewName })
   const inbox = useClientPart('inbox', 'InboxHeader', inertInbox)
@@ -299,6 +302,7 @@ export function InboxHeader({
   // The line leaves with its Resume button: focus falls back to the menu
   // button, the surrounding panel or page, then the header.
   const headerElement = useRef<HTMLDivElement>(null)
+  const headerRef = useMergedRef(ref, headerElement)
   const resume = (event: MouseEvent<HTMLButtonElement>) => {
     const around = event.currentTarget.closest<HTMLElement>('[data-inbox-panel], [data-inbox-page]')
     void state.resume()
@@ -564,11 +568,13 @@ export function InboxHeader({
 
   return (
     <div
-      ref={headerElement}
-      data-inbox-header=""
-      // Takes focus when Resume leaves with nothing else to go to.
-      tabIndex={pausing ? -1 : undefined}
-      className={cn(styles.headerClass, classes.header)}
+      {...rootProps(attributes, {
+        'ref': headerRef,
+        'data-inbox-header': '',
+        // Takes focus when Resume leaves with nothing else to go to.
+        'tabIndex': pausing ? -1 : undefined,
+        'className': cn(styles.headerClass, classes.header),
+      })}
     >
       {!panel && pausedRow}
       {panel ? (

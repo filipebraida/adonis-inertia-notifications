@@ -43,6 +43,7 @@ import * as styles from '../ui/classes.js'
 import type { InboxClasses } from '../ui/classes.js'
 import { sharedActionsOf } from '../core/bound_actions.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 import { useClientBindings, useClientPart } from './use_part.js'
 import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import {
@@ -54,7 +55,7 @@ import {
 } from './parts.js'
 import { Tooltip } from './tooltip.js'
 
-export interface NotificationItemProps {
+export interface NotificationItemProps extends RootAttributes<HTMLDivElement, 'onSelect'> {
   item: InboxItem
   /**
    * The current time in milliseconds, for the relative time. The item has no
@@ -186,6 +187,8 @@ export const NotificationItem = memo(function NotificationItemComponent({
   classes = NO_CLASSES,
   icons,
   iconResolver,
+  ref,
+  ...attributes
 }: NotificationItemProps) {
   const inbox = useClientPart('inbox', 'NotificationItem', inertInbox)
   const bindings = useClientBindings()
@@ -210,6 +213,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
   const controls = itemControls(item, allowed, { filter, now: new Date(now) })
   const running = pending ?? null
   const root = useRef<HTMLDivElement>(null)
+  const rootRef = useMergedRef(ref, root)
 
   // The snooze times, counted from when they opened. They close when
   // snoozing is no longer offered, when focus leaves the item, and when
@@ -367,16 +371,18 @@ export const NotificationItem = memo(function NotificationItemComponent({
   return (
     // The click handler is for pointer users: keyboard users have the title link or Enter.
     <div
-      // Marks the built-in item, which `ItemGroup`'s custom click handling skips.
-      data-inbox-builtin=""
-      data-read={String(!unread)}
-      data-archived={String(item.archivedAt !== null)}
-      data-selected={selectable ? String(selected) : undefined}
-      ref={root}
-      aria-busy={busy || undefined}
-      className={cn(styles.itemClass, classes.item)}
-      onClick={onClick}
-      onBlur={onItemBlur}
+      {...rootProps(attributes, {
+        // Marks the built-in item, which `ItemGroup`'s custom click handling skips.
+        'data-inbox-builtin': '',
+        'data-read': String(!unread),
+        'data-archived': String(item.archivedAt !== null),
+        'data-selected': selectable ? String(selected) : undefined,
+        'ref': rootRef,
+        'aria-busy': busy || undefined,
+        'className': cn(styles.itemClass, classes.item),
+        'onClick': onClick,
+        'onBlur': onItemBlur,
+      })}
     >
       <Leading className={cn(styles.leadingClass, selectable && styles.selectableLeadingClass)}>
         <span

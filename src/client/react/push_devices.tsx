@@ -12,7 +12,13 @@ const NO_CLASSES: PreferencesClasses = {}
  * nothing while the app sends no pushes or the browser has no web push,
  * and nothing on the server or while hydrating.
  */
-export function PushDevices({ labels: labelsProp, classes, locale }: PushDevicesProps) {
+export function PushDevices({
+  labels: labelsProp,
+  classes,
+  locale,
+  ref,
+  ...attributes
+}: PushDevicesProps) {
   const labels = useLabels(labelsProp, PUSH_LABEL_KEYS)
   return (
     <PushDeviceControl
@@ -21,6 +27,8 @@ export function PushDevices({ labels: labelsProp, classes, locale }: PushDevices
       labels={labels}
       classes={classes ?? NO_CLASSES}
       locale={useLocale(locale)}
+      ref={ref}
+      attributes={attributes}
     />
   )
 }

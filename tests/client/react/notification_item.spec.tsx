@@ -1,6 +1,7 @@
 // Adapted from inertiaui/notifications (react/src/NotificationItem.tsx, ItemGroup.tsx, Tooltip.tsx behaviour, js/notificationCenterSlots.test.ts), MIT, © Protone Media B.V.
 import { test } from '@japa/runner'
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
+import { createRef } from 'react'
 import { hydrateRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
 
@@ -8,6 +9,7 @@ import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import {
   ItemGroup,
   NotificationItem,
+  Tooltip,
   groupItems,
   type NotificationItemProps,
   type SnoozeOption,
@@ -1575,6 +1577,133 @@ test.group('NotificationItem | no tooltip on the focus the snooze times give bac
         await tick(400)
       })
       assert.isNotNull(tooltip())
+    })
+  })
+})
+
+test.group('Root attributes', (group) => {
+  group.each.teardown(() => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+  })
+
+  test('NotificationItem puts the app’s class, attributes, handlers and ref on its root', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    const ref = createRef<HTMLDivElement>()
+    const clicks: string[] = []
+    const view = render(
+      <NotificationItem
+        item={unread()}
+        now={NOW}
+        className="mt-2"
+        data-test="x"
+        id="row"
+        data-read="nope"
+        onClick={() => clicks.push('app')}
+        ref={ref}
+      />
+    )
+    const root = view.container.firstElementChild as HTMLElement
+    assert.strictEqual(ref.current, root)
+    assert.equal(root.id, 'row')
+    assert.equal(root.dataset.test, 'x')
+    assert.isTrue(root.classList.contains('mt-2'))
+    assert.isTrue(root.hasAttribute('data-inbox-builtin'))
+    assert.equal(root.dataset.read, 'false')
+
+    await act(async () => {
+      fireEvent.click(root.querySelector('[data-inbox-title]')!)
+      await tick()
+    })
+    assert.deepEqual(clicks, ['app'])
+    assert.deepEqual(
+      bindings.visits.map((v) => v.url),
+      ['/invoices/42']
+    )
+  })
+
+  test('ItemGroup puts them on its row, not on the rows or items inside', async ({ assert }) => {
+    const { bindings } = await boot()
+    const ref = createRef<HTMLLIElement>()
+    const clicks: string[] = []
+    const [first] = groupItems([
+      item(ID1, { group: 'g', title: 'First' }),
+      item(ID2, { group: 'g', title: 'Second' }),
+    ])
+    const view = render(
+      <ul>
+        <ItemGroup
+          group={first}
+          now={NOW}
+          className="mt-2"
+          data-test="x"
+          id="row"
+          tabIndex={-1}
+          onClick={() => clicks.push('app')}
+          ref={ref}
+          renderItem={(it) => (
+            <a data-inbox-link="" href={it.url ?? undefined}>
+              {it.title}
+            </a>
+          )}
+        />
+      </ul>
+    )
+    const row = view.container.querySelector<HTMLElement>('li')!
+    assert.strictEqual(ref.current, row)
+    assert.equal(row.id, 'row')
+    assert.equal(row.dataset.test, 'x')
+    assert.isTrue(row.classList.contains('mt-2'))
+    assert.equal(row.tabIndex, 0)
+    assert.isTrue(row.hasAttribute('data-inbox-item'))
+
+    await act(async () => {
+      fireEvent.click(row.querySelector('a')!)
+      await tick()
+    })
+    assert.deepEqual(clicks, ['app'])
+    assert.deepEqual(
+      bindings.visits.map((v) => v.url),
+      ['/invoices/42']
+    )
+
+    fireEvent.click(row.querySelector('[data-inbox-group-toggle]')!)
+    assert.lengthOf(view.container.querySelectorAll('li'), 2)
+    assert.lengthOf(view.container.querySelectorAll('[data-test]'), 1)
+    assert.lengthOf(view.container.querySelectorAll('.mt-2'), 1)
+  })
+
+  test('Tooltip puts them on its trigger', async ({ assert }) => {
+    await withKeyboardBrowser(async () => {
+      const ref = createRef<HTMLSpanElement>()
+      const focused: string[] = []
+      const view = render(
+        <Tooltip
+          text="Archive"
+          className="ml-1"
+          data-test="x"
+          id="tip"
+          onFocus={() => focused.push('app')}
+          ref={ref}
+        >
+          <button type="button">A</button>
+        </Tooltip>
+      )
+      const root = view.container.firstElementChild as HTMLElement
+      assert.strictEqual(ref.current, root)
+      assert.equal(root.id, 'tip')
+      assert.equal(root.dataset.test, 'x')
+      assert.isTrue(root.classList.contains('ml-1'))
+      assert.isTrue(root.classList.contains('inline-flex'))
+
+      await act(async () => {
+        root.querySelector('button')!.focus()
+        await tick(400)
+      })
+      assert.deepEqual(focused, ['app'])
+      assert.isNotNull(document.querySelector('[role="tooltip"]'))
     })
   })
 })

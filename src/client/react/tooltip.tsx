@@ -6,13 +6,16 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
+  type FocusEvent,
+  type PointerEvent,
   type ReactElement,
 } from 'react'
 
 import { createInboxTooltip, supportsPopover, type InboxTooltip } from '../ui/overlay.js'
 import * as styles from '../ui/classes.js'
+import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 
-export interface TooltipProps {
+export interface TooltipProps extends RootAttributes<HTMLSpanElement> {
   /** The control's name, such as "Archive". */
   text: string
   /** The key that runs the control from the list, shown after the text. */
@@ -29,12 +32,13 @@ const subscribeNothing = () => () => {}
  * layer, so the panel's overflow never clips it. Without the Popover API
  * (and on the server), the control gets a `title` instead.
  */
-export function Tooltip({ text, shortcut, children }: TooltipProps) {
+export function Tooltip({ text, shortcut, children, ref, ...attributes }: TooltipProps) {
   // False on the server and during hydration, so both renders agree.
   const native = useSyncExternalStore(subscribeNothing, supportsPopover, () => false)
   const id = useId()
   const [open, setOpen] = useState(false)
   const trigger = useRef<HTMLSpanElement>(null)
+  const triggerRef = useMergedRef(ref, trigger)
   const panel = useRef<HTMLSpanElement>(null)
   const controller = useRef<InboxTooltip | null>(null)
   // Created on first use: most tooltips of a list never show.
@@ -64,13 +68,16 @@ export function Tooltip({ text, shortcut, children }: TooltipProps) {
 
   return (
     <span
-      ref={trigger}
-      className={styles.tooltipTriggerClass}
-      onPointerEnter={(event) => native && tooltip().onPointerEnter(event.nativeEvent)}
-      onPointerLeave={() => native && tooltip().onPointerLeave()}
-      onPointerDown={() => native && tooltip().onPointerDown()}
-      onFocus={(event) => native && tooltip().onFocusIn(event.nativeEvent)}
-      onBlur={(event) => native && tooltip().onFocusOut(event.nativeEvent)}
+      {...rootProps(attributes, {
+        ref: triggerRef,
+        className: styles.tooltipTriggerClass,
+        onPointerEnter: (event: PointerEvent) =>
+          native && tooltip().onPointerEnter(event.nativeEvent),
+        onPointerLeave: () => native && tooltip().onPointerLeave(),
+        onPointerDown: () => native && tooltip().onPointerDown(),
+        onFocus: (event: FocusEvent) => native && tooltip().onFocusIn(event.nativeEvent),
+        onBlur: (event: FocusEvent) => native && tooltip().onFocusOut(event.nativeEvent),
+      })}
     >
       {control}
       {native && open && (

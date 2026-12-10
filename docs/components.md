@@ -214,6 +214,16 @@ props become `v-model`s:
   `<SelectionBar>`, and on the region (`<section>`) of `<Toaster>`.
 - `@select.once` on `<ItemGroup>` hears the first selection only.
 
+The React components take `className`, `style`, other HTML attributes
+(`id`, `data-*`, `aria-*`…), event handlers and `ref`, and put them on the
+element where a Vue component puts its fallthrough attributes: the root
+element, the bar of `<SelectionBar>`, the region of `<Toaster>`, the row
+(`<li>`) of `<ItemGroup>`. An attribute the component sets itself, such as
+its `data-inbox-*` markers, `role` or `tabIndex`, keeps the component's
+value. Classes are joined, with yours last; your `style` goes over the
+component's. When you and the component both handle an event, yours runs
+first, then the component's.
+
 Two more Vue facts are in [Details and limits](#details-and-limits).
 
 ## Show toasts: `<Toaster>`

@@ -11,6 +11,11 @@
 - Every setup in the docs creates the Transmit client with
   `maxReconnectAttempts: Number.POSITIVE_INFINITY`: its default stops after
   about 15 s, and realtime stayed off until a reload.
+- The React components take `className`, `style`, other HTML attributes,
+  event handlers and `ref`, on the same element as a Vue component's
+  fallthrough attributes. The component's own attributes keep their values,
+  and both handlers run, yours first. See
+  [React props and Vue slots and events](docs/components.md#react-props-and-vue-slots-and-events).
 
 ## 0.6.1
 

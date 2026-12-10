@@ -58,6 +58,7 @@ import {
   useLocale,
 } from './notifications_provider.js'
 import type { IconValue, ReactIconResolver } from './parts.js'
+import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 import { SelectionBar } from './selection_bar.js'
 import { useNotifications, useSharedState } from './use_notifications.js'
 import { useSelection } from './use_selection.js'
@@ -71,7 +72,8 @@ export type {
 /** Texts of the list page, in place of the `inbox_*` translations. */
 export type NotificationListLabels = Omit<NotificationCenterLabels, 'bell' | 'bellNew' | 'viewAll'>
 
-export interface NotificationListProps extends InboxListRenderProps {
+export interface NotificationListProps
+  extends InboxListRenderProps, RootAttributes<HTMLDivElement> {
   /** The view the page reads, apart from the panel's. Defaults to `page`. */
   view?: string
   /**
@@ -172,6 +174,8 @@ export function NotificationList({
   renderHeader,
   renderTab,
   snooze: snoozeProp,
+  ref,
+  ...attributes
 }: NotificationListProps) {
   const inbox = useClientPart('inbox', 'NotificationList', inertInbox)
   const bindings = useClientBindings()
@@ -242,6 +246,7 @@ export function NotificationList({
   )
 
   const root = useRef<HTMLDivElement | null>(null)
+  const rootRef = useMergedRef(ref, root)
   const [sentinel, setSentinel] = useState<HTMLDivElement | null>(null)
 
   const latest = useRef({ syncUrl, pageName, scrollRoot, loadMore, buffer, sentinel })
@@ -350,11 +355,13 @@ export function NotificationList({
   return (
     <ViewInitialContext.Provider value={scoped}>
       <div
-        ref={root}
-        tabIndex={-1}
-        data-inbox-page=""
-        className={cn(styles.pageClass, classes.page)}
-        onKeyDown={onKeyDown}
+        {...rootProps(attributes, {
+          'ref': rootRef,
+          'tabIndex': -1,
+          'data-inbox-page': '',
+          'className': cn(styles.pageClass, classes.page),
+          'onKeyDown': onKeyDown,
+        })}
       >
         <InboxHeader
           variant="page"

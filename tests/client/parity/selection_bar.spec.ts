@@ -400,6 +400,38 @@ test.group('SelectionBar parity', (group) => {
 
   for (const fw of frameworks) scenarios(fw)
 
+  // Fails if the app's attributes land on another element in one framework
+  // (Vue binds them to the bar, not to the snooze times beside it).
+  test('both frameworks put the app’s attributes on the bar', async ({ assert }) => {
+    const markup: string[] = []
+    const later = [{ key: 'soon', label: 'Soon', until: new Date(Date.now() + 3_600_000) }]
+    for (const fw of frameworks) {
+      await boot(fw)
+      const view = await fw.mount(
+        'SelectionBar',
+        barProps(fw, [ID1], () => {}, {
+          'snooze': () => later,
+          'data-test': 'x',
+          'id': 'bar',
+          'title': 'Selection',
+        })
+      )
+      await fw.act(() =>
+        fireEvent.click(view.container.querySelector('[data-inbox-batch="snooze"]')!)
+      )
+      const tagged = [...view.container.querySelectorAll('[data-test]')]
+      assert.lengthOf(tagged, 1, fw.name)
+      assert.isTrue(tagged[0].hasAttribute('data-inbox-selection'), fw.name)
+      assert.equal(tagged[0].id, 'bar', fw.name)
+      const wrapper = document.createElement('div')
+      for (const child of view.container.children) wrapper.append(child.cloneNode(true))
+      markup.push(canonical(wrapper))
+      cleanupFrameworks()
+      getNotificationsClient()!.destroy()
+    }
+    assert.equal(markup[1], markup[0])
+  })
+
   // Fails if the two frameworks draw the bar differently: a partial selection with its
   // snooze times open.
   test('both frameworks render the same markup for the same selection', async ({ assert }) => {

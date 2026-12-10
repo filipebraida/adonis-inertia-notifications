@@ -40,6 +40,7 @@ import * as styles from '../ui/classes.js'
 import type { ToastClasses } from '../ui/classes.js'
 import { inertToasts } from '../core/inert/toasts.js'
 import { useNotificationLabels, useTranslate } from './provided.js'
+import { rootProps, type RootAttributes } from './root_props.js'
 import { useClientPart } from './use_part.js'
 import {
   ActionControl,
@@ -88,7 +89,7 @@ const TOASTER_LABEL_KEYS = {
   count: 'toast_count',
 } as const
 
-export interface ToasterProps {
+export interface ToasterProps extends RootAttributes<HTMLElement> {
   /** Where toasts without a position of their own show. Defaults to `bottom-right`. */
   position?: ToastPosition
   /** Shows only the toasts whose `toaster` option has this name. */
@@ -210,6 +211,7 @@ export function Toaster({
   components = {},
   renderToast,
   renderIcon,
+  ...attributes
 }: ToasterProps) {
   const api = useClientPart('toasts', 'Toaster', inertToasts)
   const { labels: provided, locale: providedLocale } = useNotificationLabels()
@@ -427,10 +429,12 @@ export function Toaster({
 
   return createPortal(
     <section
-      aria-label={regionLabel(labels.region, hotkey, translate)}
-      tabIndex={-1}
-      className={styles.toasterClass}
-      data-toaster={name || ''}
+      {...rootProps(attributes, {
+        'aria-label': regionLabel(labels.region, hotkey, translate),
+        'tabIndex': -1,
+        'className': styles.toasterClass,
+        'data-toaster': name || '',
+      })}
     >
       {groups.map(([listPosition, items]) => (
         <ol

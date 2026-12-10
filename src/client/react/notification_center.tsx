@@ -28,6 +28,7 @@ import { NotificationCenterPanel } from './notification_center_panel.js'
 import type { NotificationItemProps } from './notification_item.js'
 import { useLabels, useLocale } from './provided.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
+import { rootProps, type RootAttributes } from './root_props.js'
 import { useSharedState } from './use_counts.js'
 import { useClientPart } from './use_part.js'
 
@@ -83,7 +84,8 @@ export interface NotificationCenterFooterProps {
   close(): void
 }
 
-export interface NotificationCenterProps extends InboxListRenderProps {
+export interface NotificationCenterProps
+  extends InboxListRenderProps, RootAttributes<HTMLDivElement> {
   /**
    * The view the panel reads (its list, tab, pages and seen tracking).
    * Defaults to `center`. Two bells on the same view share all of it. Give
@@ -151,23 +153,35 @@ const NO_CLASSES: NotificationCenterClasses = {}
  * renders only in the browser, in a portal that follows the bell into an
  * open modal dialog. Without the Popover API the bell links to `href`.
  */
-export function NotificationCenter(props: NotificationCenterProps) {
-  const {
-    view: viewName = DEFAULT_CENTER_VIEW,
-    href,
-    badge = 'count',
-    count = 'unseen',
-    maxCount = 99,
-    group = true,
-    placement = 'bottom-end',
-    labels: labelsProp,
-    classes: classesProp,
-    icons,
-    iconResolver: resolver,
-    locale: localeProp,
-    renderTrigger,
-    renderBadge,
-  } = props
+export function NotificationCenter({
+  view: viewName = DEFAULT_CENTER_VIEW,
+  href,
+  badge = 'count',
+  count = 'unseen',
+  maxCount = 99,
+  group = true,
+  placement = 'bottom-end',
+  open: openProp,
+  onOpenChange,
+  labels: labelsProp,
+  classes: classesProp,
+  icons,
+  iconResolver: resolver,
+  locale: localeProp,
+  onItemClick,
+  onAction,
+  renderTrigger,
+  renderBadge,
+  renderHeader,
+  renderTab,
+  renderFooter,
+  renderItem,
+  renderEmpty,
+  renderLoading,
+  renderError,
+  snooze,
+  ...attributes
+}: NotificationCenterProps) {
   // The panel reads the list: a client without it fails here, on the first render.
   const inboxHeld = useRef(false)
   inboxHeld.current = requirePart('inbox', inboxHeld.current, 'NotificationCenter')
@@ -299,11 +313,28 @@ export function NotificationCenter(props: NotificationCenterProps) {
   }
 
   return (
-    <div data-inbox="" className={styles.centerClass}>
+    <div {...rootProps(attributes, { 'data-inbox': '', 'className': styles.centerClass })}>
       {bell}
       {hydrated && popover && (
         <NotificationCenterPanel
-          {...props}
+          href={href}
+          open={openProp}
+          onOpenChange={onOpenChange}
+          labels={labelsProp}
+          classes={classesProp}
+          icons={icons}
+          iconResolver={resolver}
+          locale={localeProp}
+          onItemClick={onItemClick}
+          onAction={onAction}
+          renderItem={renderItem}
+          renderEmpty={renderEmpty}
+          renderLoading={renderLoading}
+          renderError={renderError}
+          renderHeader={renderHeader}
+          renderTab={renderTab}
+          renderFooter={renderFooter}
+          snooze={snooze}
           view={viewName}
           maxCount={maxCount}
           group={group}
