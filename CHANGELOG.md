@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0
 
 - "Yesterday" in a notification's time is the day before today in the
   user's time zone, as in the day headings. It was any time 24 to 36 hours
