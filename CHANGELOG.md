@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `transmitRealtime()` works over plain http on a LAN address, such as a
+  phone on the dev server. Transmit's client id needs `crypto.randomUUID`,
+  which browsers only have on https or localhost, so realtime failed there.
+- `transmitRealtime()` loads `@adonisjs/transmit-client` in a chunk of its
+  own, on the first subscription, instead of with the first screen.
+- [Your own Transmit client](docs/realtime.md#your-own-transmit-client):
+  each `transmitRealtime()` opens its own connection, so an app with a
+  Transmit client of its own passes it to `transmitAdapter` instead.
+
 ## 0.8.0
 
 - Every built-in text in Brazilian Portuguese:

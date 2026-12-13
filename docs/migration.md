@@ -212,7 +212,7 @@ Measured gzipped, with the peer dependencies left out (`react`,
 | App | Limit | React | Vue |
 | --- | --- | --- | --- |
 | Toasts only | 25 KB | 20.2 KB | 21.1 KB |
-| First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 37.3 KB | 38.2 KB |
+| First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 37.5 KB | 38.4 KB |
 
 `tailwind-merge` is left out because Tailwind apps, shadcn ones among them,
 usually ship it already. An app that does not adds it on top.

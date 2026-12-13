@@ -104,12 +104,13 @@ the components the app renders. `allParts()` brings every part, including
 the lists, preferences, push and browser alerts. A screen that needs only
 toasts, or toasts and a bell, can list fewer (see
 [Pick the parts](./getting-started.md#pick-the-parts)). Gzipped, with the
-peers left out and the Transmit client counted in:
+peers left out and the Transmit client counted in (it downloads later, on
+the first subscription):
 
 | App | React | Vue |
 | --- | --- | --- |
 | Toasts only | 20.2 KB | 21.1 KB |
-| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 37.3 KB | 38.2 KB |
+| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 37.5 KB | 38.4 KB |
 
 The peers include `tailwind-merge`: an app that does not ship it already
 adds it on top. How these are measured, and how to measure them yourself,

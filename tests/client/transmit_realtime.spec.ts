@@ -1,10 +1,12 @@
 import { test } from '@japa/runner'
 
-import { transmitRealtime } from '../../src/client/core/transmit_realtime.ts'
+import { clientUid, transmitRealtime } from '../../src/client/core/transmit_realtime.ts'
 import type { RealtimeAdapter } from '../../src/client/core/realtime.ts'
 import * as client from '../../src/client/core/index.ts'
 import * as react from '../../src/client/react/index.ts'
 import * as vue from '../../src/client/vue/index.ts'
+
+const V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 
 class FakeSource extends EventTarget {
   static opened: FakeSource[] = []
@@ -94,6 +96,21 @@ test.group('transmitRealtime', (group) => {
     const stop = await subscribed(adapter)
     assert.match(String(FakeSource.opened[0].url), /^http:\/\/other\.test\//)
     stop()
+  })
+
+  test('works outside a secure context, where crypto.randomUUID is missing', async ({ assert }) => {
+    Object.defineProperty(globalThis.crypto, 'randomUUID', { value: undefined, configurable: true })
+    try {
+      // Fails with Transmit's own uid: it calls crypto.randomUUID and throws.
+      const adapter = transmitRealtime({ httpClientFactory })
+      const stop = await subscribed(adapter)
+      assert.match(adapter.uid()!, V4)
+      assert.notEqual(clientUid(), clientUid())
+      stop()
+    } finally {
+      Reflect.deleteProperty(globalThis.crypto, 'randomUUID')
+    }
+    assert.isFunction(globalThis.crypto.randomUUID)
   })
 
   test('is not in the barrels, which stay usable without the Transmit client', ({ assert }) => {

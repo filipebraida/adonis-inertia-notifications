@@ -116,16 +116,22 @@ through an outage and a deploy:
   [Restarts and outages](./production.md#restarts-and-outages)).
 
 Without them, the counts fall back to polling, but arrivals stop until a
-reload. Pass Transmit's options to change these or add others:
+reload. It also gives Transmit a client id that works over plain http:
+Transmit's own needs `crypto.randomUUID`, which a browser only has on https
+or localhost, so a phone opening the dev server by its LAN address would
+have no realtime. It loads `@adonisjs/transmit-client` in a chunk of its
+own, on the first subscription. Pass Transmit's options to change these or add others:
 `transmitRealtime({ onSubscribeFailed })`. It has an entry of its own
 because it imports `@adonisjs/transmit-client`: the other entries work
 without it installed.
 
 ### Your own Transmit client
 
-An app that already creates a Transmit client, for its own channels, hands
-it to `transmitAdapter` from `adonis-inertia-notifications/client/realtime`
-(also in `/react`, `/vue` and `/client`). Give it the same two options:
+`transmitRealtime()` creates a client of its own, with its own connection.
+An app that already creates a Transmit client, for its own channels, would
+then open two event streams per tab. It hands its client to
+`transmitAdapter` from `adonis-inertia-notifications/client/realtime` (also
+in `/react`, `/vue` and `/client`) instead. Give it the same two options:
 
 ```ts
 import { Transmit } from '@adonisjs/transmit-client'
