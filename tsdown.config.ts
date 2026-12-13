@@ -41,6 +41,7 @@ export default defineConfig({
     './src/client/entries/push.ts',
     './src/client/entries/alerts.ts',
     './src/client/entries/all.ts',
+    './src/client/entries/translations_pt_br.ts',
     './src/client/react/entries/toaster.ts',
     './src/client/react/entries/counts.ts',
     './src/client/react/entries/inbox.ts',

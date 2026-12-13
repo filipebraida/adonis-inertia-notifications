@@ -107,6 +107,10 @@
       "types": "./build/src/client/entries/all.d.ts",
       "default": "./build/src/client/entries/all.js"
     },
+    "./translations/pt-BR": {
+      "types": "./build/src/client/entries/translations_pt_br.d.ts",
+      "default": "./build/src/client/entries/translations_pt_br.js"
+    },
     "./react": {
       "types": "./build/src/client/react/index.d.ts",
       "default": "./build/src/client/react/index.js"

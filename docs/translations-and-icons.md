@@ -72,6 +72,26 @@ their tooltips and the bell's name) looks for a text in this order:
 3. `setTranslations()`, the table for the whole app;
 4. the English defaults ([All the text keys](#all-the-text-keys)).
 
+## Portuguese (Brazil)
+
+The package ships every text in Brazilian Portuguese. Give the table to
+`setTranslations` with its locale, which picks the plural forms:
+
+```ts
+// browser entry (app.tsx or app.ts)
+import { setTranslations } from 'adonis-inertia-notifications/react' // or '/vue'
+import { ptBR } from 'adonis-inertia-notifications/translations/pt-BR'
+
+setTranslations(ptBR, { locale: 'pt-BR' })
+```
+
+In an app rendered on the server, or with more than one language, give it
+to the provider instead: `labels={ptBR}` and `locale="pt-BR"` (see the next
+section). To reword a few texts, spread it: `{ ...ptBR, inbox_title: 'Avisos' }`.
+
+For another language, start from `DEFAULT_TRANSLATIONS`, which lists every
+key with its English text.
+
 ## Translate the components into another language
 
 Give the texts to `<NotificationsProvider>` with its `labels` prop. Use this
@@ -125,6 +145,24 @@ h(
   () => [h(App, props), h(Toaster)]
 )
 ```
+
+**With i18next.** Keep the package's texts as one namespace, in its own
+format: `{placeholders}` and plural forms as objects, not i18next's syntax.
+Then hand the whole namespace over instead of calling `t()` for each key:
+
+```ts
+import { ptBR } from 'adonis-inertia-notifications/translations/pt-BR'
+
+// resources: { 'pt-BR': { notifications: { inbox_title: 'Avisos' } }, en: { notifications: {} } }
+const labelsFor = (locale: string): NotificationLabels => ({
+  ...(locale === 'pt-BR' ? ptBR : {}),
+  ...i18n.getResourceBundle(locale, 'notifications'),
+})
+```
+
+The bundle holds your rewordings, and the shipped table the rest. Pass the
+same function to `setTranslations` in the browser entry (see the next
+section).
 
 Build the table once per locale. Memoize it, or keep the function values at
 module level. A new object with the same entries re-renders nothing, but a

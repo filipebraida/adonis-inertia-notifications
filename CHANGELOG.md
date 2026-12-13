@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Every built-in text in Brazilian Portuguese:
+  `import { ptBR } from 'adonis-inertia-notifications/translations/pt-BR'`,
+  then `setTranslations(ptBR, { locale: 'pt-BR' })` or the provider's
+  `labels`. See [Portuguese (Brazil)](docs/translations-and-icons.md#portuguese-brazil),
+  and the same page for i18next.
 - `transmitRealtime()`, from `adonis-inertia-notifications/client/transmit`,
   is the realtime adapter with a Transmit client of its own, created in the
   browser with the options that keep realtime through an outage and a
