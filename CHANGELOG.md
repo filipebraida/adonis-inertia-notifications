@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.0
 
 - Every built-in text in Brazilian Portuguese:
   `import { ptBR } from 'adonis-inertia-notifications/translations/pt-BR'`,
