@@ -21,6 +21,7 @@ import type { InboxItem } from '../../wire.js'
 import { actionErrorAnnounced } from '../core/action_error_toasts.js'
 import { isModifiedClick } from '../core/toast_store.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses } from '../ui/classes.js'
 import { cn } from '../ui/cn.js'
@@ -110,7 +111,7 @@ export const NotificationCenterPanel = defineComponent({
   },
   setup(props, { emit }) {
     const client = useClient()
-    const inbox = client.part('inbox', inertInbox, 'NotificationCenter')
+    const inbox = client.part('inbox', inertInbox, 'NotificationCenter', startInbox)
     const state = useNotifications({ view: () => props.view })
     const selection = useSelection(() => props.view)
     // Resolved again after a `<KeepAlive>` activation (`useInboxView`).

@@ -22,6 +22,7 @@ import { isImageUrl } from '../../url_rule.js'
 import { isSnoozed, type InboxFilter } from '../core/inbox_reducers.js'
 import { itemHref } from '../core/inbox_store.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { createBusyTimer } from '../ui/busy_timer.js'
 import * as styles from '../ui/classes.js'
 import type { InboxClasses } from '../ui/classes.js'
@@ -171,7 +172,7 @@ export const NotificationItem = defineComponent({
   },
   setup(props, { emit }) {
     const client = useClient()
-    const inbox = client.part('inbox', inertInbox, 'NotificationItem')
+    const inbox = client.part('inbox', inertInbox, 'NotificationItem', startInbox)
     const actions = useSharedActions(client, inbox)
     // Its own texts, then the provider's, then the global translations.
     const labels = useLabels(() => props.labels, ITEM_LABEL_KEYS)

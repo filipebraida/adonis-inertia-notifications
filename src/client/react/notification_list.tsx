@@ -35,6 +35,7 @@ import { rovingRows } from '../ui/roving_rows.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationListClasses } from '../ui/classes.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { useClientBindings, useClientPart } from './use_part.js'
 import { InboxHeader, type InboxHeaderRenderProps } from './inbox_header.js'
 import {
@@ -177,7 +178,7 @@ export function NotificationList({
   ref,
   ...attributes
 }: NotificationListProps) {
-  const inbox = useClientPart('inbox', 'NotificationList', inertInbox)
+  const inbox = useClientPart('inbox', 'NotificationList', inertInbox, startInbox)
   const bindings = useClientBindings()
   const snapshot = useContext(InboxSnapshotContext)
   const hydrated = useSyncExternalStore(

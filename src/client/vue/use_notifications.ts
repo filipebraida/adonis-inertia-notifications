@@ -15,6 +15,7 @@ import {
   type InboxViewInitial,
 } from '../core/inbox_store.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { startsFromServer, useFirstRender, VIEW_INITIAL } from './provider.js'
 import { useSharedState } from './use_counts.js'
 import {
@@ -56,7 +57,7 @@ export type UseNotifications = {
 export function useNotifications(opts: UseNotificationsOptions = {}): UseNotifications {
   inSetup('useNotifications')
   const client = useClient()
-  const inbox = client.part('inbox', inertInbox, 'useNotifications()')
+  const inbox = client.part('inbox', inertInbox, 'useNotifications()', startInbox)
   const name = computed(() => toValue(opts.view) ?? DEFAULT_VIEW)
   // Idempotent: the view is created on first use and kept by name.
   const view = useInboxView(client, inbox, () => name.value)

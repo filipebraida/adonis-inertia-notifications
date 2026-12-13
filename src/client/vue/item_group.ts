@@ -3,6 +3,7 @@
 // The twin of `react/item_group.tsx`: the same `<li>` rows and group toggle;
 // the `item` slot in place of `renderItem`.
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import {
   defineComponent,
   h,
@@ -106,7 +107,7 @@ export const ItemGroup = defineComponent({
     const expanded = ref(false)
     const id = useId()
     const client = useClient()
-    const inbox = client.part('inbox', inertInbox, 'ItemGroup')
+    const inbox = client.part('inbox', inertInbox, 'ItemGroup', startInbox)
     const actions = useSharedActions(client, inbox)
     // The group's own texts, then the provider's, then the global translations.
     const labels = useLabels(() => props.labels, ITEM_LABEL_KEYS)

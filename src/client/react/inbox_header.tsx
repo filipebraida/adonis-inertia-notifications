@@ -40,6 +40,7 @@ import { focusQuietly, holdQuietFocus, releaseQuietFocus, supportsPopover } from
 import * as styles from '../ui/classes.js'
 import type { InboxHeaderClasses } from '../ui/classes.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { useClientPart } from './use_part.js'
 import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
@@ -169,7 +170,7 @@ export function InboxHeader({
   ...attributes
 }: InboxHeaderProps) {
   const state = useNotifications({ view: viewName })
-  const inbox = useClientPart('inbox', 'InboxHeader', inertInbox)
+  const inbox = useClientPart('inbox', 'InboxHeader', inertInbox, startInbox)
   const snapshot = useContext(InboxSnapshotContext)
   // `false` on the server and while hydrating.
   const hydrated = useSyncExternalStore(

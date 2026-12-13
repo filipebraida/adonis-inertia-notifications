@@ -3,10 +3,12 @@ import { defineComponent, h, type VNode } from 'vue'
 
 import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
 import { counts } from '../../../src/client/parts/counts.ts'
+import { item } from '../../../src/client/parts/item.ts'
 import { preferences } from '../../../src/client/parts/preferences.ts'
 import { toasts } from '../../../src/client/parts/toasts.ts'
 import {
   NotificationCenter,
+  NotificationList,
   NotificationPreferences,
   PushDevices,
   Toaster,
@@ -14,7 +16,7 @@ import {
 } from '../../../src/client/vue/index.ts'
 import { digestTable } from '../react/digest_fixtures.ts'
 import { fakeBindings } from '../helpers.ts'
-import { BASE, ok, prop } from '../inbox_setup.ts'
+import { BASE, ID1, item as row, ok, prop } from '../inbox_setup.ts'
 import { cleanupVue, flush, mountVue } from './harness.ts'
 
 /** What mounting `tree` threw, or null. */
@@ -73,11 +75,57 @@ test.group('Vue components and the parts they read', (group) => {
     assert.isNull(thrownBy(() => h(Toaster)))
   })
 
-  test('the center on a client without inbox names the part to add', ({ assert }) => {
+  test('the center on a client without counts names the part to add', ({ assert }) => {
     initNotifications(fakeBindings(), { parts: [toasts()] })
     assert.equal(
       thrownBy(() => h(NotificationCenter)),
-      `[adonis-inertia-notifications] NotificationCenter needs the "inbox" part: add inbox() from 'adonis-inertia-notifications/client/inbox'`
+      `[adonis-inertia-notifications] NotificationCenter needs the "counts" part: add counts() from 'adonis-inertia-notifications/client/counts'`
+    )
+  })
+
+  test('the list starts the inbox part on a client made without it', async ({ assert }) => {
+    const bindings = fakeBindings()
+    bindings.respond(() => ok({ items: [row(ID1, { title: 'One' })], nextCursor: null }))
+    initNotifications(bindings, { parts: [counts(), item()] })
+    bindings.emitPage({ inbox: prop() })
+    const { container } = mountVue(() => h(NotificationList))
+    await flush()
+    assert.isTrue(getNotificationsClient()!.has('inbox'))
+    assert.isNotNull(container.querySelector('[data-inbox-page]'))
+  })
+
+  test('the center starts the inbox part once mounted', async ({ assert }) => {
+    initNotifications(fakeBindings(), { parts: [counts(), item()] })
+    // The panel opens with the Popover API only, which happy-dom lacks.
+    const proto = HTMLElement.prototype as { showPopover?: () => void }
+    proto.showPopover = () => {}
+    try {
+      mountVue(() => h(NotificationCenter))
+      await flush()
+    } finally {
+      delete proto.showPopover
+    }
+    assert.isTrue(getNotificationsClient()!.has('inbox'))
+  })
+
+  test('the preferences screen starts the preferences part on a client made without it', async ({
+    assert,
+  }) => {
+    const bindings = fakeBindings()
+    bindings.respond(() => ok(digestTable({ notificationHours: null })))
+    initNotifications(bindings, { parts: [counts()] })
+    bindings.emitPage({ inbox: prop({ preferences: true }) })
+    const { container } = mountVue(() => h(NotificationPreferences))
+    await flush()
+    assert.isTrue(getNotificationsClient()!.has('preferences'))
+    assert.isNotNull(container.querySelector('[data-inbox-preference-category="billing"]'))
+  })
+
+  test('the list on a client without counts names the part the lists need', ({ assert }) => {
+    initNotifications(fakeBindings(), { parts: [toasts()] })
+    assert.include(
+      thrownBy(() => h(NotificationList)),
+      'the "inbox" part needs "counts"'
     )
   })
 

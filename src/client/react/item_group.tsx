@@ -15,6 +15,7 @@ import { ITEM_LABEL_KEYS, itemLabel, type InboxGroup } from '../ui/inbox_item.js
 import * as styles from '../ui/classes.js'
 import { sharedActionsOf } from '../core/bound_actions.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { useClientBindings, useClientPart } from './use_part.js'
 import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 import { NotificationItem, type NotificationItemProps } from './notification_item.js'
@@ -101,7 +102,7 @@ export const ItemGroup = memo(function ItemGroupComponent({
     icons,
     iconResolver,
   }
-  const inbox = useClientPart('inbox', 'ItemGroup', inertInbox)
+  const inbox = useClientPart('inbox', 'ItemGroup', inertInbox, startInbox)
   const bindings = useClientBindings()
 
   // Custom items are handled on the row, by attribute. The app's listeners

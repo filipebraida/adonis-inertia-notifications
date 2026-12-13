@@ -43,6 +43,7 @@ import * as styles from '../ui/classes.js'
 import type { InboxClasses } from '../ui/classes.js'
 import { sharedActionsOf } from '../core/bound_actions.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
 import { useClientBindings, useClientPart } from './use_part.js'
 import { InboxSnapshotContext, useLabels, useLocale } from './notifications_provider.js'
@@ -190,7 +191,7 @@ export const NotificationItem = memo(function NotificationItemComponent({
   ref,
   ...attributes
 }: NotificationItemProps) {
-  const inbox = useClientPart('inbox', 'NotificationItem', inertInbox)
+  const inbox = useClientPart('inbox', 'NotificationItem', inertInbox, startInbox)
   const bindings = useClientBindings()
   const labels = useLabels(labelsProp, ITEM_LABEL_KEYS)
   const locale = useLocale(localeProp)

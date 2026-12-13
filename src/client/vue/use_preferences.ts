@@ -9,6 +9,7 @@ import {
 } from '../core/preferences_store.js'
 import { inertCounts } from '../core/inert/counts.js'
 import { inertPreferences } from '../core/inert/preferences.js'
+import { preferences as startPreferences } from '../parts/preferences.js'
 import type { ExternalStore } from '../core/store.js'
 import { startsFromServer, useLocale } from './provider.js'
 import { useSharedState } from './use_counts.js'
@@ -64,7 +65,7 @@ const external = (store: PreferencesStore): ExternalStore<PreferencesState> => (
 export function usePreferences(opts: UsePreferencesOptions = {}): UsePreferences {
   inSetup('usePreferences')
   const client = useClient()
-  const store = client.part('preferences', inertPreferences, 'usePreferences()')
+  const store = client.part('preferences', inertPreferences, 'usePreferences()', startPreferences)
   // `preferences` requires `counts`: a client with the one has the other.
   const shared = useSharedState(client.part('counts', inertCounts, 'usePreferences()'))
   const enabled = computed(() => shared.value.preferences)

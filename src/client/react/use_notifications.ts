@@ -4,6 +4,7 @@ import { sharedActionsOf, viewActionsOf, type InboxActions } from '../core/bound
 import type { InboxState } from '../core/index.js'
 import { DEFAULT_VIEW, serverViewState, type InboxViewInitial } from '../core/inbox_store.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { useClientBindings, useClientPart } from './use_part.js'
 import { ViewInitialContext } from './notifications_provider.js'
 import { useSharedState } from './use_counts.js'
@@ -37,7 +38,7 @@ const isHydrating = () => true
  * `actionError`) merged with one list. `error` is that list's load error.
  */
 export function useNotifications(opts: UseNotificationsOptions = {}): InboxState & InboxActions {
-  const inbox = useClientPart('inbox', 'useNotifications()', inertInbox)
+  const inbox = useClientPart('inbox', 'useNotifications()', inertInbox, startInbox)
   const bindings = useClientBindings()
   const name = opts.view ?? DEFAULT_VIEW
   const view = inbox.view(name)

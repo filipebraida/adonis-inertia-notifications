@@ -12,7 +12,6 @@ import {
 
 import type { InboxCounts } from '../../wire.js'
 import { inertCounts } from '../core/inert/counts.js'
-import { requirePart } from '../core/part_lookup.js'
 import { BELL_LABEL_KEYS, bellKind, bellLabel } from '../ui/bell.js'
 import { badgeText } from '../ui/badge_text.js'
 import { supportsPopover } from '../ui/dom.js'
@@ -182,9 +181,6 @@ export function NotificationCenter({
   snooze,
   ...attributes
 }: NotificationCenterProps) {
-  // The panel reads the list: a client without it fails here, on the first render.
-  const inboxHeld = useRef(false)
-  inboxHeld.current = requirePart('inbox', inboxHeld.current, 'NotificationCenter')
   const counts = useClientPart('counts', 'NotificationCenter', inertCounts)
   const shared = useSharedState(counts)
 

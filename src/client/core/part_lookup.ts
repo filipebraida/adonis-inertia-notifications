@@ -5,7 +5,12 @@ import type { InboxCountsApi } from './inbox_counts.js'
 import type { InboxItemsApi } from './inbox_items.js'
 import type { InboxApi } from './inbox_store.js'
 import type { InertiaBindings } from './inertia.js'
-import { entryOf, type NotificationsClient, type PartName } from './parts.js'
+import {
+  entryOf,
+  type NotificationsClient,
+  type NotificationsPart,
+  type PartName,
+} from './parts.js'
 import type { PreferencesStore } from './preferences_store.js'
 import type { PushStore } from './push_store.js'
 import type { ToastApi } from './toast_store.js'
@@ -57,36 +62,39 @@ export const detachedBindings: InertiaBindings = {
  * passes it back as `held`, so a component still mounted when its client is
  * destroyed keeps the last part instead of throwing.
  *
+ * A client made without the part starts it with `start`, when the caller
+ * brings one: the components of the lists and of the preferences do, so a
+ * page that shows them needs no part of its own.
+ *
  * In the browser it throws: before `initNotifications`, or when the client
- * was made without the part (both are setup mistakes). On the server it
- * returns `inert()`, a copy of that part alone that never sends anything:
- * the caller brings it, so this module pulls in no store.
+ * lacks the part and there is no `start`. On the server it returns
+ * `inert()`, a copy of that part alone that never sends anything: the
+ * caller brings it, so this module pulls in no store.
  */
 export function usePart<K extends ClientPartName>(
   name: K,
   held: ClientParts[K] | null,
   component: string = 'A component',
-  inert?: () => ClientParts[K]
+  inert?: () => ClientParts[K],
+  start?: () => NotificationsPart
 ): ClientParts[K] {
   const client = getNotificationsClient()
-  const own = client?.[FIELDS[name]] as ClientParts[K] | undefined
+  const own = (client && start ? started(client, name, start) : client?.[FIELDS[name]]) as
+    ClientParts[K] | undefined
   if (own) return own
   if (held) return held
   if (typeof window === 'undefined' && inert) return inert()
   throw new Error(client ? missingPart(component, name) : MISSING_INIT)
 }
 
-/**
- * Throws when the active client lacks `name`. For a component that reads
- * the part only further down (the center's bell, whose panel reads the
- * list), so the setup mistake still names the part on the first render.
- * `held`: the component found it before, so a new client without it is
- * left to the part's own lookup, as `usePart` does.
- */
-export function requirePart(name: ClientPartName, held: boolean, component: string): true {
-  const client = getNotificationsClient()
-  if (client && !client[FIELDS[name]] && !held) throw new Error(missingPart(component, name))
-  return true
+/** The client's `name` part, started with `start` when the client lacks it. */
+function started(
+  client: NotificationsClient,
+  name: ClientPartName,
+  start: () => NotificationsPart
+) {
+  if (!client[FIELDS[name]]) client.use(start())
+  return client[FIELDS[name]]
 }
 
 /** The bindings `runAction` visits through, held as `usePart` holds a part. */

@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The components and hooks of the lists and of the preferences start their
+  part when the client lacks it, instead of throwing: `<NotificationList>`,
+  `useNotifications`, the center's panel, `<NotificationPreferences>` and
+  `usePreferences`. A page with them needs no `inbox()` or `preferences()`
+  in `parts`, only `counts()` and `item()`.
+
 ## 0.8.1
 
 - `transmitRealtime()` works over plain http on a LAN address, such as a

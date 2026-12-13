@@ -18,7 +18,6 @@ import {
 
 import type { InboxCounts, InboxItem } from '../../wire.js'
 import { inertCounts } from '../core/inert/counts.js'
-import { requirePart } from '../core/part_lookup.js'
 import { badgeText } from '../ui/badge_text.js'
 import { BELL_LABEL_KEYS, bellKind, bellLabel } from '../ui/bell.js'
 import * as styles from '../ui/classes.js'
@@ -199,8 +198,6 @@ export const NotificationCenter = defineComponent({
   },
   slots: Object as SlotsType<NotificationCenterSlots>,
   setup(props, { emit, slots }) {
-    // The panel reads the list: a client without it fails here, on the first render.
-    requirePart('inbox', false, 'NotificationCenter')
     const client = useClient()
     const shared = useSharedState(client.part('counts', inertCounts, 'NotificationCenter'))
 

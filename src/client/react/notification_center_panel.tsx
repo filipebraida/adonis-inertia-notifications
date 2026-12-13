@@ -30,6 +30,7 @@ import { rovingRows } from '../ui/roving_rows.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses } from '../ui/classes.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { useClientBindings, useClientPart } from './use_part.js'
 import { InboxHeader } from './inbox_header.js'
 import {
@@ -122,7 +123,7 @@ export function NotificationCenterPanel({
   onShownChange,
   keys,
 }: NotificationCenterPanelProps) {
-  const inbox = useClientPart('inbox', 'NotificationCenter', inertInbox)
+  const inbox = useClientPart('inbox', 'NotificationCenter', inertInbox, startInbox)
   const bindings = useClientBindings()
   const state = useNotifications({ view: viewName })
   const selection = useSelection(viewName)

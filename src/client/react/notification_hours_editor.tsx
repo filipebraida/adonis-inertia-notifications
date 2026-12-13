@@ -34,6 +34,7 @@ import {
 } from '../ui/hours_editor.js'
 import type { PreferencesClasses } from '../ui/classes.js'
 import { inertPreferences } from '../core/inert/preferences.js'
+import { preferences as startPreferences } from '../parts/preferences.js'
 import { useClientPart } from './use_part.js'
 import { useLabels, useLocale } from './notifications_provider.js'
 import { rootProps, useMergedRef, type RootAttributes } from './root_props.js'
@@ -95,7 +96,12 @@ export function HoursEditor({
   const root = useRef<HTMLDivElement>(null)
   const rootRef = useMergedRef(ref, root)
   // Resolved at each render, so a hot reload's new client is picked up.
-  const preferences = useClientPart('preferences', 'NotificationHoursEditor', inertPreferences)
+  const preferences = useClientPart(
+    'preferences',
+    'NotificationHoursEditor',
+    inertPreferences,
+    startPreferences
+  )
   const current = useRef(preferences)
   current.current = preferences
   const latest = useRef(setNotificationHours)

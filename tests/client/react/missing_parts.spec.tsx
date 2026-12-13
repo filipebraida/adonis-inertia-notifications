@@ -5,17 +5,19 @@ import type { ReactNode } from 'react'
 import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
 import {
   NotificationCenter,
+  NotificationList,
   NotificationPreferences,
   PushDevices,
   Toaster,
   usePush,
 } from '../../../src/client/react/index.ts'
 import { counts } from '../../../src/client/parts/counts.ts'
+import { item } from '../../../src/client/parts/item.ts'
 import { preferences } from '../../../src/client/parts/preferences.ts'
 import { toasts } from '../../../src/client/parts/toasts.ts'
 import { digestTable } from './digest_fixtures.ts'
 import { fakeBindings } from '../helpers.ts'
-import { BASE, ok, prop, tick } from '../inbox_setup.ts'
+import { BASE, ID1, item as row, ok, prop, tick } from '../inbox_setup.ts'
 
 /** What rendering `tree` threw, with React's own error log kept quiet. */
 function thrownBy(tree: ReactNode): string | null {
@@ -75,12 +77,55 @@ test.group('React components and the parts they read', (group) => {
     assert.isNull(thrownBy(<Toaster />))
   })
 
-  test('the center on a client without inbox names the part to add', ({ assert }) => {
+  test('the center on a client without counts names the part to add', ({ assert }) => {
     initNotifications(fakeBindings(), { parts: [toasts()] })
     assert.equal(
       thrownBy(<NotificationCenter />),
-      `[adonis-inertia-notifications] NotificationCenter needs the "inbox" part: add inbox() from 'adonis-inertia-notifications/client/inbox'`
+      `[adonis-inertia-notifications] NotificationCenter needs the "counts" part: add counts() from 'adonis-inertia-notifications/client/counts'`
     )
+  })
+
+  test('the list starts the inbox part on a client made without it', async ({ assert }) => {
+    const bindings = fakeBindings()
+    bindings.respond(() => ok({ items: [row(ID1, { title: 'One' })], nextCursor: null }))
+    initNotifications(bindings, { parts: [counts(), item()] })
+    await act(async () => bindings.emitPage({ inbox: prop() }))
+    const view = render(<NotificationList />)
+    await act(async () => tick())
+    assert.isTrue(getNotificationsClient()!.has('inbox'))
+    assert.isNotNull(view.container.querySelector('[data-inbox-page]'))
+  })
+
+  test('the center starts the inbox part once hydrated', async ({ assert }) => {
+    initNotifications(fakeBindings(), { parts: [counts(), item()] })
+    // The panel opens with the Popover API only, which happy-dom lacks.
+    const proto = HTMLElement.prototype as { showPopover?: () => void }
+    proto.showPopover = () => {}
+    try {
+      render(<NotificationCenter />)
+      await act(async () => tick())
+    } finally {
+      delete proto.showPopover
+    }
+    assert.isTrue(getNotificationsClient()!.has('inbox'))
+  })
+
+  test('the preferences screen starts the preferences part on a client made without it', async ({
+    assert,
+  }) => {
+    const bindings = fakeBindings()
+    bindings.respond(() => ok(digestTable({ notificationHours: null })))
+    initNotifications(bindings, { parts: [counts()] })
+    await act(async () => bindings.emitPage({ inbox: prop({ preferences: true }) }))
+    const view = render(<NotificationPreferences />)
+    await act(async () => tick())
+    assert.isTrue(getNotificationsClient()!.has('preferences'))
+    assert.isNotNull(view.container.querySelector('[data-inbox-preference-category="billing"]'))
+  })
+
+  test('the list on a client without counts names the part the lists need', ({ assert }) => {
+    initNotifications(fakeBindings(), { parts: [toasts()] })
+    assert.include(thrownBy(<NotificationList />), 'the "inbox" part needs "counts"')
   })
 
   test('usePush and PushDevices without push name the part', ({ assert }) => {

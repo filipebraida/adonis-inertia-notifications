@@ -19,6 +19,7 @@ import { toastActionsOf, type ToastActions } from '../core/toast_actions.js'
 import { activeClient } from '../core/active_client.js'
 import type { InboxApi, InboxView } from '../core/inbox_store.js'
 import type { InertiaBindings } from '../core/inertia.js'
+import type { NotificationsPart } from '../core/parts.js'
 import type { ToastApi } from '../core/toast_store.js'
 import {
   useBindings,
@@ -59,12 +60,14 @@ export function useExternalStore<T>(
 export interface ClientHandle {
   /**
    * The `name` part of the active client: a new client (hot reload) replaces it while mounted.
-   * Throws in the browser when the client lacks it; on the server it is `inert()`. Ask in `setup`.
+   * Throws in the browser when the client lacks it and there is no `start` to start it with; on
+   * the server it is `inert()`. Ask in `setup`.
    */
   part<K extends ClientPartName>(
     name: K,
     inert: () => ClientParts[K],
-    component?: string
+    component?: string,
+    start?: () => NotificationsPart
   ): Readonly<ShallowRef<ClientParts[K]>>
   /** Like `part`, for a component that can do without it: a client that lacks it gets `inert()`. */
   optionalPart<K extends ClientPartName>(
@@ -87,6 +90,7 @@ interface Asked {
   inert: () => unknown
   component: string | undefined
   optional: boolean
+  start?: () => NotificationsPart
 }
 
 const handles = new WeakMap<object, ClientHandle>()
@@ -110,11 +114,11 @@ export function useClient(): ClientHandle {
   const handle: ClientHandle = {
     bindings: shallowReadonly(bindings) as Readonly<ShallowRef<InertiaBindings>>,
     activations: shallowReadonly(activations) as Readonly<ShallowRef<number>>,
-    part(name, inert, component) {
+    part(name, inert, component, start) {
       let entry = asked.get(name)
       if (!entry) {
-        const ref = shallowRef<unknown>(usePart(name, null, component, inert))
-        entry = { ref, inert, component, optional: false }
+        const ref = shallowRef<unknown>(usePart(name, null, component, inert, start))
+        entry = { ref, inert, component, optional: false, start }
         asked.set(name, entry)
       }
       return entry.ref as Readonly<ShallowRef<ClientParts[typeof name]>>
@@ -143,7 +147,7 @@ export function useClient(): ClientHandle {
       const inert = entry.inert as () => ClientParts[typeof name]
       const next = entry.optional
         ? useOptionalPart(name, held, inert)
-        : usePart(name, held, entry.component, inert)
+        : usePart(name, held, entry.component, inert, entry.start)
       if (next !== entry.ref.value) entry.ref.value = next
     }
   }

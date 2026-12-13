@@ -425,8 +425,8 @@ throws at init, naming the part to add and its entry.
 | `arrivalToasts(options?)` | `arrival-toasts` | `toasts`, `counts`, `item` | `mode` |
 | `crossTab()` | `cross-tab` | `counts`, `item` | none |
 | `announcements()` | `announcements` | `realtime`, `counts`, `item` | none |
-| `inbox()` | `inbox` | `counts`, `item` | none |
-| `preferences()` | `preferences` | `counts` | none |
+| `inbox()` | `inbox` | `counts`, `item` | none; the components that read it start it when missing |
+| `preferences()` | `preferences` | `counts` | none; the components that read it start it when missing |
 | `push()` | `push` | `counts`, `item` | none |
 | `alerts(options?)` | `alerts` | `counts`, `item` | see [Browser alerts](./web-push.md#browser-alerts) |
 | `allParts(options?)` | `all` | nothing | every option below, in one object |

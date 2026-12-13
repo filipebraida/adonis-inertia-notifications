@@ -54,11 +54,18 @@ An app that shows the inbox and no toasts still imports `initNotifications`
 and `<NotificationsProvider>` from the `toaster` entry: a `<Toaster>` it never
 renders is left out of the bundle.
 
-A component whose part was not started throws in the browser, naming the
-part and its entry:
+The components and hooks of the `inbox` and `preferences` parts start their
+part themselves when the client lacks it, so a page that shows them needs
+nothing in `parts` for them: `<NotificationList>` and `useNotifications`
+start `inbox`, `<NotificationPreferences>` and `usePreferences` start
+`preferences`. The center starts `inbox` with its panel, once hydrated. Both
+parts need `counts`, and `inbox` needs `item` too.
+
+Any other component whose part was not started throws in the browser,
+naming the part and its entry:
 
 ```
-[adonis-inertia-notifications] NotificationCenter needs the "inbox" part: add inbox() from 'adonis-inertia-notifications/client/inbox'
+[adonis-inertia-notifications] NotificationCenter needs the "counts" part: add counts() from 'adonis-inertia-notifications/client/counts'
 ```
 
 On the server, where no client runs, the components render without one (see

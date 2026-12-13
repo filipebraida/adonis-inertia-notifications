@@ -23,6 +23,7 @@ import type { InboxItem } from '../../wire.js'
 import { actionErrorAnnounced } from '../core/action_error_toasts.js'
 import type { InboxViewInitial } from '../core/inbox_store.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import * as styles from '../ui/classes.js'
 import type { NotificationListClasses } from '../ui/classes.js'
 import { cn } from '../ui/cn.js'
@@ -198,7 +199,7 @@ export const NotificationList = defineComponent({
   slots: Object as SlotsType<NotificationListSlots>,
   setup(props, { emit, slots }) {
     const client = useClient()
-    const inbox = client.part('inbox', inertInbox, 'NotificationList')
+    const inbox = client.part('inbox', inertInbox, 'NotificationList', startInbox)
     const snapshot = useInboxSnapshot()
     const shared = useSharedState(inbox)
 

@@ -19,6 +19,7 @@ import {
 import type { InboxWeekday, PreferencesResponse } from '../../wire.js'
 import type { NotificationHoursChange, PreferencesInvalid } from '../core/preferences_store.js'
 import { inertPreferences } from '../core/inert/preferences.js'
+import { preferences as startPreferences } from '../parts/preferences.js'
 import * as styles from '../ui/classes.js'
 import type { PreferencesClasses } from '../ui/classes.js'
 import { cn } from '../ui/cn.js'
@@ -85,7 +86,12 @@ export const HoursEditor = defineComponent({
   setup(props) {
     const idBase = useId()
     const root = ref<HTMLElement | null>(null)
-    const preferences = useClient().part('preferences', inertPreferences, 'NotificationHoursEditor')
+    const preferences = useClient().part(
+      'preferences',
+      inertPreferences,
+      'NotificationHoursEditor',
+      startPreferences
+    )
     // The drafts, the waiting saves and the focus after an add or a remove
     // live in the core; its version renders again.
     const editor = createHoursEditor({

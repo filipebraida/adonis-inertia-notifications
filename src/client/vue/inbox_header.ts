@@ -22,6 +22,7 @@ import {
 import { pauseEnd, type InboxFilter } from '../core/inbox_reducers.js'
 import { isModifiedClick } from '../core/toast_store.js'
 import { inertInbox } from '../core/inert/inbox.js'
+import { inbox as startInbox } from '../parts/inbox.js'
 import { createChangeAnnouncer } from '../ui/announcer.js'
 import * as styles from '../ui/classes.js'
 import type { InboxHeaderClasses } from '../ui/classes.js'
@@ -178,7 +179,7 @@ export const InboxHeader = defineComponent({
   setup(props, { emit, slots }) {
     const state = useNotifications({ view: () => props.view })
     const client = useClient()
-    const inbox = client.part('inbox', inertInbox, 'InboxHeader')
+    const inbox = client.part('inbox', inertInbox, 'InboxHeader', startInbox)
     const snapshot = useInboxSnapshot()
     // `false` on the server and while hydrating, `true` once mounted.
     const hydrated = ref(!startsFromServer())
