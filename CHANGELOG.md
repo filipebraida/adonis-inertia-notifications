@@ -15,6 +15,15 @@
   `transmitAdapter(transmit)` stays, for an app with a client of its own.
 - [Restarts and outages](docs/production.md#restarts-and-outages) says what
   to do when the event stream itself needs a login.
+- The server renders the times and day headings in the browser's time zone,
+  with nothing for the app to write. The `counts` part writes the zone to an
+  `inbox_tz` cookie, `shareInbox` sends it back as the prop's `timeZone`,
+  and the provider uses it when not given a `timeZone`. An app that did this
+  by hand can drop its cookie, its shared prop and the provider's
+  `timeZone`. See
+  [The time zone of the server render](docs/getting-started.md#the-time-zone-of-the-server-render).
+- [Versioning](docs/migration.md#versioning): from 0.8 on, an API is
+  deprecated for at least one minor before it is removed or changed.
 
 ## 0.7.1
 
