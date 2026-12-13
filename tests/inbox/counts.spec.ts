@@ -333,6 +333,8 @@ async function setupAnnouncements(inbox: InboxConfig = WITH_ANNOUNCEMENTS) {
   let source = 0
   const imported = async (who: NotifiableRef) => {
     now += 1
+    // The import refuses a time ahead of the real clock, which moves in 15 ms steps on Windows.
+    while (Date.now() < now) await new Promise((resolve) => setTimeout(resolve, 1))
     const row = await manager.import(who, InboxMessage.make('n').type('test'), {
       sourceId: `s${source++}`,
       sentAt: new Date(now),
