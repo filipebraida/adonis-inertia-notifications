@@ -109,7 +109,7 @@ peers left out and the Transmit client counted in:
 | App | React | Vue |
 | --- | --- | --- |
 | Toasts only | 20.2 KB | 21.1 KB |
-| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 37.1 KB | 38.0 KB |
+| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 37.3 KB | 38.2 KB |
 
 The peers include `tailwind-merge`: an app that does not ship it already
 adds it on top. How these are measured, and how to measure them yourself,

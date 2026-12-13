@@ -16,6 +16,12 @@ export const TRANSMIT_UID_HEADER = 'x-transmit-uid'
 export const TOASTS_HEADER = 'X-Notifications-Toasts'
 
 /**
+ * The cookie the browser client writes with its time zone, so the server
+ * renders the times and day headings as the browser will.
+ */
+export const TIME_ZONE_COOKIE = 'inbox_tz'
+
+/**
  * The built-in types, plus any other the app renders itself, such as
  * `'deployment'` (lowercase letters, digits and dashes, a letter first).
  */
@@ -382,6 +388,12 @@ export type InboxSharedProp = {
   push?: InboxPushSettings
   /** Announcements, while they are on. */
   announcements?: InboxAnnouncementSettings
+  /**
+   * The browser's time zone, from the cookie the client writes
+   * (`TIME_ZONE_COOKIE`). Absent until a page after the client started, or
+   * when the cookie names a zone the server does not know.
+   */
+  timeZone?: string
 }
 
 /** The `announcements` key of the shared prop, while announcements are on. */

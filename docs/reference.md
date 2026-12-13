@@ -1062,12 +1062,14 @@ label and its unread count, and `counts` carries the same numbers by key:
 | `filterCategories` | always            | The chips, in order: every configured category with `categoryFilter: true`, or the subset (with its own labels) the config lists.                              |
 | `tabs`             | always            | The configured tabs, each `{ key, label, unread }`. `[]` when none.                                                                                             |
 | `selectable`       | always            | Whether items can be selected for batch actions.                                                                                                                |
+| `timeZone`         | the cookie is set | The browser's time zone, from the `inbox_tz` cookie the client writes, when the server knows it.                                                                |
 | `pause`            | pausing on        | `{ presets }`: the choices of the pause menu.                                                                                                                   |
 | `preferences`      | preferences on    | `true`.                                                                                                                                                         |
 | `push`             | web push on       | `{ publicKey, worker, subscribed, owner, preview, genericTitle? }`. See below.                                                                                  |
 | `announcements`    | announcements on  | `{ channels, spread }`: the announcement channels (`[]` unless `broadcast` is on) and the most a tab waits before it fetches an announcement.                   |
 
 An app with none of these features gets none of the last four keys.
+`timeZone` is absent until the browser client has written its cookie.
 
 ### Counts
 

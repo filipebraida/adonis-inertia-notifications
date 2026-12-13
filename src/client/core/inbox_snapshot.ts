@@ -55,7 +55,8 @@ export function inboxSnapshot(
     shared,
     url: page?.url,
     now: opts.now ?? (at > 0 ? at : undefined),
-    timeZone: opts.timeZone,
+    // The provider's, else the browser's as the server read it from the cookie.
+    timeZone: opts.timeZone ?? prop?.timeZone,
   }
 }
 

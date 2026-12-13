@@ -68,6 +68,13 @@ test.group('inboxSnapshot', () => {
     assert.equal(inboxSnapshot(page, 'inbox', { now: 5 }).now, 5)
   })
 
+  test("the zone is the provider's, else the one the server read from the cookie", ({ assert }) => {
+    const page = { url: '/', props: { inbox: { ...prop(), timeZone: 'Asia/Tokyo' } } }
+    assert.equal(inboxSnapshot(page, 'inbox').timeZone, 'Asia/Tokyo')
+    assert.equal(inboxSnapshot(page, 'inbox', { timeZone: 'UTC' }).timeZone, 'UTC')
+    assert.isUndefined(inboxSnapshot({ url: '/', props: { inbox: prop() } }, 'inbox').timeZone)
+  })
+
   test('a page without the prop is an absent inbox', ({ assert }) => {
     const snapshot = inboxSnapshot({ url: '/', props: {} }, 'inbox')
     assert.isTrue(snapshot.shared?.inboxAbsent)

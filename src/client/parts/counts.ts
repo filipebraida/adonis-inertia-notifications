@@ -1,6 +1,7 @@
 import { DEFAULT_REQUEST_TIMEOUT, InboxHttp } from '../core/http.js'
 import { createInboxCounts } from '../core/inbox_counts.js'
 import { readInboxProp } from '../core/inbox_snapshot.js'
+import { rememberTimeZone } from '../core/time_zone_cookie.js'
 import type { CountsPage, NotificationsPart } from '../core/parts.js'
 import { registerDefaults } from '../ui/translations.js'
 import { COUNTS_TRANSLATIONS } from '../ui/translations/counts.js'
@@ -29,6 +30,7 @@ export function counts(options: CountsOptions = {}): NotificationsPart<'counts'>
     options: { ...options },
     setup({ bindings }) {
       registerDefaults(COUNTS_TRANSLATIONS)
+      rememberTimeZone()
       const sharedProp = options.sharedProp ?? 'inbox'
       const requestTimeout = options.requestTimeout ?? DEFAULT_REQUEST_TIMEOUT
       // `setTimeout` fires at once past 2^31 − 1 ms (24.8 days).

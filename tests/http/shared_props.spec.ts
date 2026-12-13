@@ -15,7 +15,7 @@ import { sqlDateTime } from '../../src/inbox/inbox_query.js'
 import { generateVapidKeys } from '../../src/push/keys.js'
 import { endpointHash, PUSH_DEVICE_COOKIE } from '../../src/push/push_manager.js'
 import type { InboxBroadcaster, InboxConfig, NotifiableRef } from '../../src/types.js'
-import type { InboxSharedProp } from '../../src/wire.js'
+import { TIME_ZONE_COOKIE, type InboxSharedProp } from '../../src/wire.js'
 import { setupApp, teardownApp } from '../helpers.js'
 
 const fixture = (name: string) =>
@@ -199,6 +199,26 @@ test.group('shareInbox', (group) => {
     const value = await resolve(shareInbox(makeCtx({ auth: withUser() })).inbox)
     assert.notProperty(value, 'pause')
     assert.notProperty(value.counts, 'pausedUntil')
+  })
+
+  test("timeZone: the browser's zone from its cookie, absent without one or for an unknown one", async ({
+    assert,
+  }) => {
+    await setup()
+    const withCookie = (value: string) => {
+      const ctx = makeCtx({ auth: withUser() })
+      ctx.request.request.headers.cookie = `${TIME_ZONE_COOKIE}=${value}`
+      return ctx
+    }
+    const zoneOf = async (ctx: HttpContext) => {
+      const value = await resolve(shareInbox(ctx).inbox)
+      return value.timeZone
+    }
+
+    // As the client writes it: URI-encoded.
+    assert.equal(await zoneOf(withCookie('America%2FSao_Paulo')), 'America/Sao_Paulo')
+    assert.isUndefined(await zoneOf(withCookie('Mars%2FOlympus')))
+    assert.isUndefined(await zoneOf(makeCtx({ auth: withUser() })))
   })
 
   test('selectable follows the config', async ({ assert }) => {

@@ -698,7 +698,7 @@ The props are the same in React and Vue.
 | `page` | Inertia's page object. The server renders from its inbox prop (`props.inbox`, or the `sharedProp` one) and its `url`. |
 | `sharedProp` | The name of the inbox prop, when it is not `inbox`. |
 | `now` | The clock of the server render and of the hydration. Defaults to the counts' `at`. |
-| `timeZone` | The browser's time zone, when the server knows it. The server render and the hydration use it for the day headings, the paused line's hour, the "Snoozed until" line's and the item time title's. Then the browser's zone takes over. A list's own `timeZone` wins for its headings. |
+| `timeZone` | The browser's time zone. Defaults to the one the browser wrote to its cookie (see below). The server render and the hydration use it for the day headings, the paused line's hour, the "Snoozed until" line's and the item time title's. Then the browser's zone takes over. A list's own `timeZone` wins for its headings. |
 | `labels` | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Translations and icons](./translations-and-icons.md). |
 | `locale` | The locale of numbers, dates and relative times for everything below (a component's own `locale` wins). |
 
@@ -711,45 +711,23 @@ the tabs or the count.
 
 ### The time zone of the server render
 
-Let the browser write its zone to a cookie and pass it back to the provider.
-Then only the very first visit can regroup the day headings after
-hydration:
+Nothing to do. The `counts` part writes the browser's zone to a cookie
+(`inbox_tz`), and `shareInbox` sends it back in the inbox prop. The
+provider uses it when you do not pass `timeZone`. So only the very first
+visit, before the cookie exists, can regroup the day headings after
+hydration.
 
-```ts
-// inertia/app.tsx: the browser tells its zone
-document.cookie = `tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone)}; path=/; max-age=31536000; samesite=lax`
-
-// app/middleware/inertia_middleware.ts, in share(): the browser wrote it,
-// so it is a plain (unsigned, unencrypted) cookie; check it is a zone
-function timeZoneOf(ctx: HttpContext): string | null {
-  const zone = ctx.request.plainCookie('tz', { encoded: false })
-  if (typeof zone !== 'string' || zone === '') return null
-  try {
-    new Intl.DateTimeFormat(undefined, { timeZone: zone })
-    return zone
-  } catch {
-    return null
-  }
-}
-// share: { ...shareInbox(ctx), tz: timeZoneOf(ctx) }
-
-// both entries
-<NotificationsProvider
-  page={props.initialPage}
-  timeZone={(props.initialPage.props.tz as string | null) ?? undefined}
->
-```
-
-In Vue, pass the same value as the `timeZone` prop of `h(NotificationsProvider,
-...)`, as `examples/vue/inertia/root.ts` does.
+The cookie is plain (the browser writes it), lasts a year, and holds a zone
+name such as `America/Sao_Paulo`. The server keeps it only when it knows the
+zone. A `timeZone` prop on the provider wins over it.
 
 The day headings, the paused line ("Notifications paused until 3:30 PM"),
 an item's "Snoozed until …" line and the full date in the title of an
 item's time take the same `timeZone` on the server and while hydrating. So
 they do not move once the page hydrates (when the zone is the browser's).
 After that, like the pause and snooze menus, they show the browser's zone.
-Without `timeZone`, the server renders the headings in UTC and the rest in
-its own zone.
+Without a zone (the first visit, or a client without the `counts` part),
+the server renders the headings in UTC and the rest in its own zone.
 
 ### Rules of server rendering
 

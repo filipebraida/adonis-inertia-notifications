@@ -13,18 +13,6 @@ function localeOf(ctx: Partial<HttpContext>): Locale {
   return LOCALES.find((locale) => locale === value) ?? 'en'
 }
 
-/** The browser's time zone, written to a cookie by inertia/app.ts (checked here). */
-function timeZoneOf(ctx: Partial<HttpContext>): string | null {
-  const zone = ctx.request?.plainCookie('tz', { encoded: false })
-  if (typeof zone !== 'string' || zone === '') return null
-  try {
-    new Intl.DateTimeFormat(undefined, { timeZone: zone })
-    return zone
-  } catch {
-    return null
-  }
-}
-
 export default class InertiaMiddleware extends BaseInertiaMiddleware {
   share(ctx: HttpContext) {
     /**
@@ -37,7 +25,6 @@ export default class InertiaMiddleware extends BaseInertiaMiddleware {
       errors: ctx.inertia.always(this.getValidationErrors(ctx)),
       user: ctx.inertia.always(auth?.user ? UserTransformer.transform(auth.user) : undefined),
       locale: ctx.inertia.always(localeOf(ctx)),
-      tz: ctx.inertia.always(timeZoneOf(ctx)),
       // For the forms' hidden `_csrf` field (inertia/components/csrf_field.vue):
       // a click before hydration submits the server-rendered form natively,
       // without Inertia's XSRF header. Set by shield, so absent on a page

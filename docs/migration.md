@@ -3,6 +3,22 @@
 What changes between versions, and what to do about it. The full list of
 changes is in the [CHANGELOG](../CHANGELOG.md).
 
+## Versioning
+
+From 0.8 on, an upgrade within 0.x does not break an app without warning
+first:
+
+- A patch (0.8.1) only fixes and adds.
+- A minor (0.9) may add, and may deprecate. A deprecated API keeps working
+  for at least one more minor. Its types mark it `@deprecated`, it warns
+  once in the browser console or the server log, and the CHANGELOG names
+  its replacement.
+- Only after that may a minor remove or change it. The CHANGELOG marks the
+  change **Breaking**, and this page says what to do.
+
+1.0 comes once the API has gone a few minors without a breaking change.
+From then on, a break waits for a major (2.0).
+
 ## 0.5 → 0.6
 
 The browser client is now made of parts: the toasts, the counts, the
@@ -196,7 +212,7 @@ Measured gzipped, with the peer dependencies left out (`react`,
 | App | Limit | React | Vue |
 | --- | --- | --- | --- |
 | Toasts only | 25 KB | 20.2 KB | 21.1 KB |
-| First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 37.1 KB | 38.0 KB |
+| First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 37.3 KB | 38.2 KB |
 
 `tailwind-merge` is left out because Tailwind apps, shadcn ones among them,
 usually ship it already. An app that does not adds it on top.

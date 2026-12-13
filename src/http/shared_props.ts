@@ -4,6 +4,7 @@ import type { AlwaysProp } from '@adonisjs/inertia/types'
 
 import type { InboxManager } from '../inbox/inbox_manager.js'
 import type { InboxSharedProp, NotifiableRef, ResolvedInboxConfig } from '../types.js'
+import { TIME_ZONE_COOKIE } from '../wire.js'
 import { activeManager, resolvedInboxUrl } from '../registry.js'
 import { translate, translatorOf, type Translator } from '../i18n.js'
 import { deviceHashOf } from './push_cookie.js'
@@ -76,6 +77,7 @@ async function build(
     selectable: manager.config.selectable,
     // Whether the user is paused travels in `counts.pausedUntil`.
     ...(manager.config.pause ? { pause: { presets: [...manager.config.pause.presets] } } : {}),
+    ...timeZoneOf(ctx),
     // Optional keys appear only while their feature is on.
     ...(manager.config.preferences ? { preferences: true } : {}),
     ...push,
@@ -89,6 +91,21 @@ async function build(
           },
         }
       : {}),
+  }
+}
+
+/** The `timeZone` key: the zone of the browser's cookie, when the runtime knows it. */
+function timeZoneOf(ctx: HttpContext): { timeZone?: string } {
+  const zone = (ctx as Partial<HttpContext>).request?.plainCookie(TIME_ZONE_COOKIE, {
+    encoded: false,
+  })
+  if (typeof zone !== 'string' || zone === '' || zone.length > 64) return {}
+  try {
+    return {
+      timeZone: new Intl.DateTimeFormat('en-US', { timeZone: zone }).resolvedOptions().timeZone,
+    }
+  } catch {
+    return {}
   }
 }
 

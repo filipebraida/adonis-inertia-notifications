@@ -11,11 +11,10 @@ import { labelsFor, type Locale } from '~/labels'
  * The language is a ref: switching it re-renders the texts, no reload.
  */
 export function root(App: Component, props: object, page: Page, locale: Ref<Locale>) {
-  const timeZone = typeof page.props.tz === 'string' ? page.props.tz : undefined
   return () =>
     h(
       NotificationsProvider,
-      { page, labels: labelsFor(locale.value), locale: locale.value, timeZone },
+      { page, labels: labelsFor(locale.value), locale: locale.value },
       () => [h(TuyauProvider, { client }, () => h(App, props)), h(Toaster)]
     )
 }
