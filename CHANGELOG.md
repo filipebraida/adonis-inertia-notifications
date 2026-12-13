@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.0
 
 - The components and hooks of the lists and of the preferences start their
   part when the client lacks it, instead of throwing: `<NotificationList>`,
