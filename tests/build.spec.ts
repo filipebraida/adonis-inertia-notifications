@@ -512,7 +512,10 @@ test.group('build output', (group) => {
     assert.deepEqual(outside, [])
     // And the scan itself sees client code at all.
     const client = await readdir(CLIENT_DIR, { recursive: true })
-    assert.isNotEmpty(client.filter((name) => /^[^/\\]+-[\w-]+\.js$/.test(name)))
+    assert.include(
+      client.map((name) => name.replaceAll('\\', '/')),
+      'ui/classes.js'
+    )
   })
 
   test('every exported module is in the build', async ({ assert }) => {

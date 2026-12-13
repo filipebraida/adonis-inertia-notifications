@@ -231,6 +231,10 @@ copyright (c) Protone Media B.V.:
   `usePush.ts`);
 - the tests ported with each of them.
 
+The screen reader announcer of the toasts (`src/client/ui/live_announcer.ts`)
+is adapted from [@inertiaui/vanilla](https://github.com/inertiaui/vanilla),
+copyright (c) Protone Media B.V., under the same license.
+
 Each adapted file names its source file at the top. The original code is
 distributed under the MIT License, reproduced below.
 

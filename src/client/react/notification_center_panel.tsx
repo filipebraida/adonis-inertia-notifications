@@ -84,6 +84,8 @@ export interface NotificationCenterPanelProps extends Omit<
   onShownChange(open: boolean): void
   /** Filled with the panel's Escape handling, which the bell's keydown calls. */
   keys: { current: ((event: globalThis.KeyboardEvent) => boolean) | null }
+  /** Set when the bell was clicked before the panel loaded: it opens once mounted. */
+  openOnMount?: { current: boolean }
 }
 
 const NO_CLASSES: NotificationCenterClasses = {}
@@ -122,6 +124,7 @@ export function NotificationCenterPanel({
   shown: open,
   onShownChange,
   keys,
+  openOnMount,
 }: NotificationCenterPanelProps) {
   const inbox = useClientPart('inbox', 'NotificationCenter', inertInbox, startInbox)
   const bindings = useClientBindings()
@@ -215,6 +218,10 @@ export function NotificationCenterPanel({
     const element = panel.current
     const stop = element ? keepFocus(element) : () => {}
     const stopRows = element ? rovingRows(element) : () => {}
+    if (openOnMount?.current) {
+      openOnMount.current = false
+      controller.open()
+    }
     return () => {
       keys.current = null
       stopRows()
@@ -223,7 +230,7 @@ export function NotificationCenterPanel({
       host.remove()
       session.dispose()
     }
-  }, [host, controller, session, keys])
+  }, [host, controller, session, keys, openOnMount])
 
   // The `open` prop opens or closes the panel.
   useLayoutEffect(() => {

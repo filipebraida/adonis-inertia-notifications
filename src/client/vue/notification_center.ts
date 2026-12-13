@@ -10,6 +10,7 @@ import {
   ref,
   shallowRef,
   useId,
+  watch,
   type PropType,
   type SlotsType,
   type VNode,
@@ -30,7 +31,7 @@ import type { InboxListLabels, Placement } from '../ui/notification_center.js'
 import type { InboxHeaderRenderProps } from './inbox_header.js'
 import type { InboxListEmptyProps, InboxListErrorProps } from './inbox_list.js'
 import type { ItemSlotProps } from './item_group.js'
-import { NotificationCenterPanel, type CenterKeys } from './notification_center_panel.js'
+import type { CenterKeys, NotificationCenterPanel } from './notification_center_panel.js'
 import { Icon, type IconValue, type VueIconResolver } from './parts.js'
 import { startsFromServer, useLabels, useLocale } from './provided.js'
 import { useSharedState } from './use_counts.js'
@@ -162,6 +163,30 @@ export interface NotificationCenterSlots {
 
 const NO_CLASSES: NotificationCenterClasses = {}
 
+type Panel = typeof NotificationCenterPanel
+let loadedPanel: Panel | null = null
+let loadingPanel: Promise<Panel> | null = null
+let importPanel = () => import('./notification_center_panel.js')
+
+/** Internal: the panel's module, fetched once, when the user reaches for the bell. A failed fetch is tried again next time. */
+export function loadPanel(): Promise<Panel> {
+  loadingPanel ??= importPanel().then(
+    (module) => (loadedPanel = module.NotificationCenterPanel),
+    (error: unknown) => {
+      loadingPanel = null
+      throw error
+    }
+  )
+  return loadingPanel
+}
+
+/** Internal, for tests: the next bell fetches the panel again, with `load` in place of the import. */
+export function forgetPanel(load?: () => Promise<{ NotificationCenterPanel: Panel }>): void {
+  loadedPanel = null
+  loadingPanel = null
+  importPanel = load ?? (() => import('./notification_center_panel.js'))
+}
+
 /**
  * A bell that opens a panel with the user's notifications. The bell counts the unseen ones; an
  * item is seen once it was in view in the panel for a second. The panel (a `popover="auto"` dialog
@@ -227,6 +252,26 @@ export const NotificationCenter = defineComponent({
     onMounted(() => {
       hydrated.value = true
       popover.value = supportsPopover()
+    })
+
+    // The panel loads on the first hover, focus or click of the bell. A click
+    // before it is there opens it once it is.
+    const panel = shallowRef<Panel | null>(loadedPanel)
+    const openOnMount = { current: false }
+    const loadPanelNow = () => {
+      loadPanel().then(
+        (loaded) => (panel.value = loaded),
+        () => {
+          openOnMount.current = false
+        }
+      )
+    }
+    const clickBeforePanel = () => {
+      openOnMount.current = true
+      loadPanelNow()
+    }
+    watch([() => props.open, hydrated], ([open, mounted]) => {
+      if (open === true && mounted && !panel.value) loadPanelNow()
     })
 
     const onBellKeydown = (event: KeyboardEvent) => void keys.handle?.(event)
@@ -318,6 +363,9 @@ export const NotificationCenter = defineComponent({
             'data-inbox-paused': pausedMark,
             'class': bellClass,
             'onKeydown': onBellKeydown,
+            'onPointerenter': panel.value ? undefined : loadPanelNow,
+            'onFocus': panel.value ? undefined : loadPanelNow,
+            'onClick': panel.value ? undefined : clickBeforePanel,
           },
           bellContent
         )
@@ -350,9 +398,9 @@ export const NotificationCenter = defineComponent({
       }
 
       const children: VNodeChild[] = [bell]
-      if (hydrated.value && popover.value) {
+      if (hydrated.value && popover.value && panel.value) {
         children.push(
-          h(NotificationCenterPanel, {
+          h(panel.value, {
             view: props.view,
             href: props.href,
             maxCount,
@@ -369,6 +417,7 @@ export const NotificationCenter = defineComponent({
             trigger,
             shown: isOpen,
             keys,
+            openOnMount,
             appSlots: {
               header: slots.header,
               tab: slots.tab,

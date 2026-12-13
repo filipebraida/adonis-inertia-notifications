@@ -9,6 +9,8 @@ import {
   NotificationItem,
   type NotificationCenterHeaderProps,
 } from '../../../src/client/vue/index.ts'
+import { forgetPanel, loadPanel } from '../../../src/client/vue/notification_center.ts'
+import * as panelModule from '../../../src/client/vue/notification_center_panel.ts'
 import type { InboxCounts, InboxItem } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings, initAll } from '../helpers.ts'
@@ -94,6 +96,10 @@ async function openPanel() {
 }
 
 test.group('Vue NotificationCenter', (group) => {
+  // The bell fetches its panel on first use: these tests start with it there.
+  group.setup(async () => {
+    await loadPanel()
+  })
   let restore: () => void = () => {}
   group.each.setup(() => {
     restore = emulatePopover()
@@ -483,5 +489,108 @@ test.group('Vue NotificationCenter', (group) => {
     assert.isTrue(isOpen.value)
     assert.isNotNull(itemEl(ID1))
     await tick()
+  })
+})
+
+/** The panel's import, held until the test settles it. Each call is a new fetch. */
+function heldPanel() {
+  const fetches: Array<{ resolve(): void; reject(): void }> = []
+  forgetPanel(
+    () =>
+      new Promise((resolve, reject) => {
+        fetches.push({
+          resolve: () => resolve(panelModule),
+          reject: () => reject(new Error('chunk')),
+        })
+      })
+  )
+  const settleFetch = async (index: number, how: 'resolve' | 'reject') => {
+    fetches[index][how]()
+    await flush()
+    await flush()
+  }
+  return { fetches, settleFetch }
+}
+
+test.group('Vue NotificationCenter | the panel loads on first use', (group) => {
+  let restore: () => void = () => {}
+  group.each.setup(() => {
+    restore = emulatePopover()
+  })
+  group.each.teardown(async () => {
+    try {
+      cleanupVue()
+    } finally {
+      getNotificationsClient()?.destroy()
+      restore()
+      forgetPanel()
+      await loadPanel()
+    }
+  })
+
+  test('no panel and no list until the bell is reached; pointing at it fetches the panel once', async ({
+    assert,
+  }) => {
+    const { bindings } = await boot()
+    const held = heldPanel()
+    mountVue(() => h(NotificationCenter))
+    await flush()
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+    assert.lengthOf(held.fetches, 0)
+    assert.isFalse(
+      bindings.requests.some((r) => r.method === 'get' && r.url.split('?')[0] === BASE)
+    )
+    fireEvent.pointerEnter(bell())
+    fireEvent.focus(bell())
+    assert.lengthOf(held.fetches, 1)
+    await held.settleFetch(0, 'resolve')
+    assert.isNotNull(document.querySelector('[data-inbox-panel]'))
+    assert.isFalse(panel().matches(':popover-open'))
+  })
+
+  test('a click before the panel is there opens it once it is, on the same bell', async ({
+    assert,
+  }) => {
+    await boot()
+    const held = heldPanel()
+    mountVue(() => h(NotificationCenter))
+    await flush()
+    const pressed = bell()
+    const label = pressed.getAttribute('aria-label')
+    fireEvent.click(pressed)
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+    await held.settleFetch(0, 'resolve')
+    assert.isTrue(panel().matches(':popover-open'))
+    // The bell the user pressed stays, so the focus does too, and it counts the same.
+    assert.strictEqual(bell(), pressed)
+    assert.equal(pressed.getAttribute('aria-expanded'), 'true')
+    assert.equal(pressed.getAttribute('aria-label'), label)
+    assert.lengthOf(held.fetches, 1)
+  })
+
+  test('a failed fetch leaves the bell; the next click fetches again and opens', async ({
+    assert,
+  }) => {
+    await boot()
+    const held = heldPanel()
+    mountVue(() => h(NotificationCenter))
+    await flush()
+    fireEvent.click(bell())
+    await held.settleFetch(0, 'reject')
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+    fireEvent.click(bell())
+    assert.lengthOf(held.fetches, 2)
+    await held.settleFetch(1, 'resolve')
+    assert.isTrue(panel().matches(':popover-open'))
+  })
+
+  test('v-model:open fetches the panel and opens it', async ({ assert }) => {
+    await boot()
+    const held = heldPanel()
+    mountVue(() => h(NotificationCenter, { open: true }))
+    await flush()
+    assert.lengthOf(held.fetches, 1)
+    await held.settleFetch(0, 'resolve')
+    assert.isTrue(panel().matches(':popover-open'))
   })
 })

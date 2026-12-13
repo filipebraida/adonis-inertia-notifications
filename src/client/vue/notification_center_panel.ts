@@ -102,6 +102,8 @@ export const NotificationCenterPanel = defineComponent({
     /** Whether the panel is open: the bell's, so its `trigger` slot sees it too. */
     shown: { type: Object as PropType<Ref<boolean>>, required: true },
     keys: { type: Object as PropType<CenterKeys>, required: true },
+    /** Set when the bell was clicked before the panel loaded: it opens once wired. */
+    openOnMount: { type: Object as PropType<{ current: boolean }>, default: undefined },
     appSlots: { type: Object as PropType<CenterPanelSlots>, required: true },
   },
   emits: {
@@ -207,6 +209,10 @@ export const NotificationCenterPanel = defineComponent({
           dispose()
         }
         wired.value++
+        if (props.openOnMount?.current) {
+          props.openOnMount.current = false
+          controller.open()
+        }
       },
       { flush: 'post' }
     )

@@ -477,8 +477,9 @@ initNotifications({
 The bell is then [`useCounts()`](./components.md#a-bell-of-your-own-usecounts).
 `<NotificationCenter>`, the list page and the preferences page start the
 `inbox` and `preferences` parts themselves, from the page the counts already
-took, so they are left out here. [Load the panel later](./components.md#load-the-panel-later)
-shows a bell that loads the center on the first click.
+took, so they are left out here. The center's bell fetches its panel on first
+use ([Load the panel later](./components.md#load-the-panel-later)), so a
+layout can render `<NotificationCenter>` on every page at little cost.
 
 `crossTab()` keeps the tabs in step: list it, as `allParts()` does, unless
 you want each tab on its own. In Vue the parts are the same, with

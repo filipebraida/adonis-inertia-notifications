@@ -2,6 +2,7 @@
 // B.V.
 import {
   useCallback,
+  useEffect,
   useId,
   useRef,
   useState,
@@ -23,7 +24,7 @@ import * as styles from '../ui/classes.js'
 import type { NotificationCenterClasses } from '../ui/classes.js'
 import type { InboxHeaderRenderProps } from './inbox_header.js'
 import type { InboxListRenderProps } from './inbox_list.js'
-import { NotificationCenterPanel } from './notification_center_panel.js'
+import type { NotificationCenterPanel } from './notification_center_panel.js'
 import type { NotificationItemProps } from './notification_item.js'
 import { useLabels, useLocale } from './provided.js'
 import { Icon, type IconValue, type ReactIconResolver } from './parts.js'
@@ -140,6 +141,30 @@ const subscribeNothing = () => () => {}
 
 const NO_CLASSES: NotificationCenterClasses = {}
 
+type Panel = typeof NotificationCenterPanel
+let loadedPanel: Panel | null = null
+let loadingPanel: Promise<Panel> | null = null
+let importPanel = () => import('./notification_center_panel.js')
+
+/** Internal: the panel's module, fetched once, when the user reaches for the bell. A failed fetch is tried again next time. */
+export function loadPanel(): Promise<Panel> {
+  loadingPanel ??= importPanel().then(
+    (module) => (loadedPanel = module.NotificationCenterPanel),
+    (error: unknown) => {
+      loadingPanel = null
+      throw error
+    }
+  )
+  return loadingPanel
+}
+
+/** Internal, for tests: the next bell fetches the panel again, with `load` in place of the import. */
+export function forgetPanel(load?: () => Promise<{ NotificationCenterPanel: Panel }>): void {
+  loadedPanel = null
+  loadingPanel = null
+  importPanel = load ?? (() => import('./notification_center_panel.js'))
+}
+
 /**
  * A bell that opens a panel with the user's notifications. The bell counts
  * the unseen ones; an item counts as seen once it was in view in the panel
@@ -201,6 +226,21 @@ export function NotificationCenter({
   }
 
   const [open, setOpen] = useState(false)
+  // The panel loads on the first hover, focus or click of the bell. A click
+  // before it is there opens it once it is.
+  const [Panel, setPanel] = useState<Panel | null>(() => loadedPanel)
+  const openOnMount = useRef(false)
+  const loadPanelNow = useCallback(() => {
+    loadPanel().then(
+      (loaded) => setPanel(() => loaded),
+      () => {
+        openOnMount.current = false
+      }
+    )
+  }, [])
+  useEffect(() => {
+    if (openProp === true && !Panel) loadPanelNow()
+  }, [openProp, Panel, loadPanelNow])
   const labels = useLabels(labelsProp, BELL_LABEL_KEYS)
   const locale = useLocale(localeProp)
   const classes = classesProp ?? NO_CLASSES
@@ -276,6 +316,16 @@ export function NotificationCenter({
         data-inbox-paused={paused ? '' : undefined}
         className={bellClass}
         onKeyDown={onBellKeyDown}
+        onPointerEnter={Panel ? undefined : loadPanelNow}
+        onFocus={Panel ? undefined : loadPanelNow}
+        onClick={
+          Panel
+            ? undefined
+            : () => {
+                openOnMount.current = true
+                loadPanelNow()
+              }
+        }
       >
         {bellContent}
       </button>
@@ -311,8 +361,8 @@ export function NotificationCenter({
   return (
     <div {...rootProps(attributes, { 'data-inbox': '', 'className': styles.centerClass })}>
       {bell}
-      {hydrated && popover && (
-        <NotificationCenterPanel
+      {hydrated && popover && Panel && (
+        <Panel
           href={href}
           open={openProp}
           onOpenChange={onOpenChange}
@@ -340,6 +390,7 @@ export function NotificationCenter({
           shown={open}
           onShownChange={setOpen}
           keys={keys}
+          openOnMount={openOnMount}
         />
       )}
     </div>

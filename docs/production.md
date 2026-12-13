@@ -103,14 +103,15 @@ The browser downloads the parts `initNotifications({ parts })` lists, and
 the components the app renders. `allParts()` brings every part, including
 the lists, preferences, push and browser alerts. A screen that needs only
 toasts, or toasts and a bell, can list fewer (see
-[Pick the parts](./getting-started.md#pick-the-parts)). Gzipped, with the
-peers left out and the Transmit client counted in (it downloads later, on
-the first subscription):
+[Pick the parts](./getting-started.md#pick-the-parts)). What the first
+screen downloads, gzipped, with the peers left out; the Transmit client and
+the center's panel download later, on demand:
 
 | App | React | Vue |
 | --- | --- | --- |
-| Toasts only | 20.2 KB | 21.1 KB |
-| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 37.5 KB | 38.4 KB |
+| Toasts only | 20.1 KB | 21.1 KB |
+| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 35.0 KB | 36.0 KB |
+| The same with `<NotificationCenter>` | 37.1 KB | 38.3 KB |
 
 The peers include `tailwind-merge`: an app that does not ship it already
 adds it on top. How these are measured, and how to measure them yourself,

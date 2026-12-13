@@ -8,6 +8,8 @@ import {
   type NotificationsPart,
 } from '../../../src/client/core/init.ts'
 import { refreshAfterLoss } from '../../../src/client/core/inbox_store.ts'
+import { loadPanel as loadReactPanel } from '../../../src/client/react/notification_center.tsx'
+import { loadPanel as loadVuePanel } from '../../../src/client/vue/notification_center.ts'
 import { inboxTabId } from '../../../src/client/ui/inbox_header.ts'
 import { icons as builtInIcons } from '../../../src/client/ui/icons.ts'
 import { counts as countsPart } from '../../../src/client/parts/counts.ts'
@@ -1678,6 +1680,10 @@ function scenarios(fw: Framework, restore: () => Array<() => void>) {
 }
 
 test.group('NotificationCenter parity', (group) => {
+  // The bell fetches its panel on first use: these tests start with it there.
+  group.setup(async () => {
+    await Promise.all([loadReactPanel(), loadVuePanel()])
+  })
   let restore: Array<() => void> = []
   group.each.setup(() => {
     restore = [emulatePopover(), stubObserver()]

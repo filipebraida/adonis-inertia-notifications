@@ -205,14 +205,16 @@ also holds in a server render without a client.
 
 ### Bundle sizes
 
-Measured gzipped, with the peer dependencies left out (`react`,
-`react-dom`, `vue`, `@inertiajs/*`, `tailwind-merge`) and
-`@adonisjs/transmit-client` counted in:
+What the first screen downloads, gzipped, with the peer dependencies left
+out (`react`, `react-dom`, `vue`, `@inertiajs/*`, `tailwind-merge`). The
+chunks fetched on demand come later: the Transmit client (about 2 KB) on the
+first subscription, the center's panel on first use.
 
 | App | Limit | React | Vue |
 | --- | --- | --- | --- |
-| Toasts only | 25 KB | 20.2 KB | 21.1 KB |
-| First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 37.5 KB | 38.4 KB |
+| Toasts only | 25 KB | 20.1 KB | 21.1 KB |
+| First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 35.0 KB | 36.0 KB |
+| The same with `<NotificationCenter>` in place of the `useCounts` bell | 40 KB | 37.1 KB | 38.3 KB |
 
 `tailwind-merge` is left out because Tailwind apps, shadcn ones among them,
 usually ship it already. An app that does not adds it on top.

@@ -7,6 +7,16 @@
   `useNotifications`, the center's panel, `<NotificationPreferences>` and
   `usePreferences`. A page with them needs no `inbox()` or `preferences()`
   in `parts`, only `counts()` and `item()`.
+- `<NotificationCenter>` fetches its panel on first use: when the user points
+  at the bell, focuses it or clicks it. A click before the panel is there
+  opens it once it is, and a failed fetch is tried again on the next click.
+  The first screen with toasts, realtime and the center's bell is about half
+  of what it was. The `Load the panel later` recipe is gone: render
+  `<NotificationCenter>` as it is.
+- The package is built one file per module, so a bundler splits off the
+  parts loaded on demand.
+- `npm run size` reports what the first screen downloads; the chunks fetched
+  on demand show apart.
 
 ## 0.8.1
 

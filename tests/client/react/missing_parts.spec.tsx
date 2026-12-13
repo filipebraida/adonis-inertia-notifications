@@ -1,5 +1,5 @@
 import { test } from '@japa/runner'
-import { act, cleanup, render } from '@testing-library/react'
+import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { ReactNode } from 'react'
 
 import { getNotificationsClient, initNotifications } from '../../../src/client/core/init.ts'
@@ -11,6 +11,7 @@ import {
   Toaster,
   usePush,
 } from '../../../src/client/react/index.ts'
+import { forgetPanel, loadPanel } from '../../../src/client/react/notification_center.tsx'
 import { counts } from '../../../src/client/parts/counts.ts'
 import { item } from '../../../src/client/parts/item.ts'
 import { preferences } from '../../../src/client/parts/preferences.ts'
@@ -96,14 +97,21 @@ test.group('React components and the parts they read', (group) => {
     assert.isNotNull(view.container.querySelector('[data-inbox-page]'))
   })
 
-  test('the center starts the inbox part once hydrated', async ({ assert }) => {
+  test('the center starts the inbox part with its panel, not before', async ({ assert }) => {
+    forgetPanel()
     initNotifications(fakeBindings(), { parts: [counts(), item()] })
     // The panel opens with the Popover API only, which happy-dom lacks.
     const proto = HTMLElement.prototype as { showPopover?: () => void }
     proto.showPopover = () => {}
     try {
-      render(<NotificationCenter />)
+      const view = render(<NotificationCenter />)
       await act(async () => tick())
+      assert.isFalse(getNotificationsClient()!.has('inbox'))
+      fireEvent.focus(view.container.querySelector('[data-inbox-bell]')!)
+      await act(async () => {
+        await loadPanel()
+        await tick()
+      })
     } finally {
       delete proto.showPopover
     }

@@ -14,6 +14,7 @@ import {
   Toaster,
   usePush,
 } from '../../../src/client/vue/index.ts'
+import { forgetPanel, loadPanel } from '../../../src/client/vue/notification_center.ts'
 import { digestTable } from '../react/digest_fixtures.ts'
 import { fakeBindings } from '../helpers.ts'
 import { BASE, ID1, item as row, ok, prop } from '../inbox_setup.ts'
@@ -94,13 +95,20 @@ test.group('Vue components and the parts they read', (group) => {
     assert.isNotNull(container.querySelector('[data-inbox-page]'))
   })
 
-  test('the center starts the inbox part once mounted', async ({ assert }) => {
+  test('the center starts the inbox part with its panel, not before', async ({ assert }) => {
+    forgetPanel()
     initNotifications(fakeBindings(), { parts: [counts(), item()] })
     // The panel opens with the Popover API only, which happy-dom lacks.
     const proto = HTMLElement.prototype as { showPopover?: () => void }
     proto.showPopover = () => {}
     try {
-      mountVue(() => h(NotificationCenter))
+      const { container } = mountVue(() => h(NotificationCenter))
+      await flush()
+      assert.isFalse(getNotificationsClient()!.has('inbox'))
+      container
+        .querySelector<HTMLElement>('[data-inbox-bell]')!
+        .dispatchEvent(new FocusEvent('focus'))
+      await loadPanel()
       await flush()
     } finally {
       delete proto.showPopover

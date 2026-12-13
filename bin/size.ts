@@ -8,7 +8,11 @@ import { gzipSync } from 'node:zlib'
 import { rolldown } from 'rolldown'
 
 export interface Measure {
+  /** What the first screen downloads: the entry and the chunks it imports. */
   total: number
+  /** The chunks fetched later, on demand (`import()`). */
+  later?: number
+  /** The first screen's share of each package or file. */
   byDependency: Record<string, number>
 }
 
@@ -48,10 +52,26 @@ export async function measure(entry: string): Promise<Measure> {
   const { output } = await bundle.generate({ format: 'esm', minify: true })
   await bundle.close()
 
+  const chunks = new Map(
+    output.flatMap((chunk) => (chunk.type === 'chunk' ? [[chunk.fileName, chunk] as const] : []))
+  )
+  const initial = new Set<string>()
+  const visit = (name: string) => {
+    const chunk = chunks.get(name)
+    if (!chunk || initial.has(name)) return
+    initial.add(name)
+    chunk.imports.forEach(visit)
+  }
+  for (const chunk of chunks.values()) if (chunk.isEntry) visit(chunk.fileName)
+
   const groups: Record<string, string> = {}
   let all = ''
-  for (const chunk of output) {
-    if (chunk.type !== 'chunk') continue
+  let rest = ''
+  for (const chunk of chunks.values()) {
+    if (!initial.has(chunk.fileName)) {
+      rest += chunk.code
+      continue
+    }
     all += chunk.code
     for (const [id, mod] of Object.entries(chunk.modules)) {
       const key = groupOf(id)
@@ -62,7 +82,7 @@ export async function measure(entry: string): Promise<Measure> {
   for (const [key, code] of Object.entries(groups)) {
     if (code) byDependency[key] = gzip(code)
   }
-  return { total: gzip(all), byDependency }
+  return { total: gzip(all), ...(rest ? { later: gzip(rest) } : {}), byDependency }
 }
 
 const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`
@@ -75,6 +95,7 @@ export function compare(
 ): { ok: boolean; report: string } {
   const ok = current.total <= limits.limit
   const lines = [`total  ${kb(current.total)} (limit ${kb(limits.limit)})${ok ? '' : '  OVER'}`]
+  if (current.later) lines.push(`later  ${kb(current.later)} on demand`)
   const names = new Set([
     ...Object.keys(current.byDependency),
     ...Object.keys(baseline?.byDependency ?? {}),

@@ -6,5 +6,7 @@
   "react-toast-barrel": 25600,
   "vue-toast-barrel": 25600,
   "react-first-screen-barrel": 40960,
-  "vue-first-screen-barrel": 40960
+  "vue-first-screen-barrel": 40960,
+  "react-center": 40960,
+  "vue-center": 40960
 }

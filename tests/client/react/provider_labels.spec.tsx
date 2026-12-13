@@ -19,6 +19,7 @@ import {
   useNotificationLabels,
   type NotificationLabels,
 } from '../../../src/client/react/index.ts'
+import { loadPanel } from '../../../src/client/react/notification_center.tsx'
 import { bellLabel } from '../../../src/client/ui/notification_center.ts'
 import {
   setTranslations,
@@ -196,6 +197,10 @@ async function serverThenHydrate(tree: ReactNode) {
 }
 
 test.group('NotificationsProvider | labels and locale', (group) => {
+  // The bell fetches its panel on first use: these tests start with it there.
+  group.setup(async () => {
+    await loadPanel()
+  })
   let restore: Array<() => void> = []
   group.each.setup(() => {
     restore = [visitUrl('/notifications'), freezeNow(NOON), emulatePopover()]

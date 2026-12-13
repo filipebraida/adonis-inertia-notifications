@@ -1,5 +1,5 @@
 // Adapted from inertiaui/notifications (js/toaster.ts), MIT, © Protone Media B.V.
-import { createAnnouncer, prefersReducedMotion, type Announcer } from '@inertiaui/vanilla'
+import { createAnnouncer, prefersReducedMotion, type Announcer } from './live_announcer.js'
 
 import type { ToastPosition } from '../../wire.js'
 import type { ToastApi, VisibleToast } from '../core/toast_store.js'

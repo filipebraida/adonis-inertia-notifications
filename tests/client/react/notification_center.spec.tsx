@@ -13,6 +13,8 @@ import {
   inboxTabId,
   type NotificationCenterProps,
 } from '../../../src/client/react/index.ts'
+import { forgetPanel, loadPanel } from '../../../src/client/react/notification_center.tsx'
+import * as panelModule from '../../../src/client/react/notification_center_panel.tsx'
 import type { InboxCounts, InboxItem, InboxSharedProp } from '../../../src/wire.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { fakeBindings, type RecordedRequest, initAll, type AllOptions } from '../helpers.ts'
@@ -236,6 +238,10 @@ const key = (target: HTMLElement, k: string) =>
   })
 
 test.group('NotificationCenter', (group) => {
+  // The bell fetches its panel on first use: these tests start with it there.
+  group.setup(async () => {
+    await loadPanel()
+  })
   let restore: Array<() => void> = []
   group.each.setup(() => {
     restore = [emulatePopover(), stubObserver()]
@@ -1521,6 +1527,10 @@ test.group('NotificationCenter', (group) => {
 })
 
 test.group('NotificationCenter | views, failures with the panel closed, custom items', (group) => {
+  // The bell fetches its panel on first use: these tests start with it there.
+  group.setup(async () => {
+    await loadPanel()
+  })
   let restore: Array<() => void> = []
   group.each.setup(() => {
     restore = [emulatePopover(), stubObserver()]
@@ -1761,6 +1771,10 @@ test.group('NotificationCenter | views, failures with the panel closed, custom i
 })
 
 test.group('NotificationCenter | pause', (group) => {
+  // The bell fetches its panel on first use: these tests start with it there.
+  group.setup(async () => {
+    await loadPanel()
+  })
   let restore: Array<() => void> = []
   group.each.setup(() => {
     restore = [emulatePopover(), stubObserver()]
@@ -1995,5 +2009,121 @@ test.group('NotificationCenter | server render', (group) => {
     } finally {
       restorePopover()
     }
+  })
+})
+
+/** The panel's import, held until the test settles it. Each call is a new fetch. */
+function heldPanel() {
+  const fetches: Array<{ resolve(): void; reject(): void }> = []
+  forgetPanel(
+    () =>
+      new Promise((resolve, reject) => {
+        fetches.push({
+          resolve: () => resolve(panelModule),
+          reject: () => reject(new Error('chunk')),
+        })
+      })
+  )
+  const settleFetch = (index: number, how: 'resolve' | 'reject') =>
+    act(async () => {
+      fetches[index][how]()
+      await tick()
+      await tick()
+    })
+  return { fetches, settleFetch }
+}
+
+test.group('NotificationCenter | the panel loads on first use', (group) => {
+  let restore: Array<() => void> = []
+  group.each.setup(() => {
+    restore = [emulatePopover(), stubObserver()]
+  })
+  group.each.teardown(async () => {
+    cleanup()
+    getNotificationsClient()?.destroy()
+    restore.forEach((fn) => fn())
+    forgetPanel()
+    await loadPanel()
+  })
+
+  test('no panel and no list until the bell is reached; pointing at it fetches the panel once', async ({
+    assert,
+  }) => {
+    const { gets } = await boot()
+    const held = heldPanel()
+    const m = mount()
+    await settle()
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+    assert.lengthOf(held.fetches, 0)
+    assert.lengthOf(gets(), 0)
+    fireEvent.pointerEnter(m.bell())
+    fireEvent.focus(m.bell())
+    assert.lengthOf(held.fetches, 1)
+    await held.settleFetch(0, 'resolve')
+    assert.isNotNull(document.querySelector('[data-inbox-panel]'))
+    assert.isFalse(m.panel().matches(':popover-open'))
+  })
+
+  test('a click before the panel is there opens it once it is, on the same bell', async ({
+    assert,
+  }) => {
+    await boot()
+    const held = heldPanel()
+    const m = mount()
+    await settle()
+    const bell = m.bell()
+    const label = bell.getAttribute('aria-label')
+    const badge = bell.querySelector('[data-inbox-badge]')!.textContent
+    fireEvent.click(bell)
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+    await held.settleFetch(0, 'resolve')
+    assert.isTrue(m.panel().matches(':popover-open'))
+    // The bell the user pressed stays, so the focus does too, and it counts the same.
+    assert.strictEqual(m.bell(), bell)
+    assert.equal(bell.getAttribute('aria-expanded'), 'true')
+    assert.equal(bell.getAttribute('aria-label'), label)
+    assert.equal(bell.querySelector('[data-inbox-badge]')!.textContent, badge)
+    assert.lengthOf(held.fetches, 1)
+  })
+
+  test('a failed fetch leaves the bell; the next click fetches again and opens', async ({
+    assert,
+  }) => {
+    await boot()
+    const held = heldPanel()
+    const m = mount()
+    await settle()
+    fireEvent.click(m.bell())
+    await held.settleFetch(0, 'reject')
+    assert.isNull(document.querySelector('[data-inbox-panel]'))
+    assert.isNotNull(m.bell())
+    fireEvent.click(m.bell())
+    assert.lengthOf(held.fetches, 2)
+    await held.settleFetch(1, 'resolve')
+    assert.isTrue(m.panel().matches(':popover-open'))
+  })
+
+  test('the open prop fetches the panel and opens it', async ({ assert }) => {
+    await boot()
+    const held = heldPanel()
+    const m = mount({ open: true })
+    await settle()
+    assert.lengthOf(held.fetches, 1)
+    await held.settleFetch(0, 'resolve')
+    assert.isTrue(m.panel().matches(':popover-open'))
+  })
+
+  test('a second center finds the panel already there', async ({ assert }) => {
+    await boot()
+    const held = heldPanel()
+    const first = mount()
+    await settle()
+    fireEvent.focus(first.bell())
+    await held.settleFetch(0, 'resolve')
+    cleanup()
+    render(<NotificationCenter />)
+    await settle()
+    assert.isNotNull(document.querySelector('[data-inbox-panel]'))
+    assert.lengthOf(held.fetches, 1)
   })
 })

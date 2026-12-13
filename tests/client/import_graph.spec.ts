@@ -223,8 +223,8 @@ test.group('Import graph', () => {
       )
     })
 
-  // The center's bell reads the counts; only its panel, a module of its own, reads the list.
-  test('{$self} reaches the list only through its panel')
+  // The center's bell reads the counts; its panel, which reads the list, is fetched on first use.
+  test('{$self} reaches the list only through its panel, imported on demand')
     .with([
       ['react/notification_center.tsx', 'react/notification_center_panel.tsx'],
       ['vue/notification_center.ts', 'vue/notification_center_panel.ts'],
@@ -232,9 +232,13 @@ test.group('Import graph', () => {
     .run(({ assert }, [trigger, panel]) => {
       const start = resolve(ROOT, 'src/client', trigger)
       const through = resolve(ROOT, 'src/client', panel)
-      assert.include(importsOf(start), through)
-      assert.isNotNull(pathTo(start, named('inbox_list')))
-      assertNoPath(assert, start, named('inbox_list', 'inbox_store'), [through])
+      assert.notInclude(importsOf(start), through)
+      assert.include(
+        readFileSync(start, 'utf8'),
+        `import('./${basename(panel).replace(/\.tsx?$/, '.js')}')`
+      )
+      assert.isNotNull(pathTo(through, named('inbox_list')))
+      assertNoPath(assert, start, named('inbox_list', 'inbox_store'))
     })
 
   // Each component brings the texts of its own part; the union is for the barrels.

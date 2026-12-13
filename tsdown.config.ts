@@ -59,6 +59,10 @@ export default defineConfig({
   fixedExtension: false,
   dts: false,
   treeshake: true,
+  // One file per module: an app's bundler then sees what each component
+  // really imports, and splits off what loads on demand (the center's panel)
+  // instead of pulling it in through a shared chunk.
+  unbundle: true,
   target: 'esnext',
   outputOptions: {
     // The app's Tailwind scans `build/src/client` (the documented `@source`),
