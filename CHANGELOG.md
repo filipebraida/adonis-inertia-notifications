@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.8.1
 
 - `transmitRealtime()` works over plain http on a LAN address, such as a
   phone on the dev server. Transmit's client id needs `crypto.randomUUID`,
