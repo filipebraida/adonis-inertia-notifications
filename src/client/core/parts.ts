@@ -174,10 +174,30 @@ function sameOptions(a: Record<string, unknown>, b: Record<string, unknown>) {
   return [...keys].every((key) => sameValue(a[key], b[key]))
 }
 
-/** The first part of each name. */
+/** Parts `allParts()` still starts for the apps that read them from the client. */
+const kept = new WeakSet<NotificationsPart>()
+
+/** Internal: marks a part `allParts()` starts only until 0.10 (see `askedFor`). */
+export function keptForNow<K extends PartName>(part: NotificationsPart<K>): NotificationsPart<K> {
+  kept.add(part)
+  return part
+}
+
+/** Internal: what a component tells the client before it reads a part. */
+const asking = new WeakMap<NotificationsClient, (name: PartName) => void>()
+
+/** Internal: a component reads `name`, so the client does not warn about it. */
+export function askedFor(client: NotificationsClient, name: PartName): void {
+  asking.get(client)?.(name)
+}
+
+/** The first part of each name; one the app listed itself wins over one `allParts()` keeps. */
 function byName(parts: readonly NotificationsPart[]) {
   const named = new Map<PartName, NotificationsPart>()
-  for (const part of parts) if (!named.has(part.name)) named.set(part.name, part)
+  for (const part of parts) {
+    const first = named.get(part.name)
+    if (!first || (kept.has(first) && !kept.has(part))) named.set(part.name, part)
+  }
   return named
 }
 
@@ -253,12 +273,43 @@ export function createPartsClient(
     },
   }
 
+  // The parts `allParts()` starts only until 0.10, and those a component asked for.
+  const keptRunning = new Set<PartName>()
+  const asked = new Set<PartName>()
+  asking.set(client, (name) => asked.add(name))
+
+  /** `client.inbox` and `client.preferences`: read by the app, they warn while `allParts()` alone starts them. */
+  function exposeKept(field: 'inbox' | 'preferences', name: PartName, api: unknown) {
+    if (api === undefined || !keptRunning.has(name)) {
+      Object.defineProperty(client, field, {
+        value: api,
+        writable: true,
+        configurable: true,
+        enumerable: true,
+      })
+      return
+    }
+    Object.defineProperty(client, field, {
+      configurable: true,
+      enumerable: true,
+      get() {
+        if (!asked.has(name) && !warned.has(`kept:${name}`)) {
+          warned.add(`kept:${name}`)
+          console.warn(
+            `${LOG_PREFIX} client.${field}: from 0.10, allParts() leaves the "${name}" part out, and the components start it when they need it. To keep reading client.${field} here, add ${name}() from '${entryOf(name)}' to parts.`
+          )
+        }
+        return api
+      },
+    })
+  }
+
   function expose(name: PartName, api: unknown) {
     if (name === 'toasts') client.toast = api as ToastApi | undefined
     else if (name === 'counts') client.counts = (api as CountsHandle | undefined)?.api
     else if (name === 'item') client.item = (api as ItemsHandle | undefined)?.api
-    else if (name === 'inbox') client.inbox = api as InboxApi | undefined
-    else if (name === 'preferences') client.preferences = api as PreferencesStore | undefined
+    else if (name === 'inbox') exposeKept('inbox', name, api)
+    else if (name === 'preferences') exposeKept('preferences', name, api)
     else if (name === 'push') client.push = api as PushStore | undefined
   }
 
@@ -305,6 +356,7 @@ export function createPartsClient(
       for (const part of order(parts)) {
         const setup = part.setup(ctx)
         running.set(part.name, setup)
+        if (kept.has(part)) keptRunning.add(part.name)
         started.push(part.name)
         expose(part.name, setup.api)
       }
@@ -312,6 +364,7 @@ export function createPartsClient(
       for (const name of started.reverse()) {
         const setup = running.get(name)!
         running.delete(name)
+        keptRunning.delete(name)
         expose(name, undefined)
         setup.destroy()
       }

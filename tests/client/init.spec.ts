@@ -2,6 +2,8 @@ import { test } from '@japa/runner'
 
 import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
 import { allParts } from '../../src/client/parts/all.ts'
+import { inbox as inboxPart } from '../../src/client/parts/inbox.ts'
+import { preferences as preferencesPart } from '../../src/client/parts/preferences.ts'
 import { runItemAction } from '../../src/client/core/actions.ts'
 import {
   actionErrorAnnounced,
@@ -37,7 +39,8 @@ const toastFixture = { id: 't1', type: 'success', title: 'Saved', duration: null
 /** Most tests keep the real BroadcastChannel out: happy-dom's one clashes with Node's. */
 function init(bindings = routedBindings(), opts: AllOptions = {}) {
   const { flashKey, ...options } = opts
-  const parts = allParts({ crossTab: false, ...options })
+  // Listed again: these tests read the lists and the preferences from the client.
+  const parts = [...allParts({ crossTab: false, ...options }), inboxPart(), preferencesPart()]
   return initNotifications(bindings, { flashKey, parts }) as FullClient
 }
 

@@ -134,7 +134,7 @@ test.group('inbox part | destroy', (group) => {
   })
 
   test('a client of every part destroyed mid-load leaves no load pending', async ({ assert }) => {
-    const { client } = boot(allParts({ crossTab: false }), listBindings())
+    const { client } = boot([...allParts({ crossTab: false }), inbox()], listBindings())
     const loads = [client.inbox!.view().load(), client.inbox!.view('other').load()]
     client.destroy()
     assert.isTrue(await settles(Promise.all(loads)))

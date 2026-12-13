@@ -17,6 +17,12 @@
   parts loaded on demand.
 - `npm run size` reports what the first screen downloads; the chunks fetched
   on demand show apart.
+- **Deprecated:** from 0.10, `allParts()` leaves out `inbox()` and
+  `preferences()`, which the components start themselves. Reading
+  `client.inbox` or `client.preferences` outside the components, with
+  `allParts()` alone, warns once. To keep it, add `inbox()` or
+  `preferences()` to `parts` next to `allParts()`. See
+  [0.8 → 0.9](docs/migration.md#08--09).
 
 ## 0.8.1
 

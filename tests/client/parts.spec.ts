@@ -3,6 +3,10 @@ import { test } from '@japa/runner'
 import { getNotificationsClient, initNotifications } from '../../src/client/core/init.ts'
 import type { NotificationsPart, PartName } from '../../src/client/core/parts.ts'
 import { toasts as toastsPart } from '../../src/client/parts/toasts.ts'
+import { allParts } from '../../src/client/parts/all.ts'
+import { inbox } from '../../src/client/parts/inbox.ts'
+import { usePart } from '../../src/client/core/part_lookup.ts'
+import { inertInbox } from '../../src/client/core/inert/inbox.ts'
 import { fakeBindings } from './helpers.ts'
 
 const NO_PARTS =
@@ -249,5 +253,63 @@ test.group('parts registry', (group) => {
     } finally {
       restore()
     }
+  })
+})
+
+test.group('allParts() and the lists read from the client', (group) => {
+  let warnings: string[] = []
+  let original: typeof console.warn
+  group.each.setup(() => {
+    warnings = []
+    original = console.warn
+    console.warn = (message: string) => warnings.push(message)
+    return () => {
+      console.warn = original
+      getNotificationsClient()?.destroy()
+    }
+  })
+
+  test('reading client.inbox warns once that 0.10 leaves the part out', ({ assert }) => {
+    const client = initNotifications(fakeBindings(), { parts: allParts() })
+    assert.isDefined(client.inbox)
+    assert.isDefined(client.inbox)
+    assert.deepEqual(warnings, [
+      `[adonis-inertia-notifications] client.inbox: from 0.10, allParts() leaves the "inbox" part out, and the components start it when they need it. To keep reading client.inbox here, add inbox() from 'adonis-inertia-notifications/client/inbox' to parts.`,
+    ])
+  })
+
+  test('client.preferences warns the same way', ({ assert }) => {
+    const client = initNotifications(fakeBindings(), { parts: allParts() })
+    assert.isDefined(client.preferences)
+    assert.lengthOf(warnings, 1)
+    assert.include(warnings[0], 'add preferences() from')
+  })
+
+  test('no warning once a component reads the part', ({ assert }) => {
+    const client = initNotifications(fakeBindings(), { parts: allParts() })
+    usePart('inbox', null, 'NotificationList', inertInbox)
+    assert.isDefined(client.inbox)
+    assert.deepEqual(warnings, [])
+  })
+
+  test('no warning when the app lists the part itself, before or after allParts()', ({
+    assert,
+  }) => {
+    for (const parts of [
+      [...allParts(), inbox()],
+      [inbox(), ...allParts()],
+    ]) {
+      const client = initNotifications(fakeBindings(), { parts })
+      assert.isDefined(client.inbox)
+      client.destroy()
+    }
+    assert.deepEqual(warnings, [])
+  })
+
+  test('a repeated init with the same allParts() matches', ({ assert }) => {
+    const first = initNotifications(fakeBindings(), { parts: allParts() })
+    const second = initNotifications(fakeBindings(), { parts: allParts() })
+    assert.strictEqual(second, first)
+    assert.deepEqual(warnings, [])
   })
 })

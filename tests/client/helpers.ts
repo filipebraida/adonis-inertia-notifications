@@ -6,6 +6,8 @@ import type {
 } from '../../src/client/core/inertia.ts'
 import { initNotifications, type NotificationsClient } from '../../src/client/core/init.ts'
 import { allParts, type AllPartsOptions } from '../../src/client/parts/all.ts'
+import { inbox } from '../../src/client/parts/inbox.ts'
+import { preferences } from '../../src/client/parts/preferences.ts'
 
 /** The options of `initAll`: every part's, and the flash key. */
 export type AllOptions = AllPartsOptions & { flashKey?: string }
@@ -19,7 +21,11 @@ export type FullClient = NotificationsClient &
 /** The whole client on `bindings`, every part (`allParts`). */
 export function initAll(bindings: InertiaBindings, opts: AllOptions = {}): FullClient {
   const { flashKey, ...options } = opts
-  return initNotifications(bindings, { flashKey, parts: allParts(options) }) as FullClient
+  // Listed again: the tests read the lists and the preferences from the client.
+  return initNotifications(bindings, {
+    flashKey,
+    parts: [...allParts(options), inbox(), preferences()],
+  }) as FullClient
 }
 
 export interface RecordedRequest {

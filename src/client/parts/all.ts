@@ -1,7 +1,7 @@
 import type { ArrivalToastsOption } from '../core/arrival_toasts.js'
 import type { AlertsOptions } from '../core/browser_alerts.js'
 import type { ErrorToastsOption } from '../core/error_toasts.js'
-import type { NotificationsPart } from '../core/parts.js'
+import { keptForNow, type NotificationsPart } from '../core/parts.js'
 import type { RealtimeAdapter } from '../core/realtime.js'
 import type { ToastSettings } from '../core/toast_store.js'
 import { alerts } from './alerts.js'
@@ -44,15 +44,20 @@ export interface AllPartsOptions {
  * Every part, as the whole client was before parts: toasts, counts, item,
  * the lists, arrival toasts, preferences, push, realtime, cross-tab,
  * announcements and browser alerts.
+ *
+ * From 0.10 it leaves out the lists (`inbox()`) and the preferences
+ * (`preferences()`), which the components start when they need them. Code
+ * that reads `client.inbox` or `client.preferences` outside them lists the
+ * part itself; until then reading them warns once.
  */
 export function allParts(options: AllPartsOptions = {}): NotificationsPart[] {
   return [
     toasts({ ...options.toasts, errorToasts: options.errorToasts }),
     counts({ sharedProp: options.sharedProp, requestTimeout: options.requestTimeout }),
     item(),
-    inbox(),
+    keptForNow(inbox()),
     arrivalToasts({ mode: options.arrivalToasts }),
-    preferences(),
+    keptForNow(preferences()),
     push(),
     realtime(options.realtime ?? null, { poll: options.poll, fallbackPoll: options.fallbackPoll }),
     ...(options.crossTab === false ? [] : [crossTab()]),

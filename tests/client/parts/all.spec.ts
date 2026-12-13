@@ -2,6 +2,7 @@ import { test } from '@japa/runner'
 
 import { getNotificationsClient } from '../../../src/client/core/init.ts'
 import { allParts } from '../../../src/client/parts/all.ts'
+import { askedFor } from '../../../src/client/core/parts.ts'
 import { FakeBroadcastChannel } from '../fake_broadcast_channel.ts'
 import { fakeAdapter } from '../fake_adapter.ts'
 import { boot } from './boot.ts'
@@ -71,6 +72,9 @@ test.group('allParts', (group) => {
     FakeBroadcastChannel.reset()
     try {
       const { client } = boot(allParts({}))
+      // Read here as a component would: the app reading them warns (see parts.spec).
+      askedFor(client, 'inbox')
+      askedFor(client, 'preferences')
       for (const key of ['toast', 'counts', 'item', 'inbox', 'preferences', 'push'] as const) {
         assert.isDefined(client[key], key)
       }
