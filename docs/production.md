@@ -36,16 +36,20 @@ another node.
 ### Restarts and outages
 
 `@adonisjs/transmit-client` stops reconnecting after 5 failed attempts (about
-15 seconds), and an Inertia tab never reloads. So create the client with
-`maxReconnectAttempts: Number.POSITIVE_INFINITY`, and it keeps retrying (see
-[Realtime](./realtime.md)).
+15 seconds), and an Inertia tab never reloads. A proxy that answers the
+event stream with an HTTP error (a 502 or 503 while the app restarts) makes
+the browser close it for good, and Transmit does not open another.
 
-That covers a network outage, which the browser retries. A proxy that
-answers the event stream with an HTTP error (a 502 or 503 while the app
-restarts) makes the browser close it for good, and Transmit does not open
-another. `eventSourceFactory: reconnectingEventSource()` opens it again,
-after 1 s, 2 s, 5 s, 10 s, then every 30 s, each wait shortened at random so
-the tabs do not all come back at once.
+`transmitRealtime()` handles both: it keeps retrying, and opens the stream
+again after an HTTP error, after 1 s, 2 s, 5 s, 10 s, then every 30 s, each
+wait shortened at random so the tabs do not all come back at once. A
+Transmit client of your own needs `maxReconnectAttempts:
+Number.POSITIVE_INFINITY` and `eventSourceFactory: reconnectingEventSource()`
+for the same (see [Your own Transmit client](./realtime.md#your-own-transmit-client)).
+
+If your app puts a login on the event stream itself, a signed-out tab tries
+to open it again every 30 s. Call `close()` on your Transmit client at
+logout to stop it.
 
 After it reconnects, and once its channels are subscribed again, the inbox
 refreshes its counts and its loaded list, so whatever was sent meanwhile
@@ -105,7 +109,7 @@ peers left out and the Transmit client counted in:
 | App | React | Vue |
 | --- | --- | --- |
 | Toasts only | 20.2 KB | 21.1 KB |
-| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 37.0 KB | 37.9 KB |
+| Toasts, a `useCounts` bell, realtime with Transmit, arrival toasts and cross-tab | 37.1 KB | 38.0 KB |
 
 The peers include `tailwind-merge`: an app that does not ship it already
 adds it on top. How these are measured, and how to measure them yourself,

@@ -435,7 +435,7 @@ The options:
 
 | Option | Part | Default | Description |
 | --- | --- | --- | --- |
-| adapter | `realtime` | | A realtime adapter (`transmitAdapter(...)`, from the `realtime` entry). `null` or `false` turns realtime off. See [Realtime](./realtime.md). |
+| adapter | `realtime` | | A realtime adapter: `transmitRealtime()`, from the `transmit` entry, or `transmitAdapter(...)`, from the `realtime` entry. `null` or `false` turns realtime off. See [Realtime](./realtime.md). |
 | `poll` | `realtime` | off | Counts refresh interval in ms. Also usable next to an adapter, as a fallback. `0`, `false`, `null` or unset is off. |
 | `fallbackPoll` | `realtime` | `30000` | Counts refresh interval in ms while the adapter is disconnected. `0`, `false` or `null` turn it off. Unused when `poll` is on. |
 | `limit`, ... | `toasts` | see [Durations, duplicates and the queue](./custom-ui.md#durations-duplicates-and-the-queue) | Toast durations, limit (default 5) and queue (`ToastSettings`). In `allParts()`, the `toasts` object. |

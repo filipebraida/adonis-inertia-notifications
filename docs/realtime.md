@@ -65,34 +65,22 @@ the AdonisJS starter kits), that middleware is enough.
 ### In the browser
 
 Give the `realtime` part a Transmit adapter, in the browser entry, before
-`createInertiaApp`. With `allParts()`, pass it as the `realtime` option. With
-parts of your own, it is `realtime(transmitAdapter(transmit))`, from
-`adonis-inertia-notifications/client/realtime`, after `counts()`.
+`createInertiaApp`. `transmitRealtime()`, from
+`adonis-inertia-notifications/client/transmit`, creates the Transmit client
+for you. With `allParts()`, pass it as the `realtime` option. With parts of
+your own, it is `realtime(transmitRealtime())`, after `counts()`.
 
 **React**
 
 ```tsx
 // inertia/app.tsx
 import { createInertiaApp } from '@inertiajs/react'
-import { Transmit } from '@adonisjs/transmit-client'
-import {
-  allParts,
-  initNotifications,
-  reconnectingEventSource,
-  transmitAdapter,
-} from 'adonis-inertia-notifications/react'
+import { allParts, initNotifications } from 'adonis-inertia-notifications/react'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 initNotifications({
   parts: allParts({
-    realtime: transmitAdapter(
-      new Transmit({
-        baseUrl: window.location.origin,
-        // keep retrying through a network outage (the default gives up after ~15 s)
-        maxReconnectAttempts: Number.POSITIVE_INFINITY,
-        // A 502 from a proxy during a deploy closes the stream for good: open it again.
-        eventSourceFactory: reconnectingEventSource(),
-      })
-    ),
+    realtime: transmitRealtime(),
   }),
 })
 
@@ -104,47 +92,70 @@ createInertiaApp({/* ... */})
 ```ts
 // inertia/app.ts
 import { createInertiaApp } from '@inertiajs/vue3'
-import { Transmit } from '@adonisjs/transmit-client'
-import {
-  allParts,
-  initNotifications,
-  reconnectingEventSource,
-  transmitAdapter,
-} from 'adonis-inertia-notifications/vue'
+import { allParts, initNotifications } from 'adonis-inertia-notifications/vue'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 initNotifications({
   parts: allParts({
-    realtime: transmitAdapter(
-      new Transmit({
-        baseUrl: window.location.origin,
-        maxReconnectAttempts: Number.POSITIVE_INFINITY,
-        // A 502 from a proxy during a deploy closes the stream for good: open it again.
-        eventSourceFactory: reconnectingEventSource(),
-      })
-    ),
+    realtime: transmitRealtime(),
   }),
 })
 
 createInertiaApp({/* ... */})
 ```
 
-The two Transmit options keep realtime through an outage and a deploy.
-`maxReconnectAttempts` keeps the client retrying after a network error;
-without it, Transmit gives up after about 15 s. `reconnectingEventSource()`
-opens the stream again after an HTTP error, such as a proxy's 502 while the
-app restarts, which the browser never retries. Without them, the counts
-fall back to polling, but arrivals stop until a reload.
+`transmitRealtime()` creates the client in the browser, on the first
+subscription, at the page's origin, with the options that keep realtime
+through an outage and a deploy:
+
+- `maxReconnectAttempts: Number.POSITIVE_INFINITY`: Transmit's default gives
+  up after about 15 s of network outage.
+- `eventSourceFactory: reconnectingEventSource()`: after an HTTP error, such
+  as a proxy's 502 while the app restarts, the browser closes the stream for
+  good. This opens it again (see
+  [Restarts and outages](./production.md#restarts-and-outages)).
+
+Without them, the counts fall back to polling, but arrivals stop until a
+reload. Pass Transmit's options to change these or add others:
+`transmitRealtime({ onSubscribeFailed })`. It has an entry of its own
+because it imports `@adonisjs/transmit-client`: the other entries work
+without it installed.
+
+### Your own Transmit client
+
+An app that already creates a Transmit client, for its own channels, hands
+it to `transmitAdapter` from `adonis-inertia-notifications/client/realtime`
+(also in `/react`, `/vue` and `/client`). Give it the same two options:
+
+```ts
+import { Transmit } from '@adonisjs/transmit-client'
+import {
+  allParts,
+  initNotifications,
+  reconnectingEventSource,
+  transmitAdapter,
+} from 'adonis-inertia-notifications/react'
+
+export const transmit = new Transmit({
+  baseUrl: window.location.origin,
+  maxReconnectAttempts: Number.POSITIVE_INFINITY,
+  eventSourceFactory: reconnectingEventSource(),
+})
+
+initNotifications({ parts: allParts({ realtime: transmitAdapter(transmit) }) })
+```
 
 The same with the parts listed one by one:
 
 ```tsx
 import { counts } from 'adonis-inertia-notifications/client/counts'
-import { realtime, transmitAdapter } from 'adonis-inertia-notifications/client/realtime'
+import { realtime } from 'adonis-inertia-notifications/client/realtime'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 initNotifications({
   parts: [
     counts(),
-    realtime(transmitAdapter(transmit), { fallbackPoll: 30_000 }),
+    realtime(transmitRealtime(), { fallbackPoll: 30_000 }),
     // toasts(), item(), arrivalToasts(), crossTab()... as the screen needs
   ],
 })
@@ -170,8 +181,10 @@ the next read.
 
 ### Load the Transmit client lazily
 
-Pass a promise or a factory to `transmitAdapter` instead of an instance.
-The factory runs once, on the first subscription. Until it resolves,
+`transmitRealtime()` already creates the client on the first subscription.
+To load your own client's code later, pass a promise or a factory to
+`transmitAdapter` instead of an instance. The factory runs once, on the
+first subscription. Until it resolves,
 nothing subscribes and the client id is `null`.
 
 ```tsx
@@ -209,7 +222,7 @@ check refuses, a 5xx when the server fails). The adapter logs it once to the
 console and counts realtime as down, so the counts are polled
 (`fallbackPoll`). It tries again after 5 s, 30 s, then every minute, and on
 each reconnection. For your own handling, pass `onSubscribeFailed` to
-`new Transmit({ ... })`.
+`transmitRealtime({ ... })` or `new Transmit({ ... })`.
 
 After a reconnection, Transmit sends the subscriptions again but says
 nothing when that fails. So the adapter deletes and creates each one again

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- `transmitRealtime()`, from `adonis-inertia-notifications/client/transmit`,
+  is the realtime adapter with a Transmit client of its own, created in the
+  browser with the options that keep realtime through an outage and a
+  deploy. A setup is now `allParts({ realtime: transmitRealtime() })`, with
+  no `new Transmit(...)`. Transmit's options go over its defaults.
+  `transmitAdapter(transmit)` stays, for an app with a client of its own.
+- [Restarts and outages](docs/production.md#restarts-and-outages) says what
+  to do when the event stream itself needs a login.
+
 ## 0.7.1
 
 - `reconnectingEventSource()` (`./client/realtime`, `./client`, `./react`,

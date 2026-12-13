@@ -1,4 +1,3 @@
-import { Transmit } from '@adonisjs/transmit-client'
 import { createApp, h } from 'vue'
 import {
   NotificationsProvider,
@@ -10,22 +9,12 @@ import {
   item,
   realtime,
   toasts,
-  reconnectingEventSource,
-  transmitAdapter,
   useCounts,
 } from 'adonis-inertia-notifications/vue'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 initNotifications({
-  parts: [
-    toasts(),
-    counts(),
-    item(),
-    realtime(
-      transmitAdapter(new Transmit({ baseUrl: '', eventSourceFactory: reconnectingEventSource() }))
-    ),
-    arrivalToasts(),
-    crossTab(),
-  ],
+  parts: [toasts(), counts(), item(), realtime(transmitRealtime()), arrivalToasts(), crossTab()],
 })
 
 const Bell = {

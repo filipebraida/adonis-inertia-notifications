@@ -24,15 +24,7 @@ system notification when something arrives.
 ```ts
 initNotifications({
   parts: allParts({
-    realtime: transmitAdapter(
-      new Transmit({
-        baseUrl: window.location.origin,
-        // The default gives up after ~15 s: keep retrying through an outage.
-        maxReconnectAttempts: Number.POSITIVE_INFINITY,
-        // A 502 from a proxy during a deploy closes the stream for good: open it again.
-        eventSourceFactory: reconnectingEventSource(),
-      })
-    ),
+    realtime: transmitRealtime(),
     alerts: {
       titleCount: true, // "(3) Dashboard"
       appBadge: true, // the count on the installed app's icon

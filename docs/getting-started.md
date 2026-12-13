@@ -278,27 +278,17 @@ visits, or refresh on a timer with `poll` (see
 // inertia/app.tsx (browser entry)
 import { createInertiaApp } from '@inertiajs/react'
 import { hydrateRoot } from 'react-dom/client'
-import { Transmit } from '@adonisjs/transmit-client'
 import {
   allParts,
   initNotifications,
   NotificationsProvider,
-  reconnectingEventSource,
   Toaster,
-  transmitAdapter,
 } from 'adonis-inertia-notifications/react'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 initNotifications({
   parts: allParts({
-    realtime: transmitAdapter(
-      new Transmit({
-        baseUrl: window.location.origin,
-        // keep retrying through a network outage (the default gives up after ~15 s)
-        maxReconnectAttempts: Number.POSITIVE_INFINITY,
-        // A 502 from a proxy during a deploy closes the stream for good: open it again.
-        eventSourceFactory: reconnectingEventSource(),
-      })
-    ),
+    realtime: transmitRealtime(),
   }),
 })
 
@@ -361,28 +351,18 @@ provider, because its `<Link route>` and `<Form route>` need it. See
 import { createSSRApp, h, type DefineComponent } from 'vue'
 import { createInertiaApp } from '@inertiajs/vue3'
 import { resolvePageComponent } from '@adonisjs/inertia/helpers'
-import { Transmit } from '@adonisjs/transmit-client'
 import {
   allParts,
   initNotifications,
   NotificationsProvider,
-  reconnectingEventSource,
   Toaster,
-  transmitAdapter,
 } from 'adonis-inertia-notifications/vue'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 // Before createInertiaApp, in the browser entry only.
 initNotifications({
   parts: allParts({
-    realtime: transmitAdapter(
-      new Transmit({
-        baseUrl: window.location.origin,
-        // The default gives up after ~15 s: keep retrying through an outage.
-        maxReconnectAttempts: Number.POSITIVE_INFINITY,
-        // A 502 from a proxy during a deploy closes the stream for good: open it again.
-        eventSourceFactory: reconnectingEventSource(),
-      })
-    ),
+    realtime: transmitRealtime(),
   }),
 })
 
@@ -480,38 +460,17 @@ for each arrival, but not the list until the user opens it:
 
 ```ts
 // inertia/app.tsx (browser entry): the toasts and a bell, no list
-import { Transmit } from '@adonisjs/transmit-client'
 import { arrivalToasts } from 'adonis-inertia-notifications/client/arrival-toasts'
 import { counts } from 'adonis-inertia-notifications/client/counts'
 import { crossTab } from 'adonis-inertia-notifications/client/cross-tab'
 import { item } from 'adonis-inertia-notifications/client/item'
-import {
-  realtime,
-  reconnectingEventSource,
-  transmitAdapter,
-} from 'adonis-inertia-notifications/client/realtime'
+import { realtime } from 'adonis-inertia-notifications/client/realtime'
 import { toasts } from 'adonis-inertia-notifications/client/toasts'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 import { initNotifications } from 'adonis-inertia-notifications/react/toaster'
 
 initNotifications({
-  parts: [
-    toasts(),
-    counts(),
-    item(),
-    realtime(
-      transmitAdapter(
-        new Transmit({
-          baseUrl: window.location.origin,
-          // The default gives up after ~15 s: keep retrying through an outage.
-          maxReconnectAttempts: Number.POSITIVE_INFINITY,
-          // A 502 from a proxy during a deploy closes the stream for good: open it again.
-          eventSourceFactory: reconnectingEventSource(),
-        })
-      )
-    ),
-    arrivalToasts(),
-    crossTab(),
-  ],
+  parts: [toasts(), counts(), item(), realtime(transmitRealtime()), arrivalToasts(), crossTab()],
 })
 ```
 

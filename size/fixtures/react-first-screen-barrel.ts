@@ -1,4 +1,3 @@
-import { Transmit } from '@adonisjs/transmit-client'
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -11,22 +10,12 @@ import {
   item,
   realtime,
   toasts,
-  reconnectingEventSource,
-  transmitAdapter,
   useCounts,
 } from 'adonis-inertia-notifications/react'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 initNotifications({
-  parts: [
-    toasts(),
-    counts(),
-    item(),
-    realtime(
-      transmitAdapter(new Transmit({ baseUrl: '', eventSourceFactory: reconnectingEventSource() }))
-    ),
-    arrivalToasts(),
-    crossTab(),
-  ],
+  parts: [toasts(), counts(), item(), realtime(transmitRealtime()), arrivalToasts(), crossTab()],
 })
 
 function Bell() {

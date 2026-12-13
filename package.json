@@ -71,6 +71,10 @@
       "types": "./build/src/client/entries/realtime.d.ts",
       "default": "./build/src/client/entries/realtime.js"
     },
+    "./client/transmit": {
+      "types": "./build/src/client/entries/transmit.d.ts",
+      "default": "./build/src/client/entries/transmit.js"
+    },
     "./client/arrival-toasts": {
       "types": "./build/src/client/entries/arrival_toasts.d.ts",
       "default": "./build/src/client/entries/arrival_toasts.js"

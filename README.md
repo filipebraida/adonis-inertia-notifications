@@ -57,7 +57,7 @@ The browser client is made of parts, started once in the browser entry.
 `toasts()` (see [Pick the parts](docs/getting-started.md#pick-the-parts)):
 
 ```ts
-initNotifications({ parts: allParts({ realtime: transmitAdapter(transmit) }) })
+initNotifications({ parts: allParts({ realtime: transmitRealtime() }) })
 ```
 
 And the bell goes in your layout.

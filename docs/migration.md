@@ -47,23 +47,12 @@ After, in 0.6:
 
 ```ts
 import { allParts } from 'adonis-inertia-notifications/client/all'
-import {
-  initNotifications,
-  reconnectingEventSource,
-  transmitAdapter,
-} from 'adonis-inertia-notifications/react'
+import { initNotifications } from 'adonis-inertia-notifications/react'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 initNotifications({
   parts: allParts({
-    realtime: transmitAdapter(
-      new Transmit({
-        baseUrl: window.location.origin,
-        // The default gives up after ~15 s: keep retrying through an outage.
-        maxReconnectAttempts: Number.POSITIVE_INFINITY,
-        // A 502 from a proxy during a deploy closes the stream for good: open it again.
-        eventSourceFactory: reconnectingEventSource(),
-      })
-    ),
+    realtime: transmitRealtime(),
     arrivalToasts: 'all',
     toasts: { limit: 3 },
   }),
@@ -207,7 +196,7 @@ Measured gzipped, with the peer dependencies left out (`react`,
 | App | Limit | React | Vue |
 | --- | --- | --- | --- |
 | Toasts only | 25 KB | 20.2 KB | 21.1 KB |
-| First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 37.0 KB | 37.9 KB |
+| First screen: toasts, counts, item, realtime with Transmit, arrival toasts, cross-tab, the provider, `<Toaster>` and a `useCounts` bell | 40 KB | 37.1 KB | 38.0 KB |
 
 `tailwind-merge` is left out because Tailwind apps, shadcn ones among them,
 usually ship it already. An app that does not adds it on top.

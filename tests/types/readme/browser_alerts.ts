@@ -4,26 +4,13 @@
  * tagged `<!-- mirror: tests/types/readme/<this file> -->` by
  * tests/readme_mirrors.spec.ts. Never executed.
  */
-import { Transmit } from '@adonisjs/transmit-client'
-import {
-  allParts,
-  initNotifications,
-  reconnectingEventSource,
-  transmitAdapter,
-} from 'adonis-inertia-notifications/react'
+import { allParts, initNotifications } from 'adonis-inertia-notifications/react'
+import { transmitRealtime } from 'adonis-inertia-notifications/client/transmit'
 
 // #region readme
 initNotifications({
   parts: allParts({
-    realtime: transmitAdapter(
-      new Transmit({
-        baseUrl: window.location.origin,
-        // The default gives up after ~15 s: keep retrying through an outage.
-        maxReconnectAttempts: Number.POSITIVE_INFINITY,
-        // A 502 from a proxy during a deploy closes the stream for good: open it again.
-        eventSourceFactory: reconnectingEventSource(),
-      })
-    ),
+    realtime: transmitRealtime(),
     alerts: {
       titleCount: true, // "(3) Dashboard"
       appBadge: true, // the count on the installed app's icon

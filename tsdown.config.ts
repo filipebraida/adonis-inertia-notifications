@@ -32,6 +32,7 @@ export default defineConfig({
     './src/client/entries/counts.ts',
     './src/client/entries/item.ts',
     './src/client/entries/realtime.ts',
+    './src/client/entries/transmit.ts',
     './src/client/entries/arrival_toasts.ts',
     './src/client/entries/cross_tab.ts',
     './src/client/entries/announcements.ts',
