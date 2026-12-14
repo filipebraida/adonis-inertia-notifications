@@ -6,7 +6,6 @@ import type { InboxItemsApi } from './inbox_items.js'
 import type { InboxApi } from './inbox_store.js'
 import type { InertiaBindings } from './inertia.js'
 import {
-  askedFor,
   entryOf,
   type NotificationsClient,
   type NotificationsPart,
@@ -80,7 +79,6 @@ export function usePart<K extends ClientPartName>(
   start?: () => NotificationsPart
 ): ClientParts[K] {
   const client = getNotificationsClient()
-  if (client) askedFor(client, name)
   const own = (client && start ? started(client, name, start) : client?.[FIELDS[name]]) as
     ClientParts[K] | undefined
   if (own) return own
@@ -119,7 +117,6 @@ export function useOptionalPart<K extends ClientPartName>(
   absent: () => ClientParts[K]
 ): ClientParts[K] {
   const client = getNotificationsClient()
-  if (client) askedFor(client, name)
   const own = client?.[FIELDS[name]] as ClientParts[K] | undefined
   if (own) return own
   if (held) return held

@@ -1,7 +1,7 @@
 import type { ArrivalToastsOption } from '../core/arrival_toasts.js'
 import type { AlertsOptions } from '../core/browser_alerts.js'
 import type { ErrorToastsOption } from '../core/error_toasts.js'
-import { keptForNow, type NotificationsPart } from '../core/parts.js'
+import type { NotificationsPart } from '../core/parts.js'
 import type { RealtimeAdapter } from '../core/realtime.js'
 import type { ToastSettings } from '../core/toast_store.js'
 import { alerts } from './alerts.js'
@@ -9,9 +9,7 @@ import { announcements } from './announcements.js'
 import { arrivalToasts } from './arrival_toasts.js'
 import { counts } from './counts.js'
 import { crossTab } from './cross_tab.js'
-import { inbox } from './inbox.js'
 import { item } from './item.js'
-import { preferences } from './preferences.js'
 import { push } from './push.js'
 import { realtime } from './realtime.js'
 import { toasts } from './toasts.js'
@@ -41,23 +39,18 @@ export interface AllPartsOptions {
 }
 
 /**
- * Every part, as the whole client was before parts: toasts, counts, item,
- * the lists, arrival toasts, preferences, push, realtime, cross-tab,
- * announcements and browser alerts.
- *
- * From 0.10 it leaves out the lists (`inbox()`) and the preferences
- * (`preferences()`), which the components start when they need them. Code
- * that reads `client.inbox` or `client.preferences` outside them lists the
- * part itself; until then reading them warns once.
+ * Every part a page runs: toasts, counts, item, arrival toasts, push,
+ * realtime, cross-tab, announcements and browser alerts. The lists
+ * (`inbox()`) and the preferences (`preferences()`) are left out: the
+ * components start them when they need them. Code that reads `client.inbox`
+ * or `client.preferences` outside them lists the part itself.
  */
 export function allParts(options: AllPartsOptions = {}): NotificationsPart[] {
   return [
     toasts({ ...options.toasts, errorToasts: options.errorToasts }),
     counts({ sharedProp: options.sharedProp, requestTimeout: options.requestTimeout }),
     item(),
-    keptForNow(inbox()),
     arrivalToasts({ mode: options.arrivalToasts }),
-    keptForNow(preferences()),
     push(),
     realtime(options.realtime ?? null, { poll: options.poll, fallbackPoll: options.fallbackPoll }),
     ...(options.crossTab === false ? [] : [crossTab()]),

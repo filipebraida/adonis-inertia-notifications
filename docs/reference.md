@@ -429,7 +429,7 @@ throws at init, naming the part to add and its entry.
 | `preferences()` | `preferences` | `counts` | none; the components that read it start it when missing |
 | `push()` | `push` | `counts`, `item` | none |
 | `alerts(options?)` | `alerts` | `counts`, `item` | see [Browser alerts](./web-push.md#browser-alerts) |
-| `allParts(options?)` | `all` | nothing | every option below, in one object |
+| `allParts(options?)` | `all` | nothing | every option below, in one object; starts every part but `inbox()` and `preferences()` |
 
 The options:
 

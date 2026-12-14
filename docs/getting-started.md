@@ -245,8 +245,8 @@ Three things go in your Inertia entries:
 
 1. `initNotifications({ parts })`, in the **browser entry only**, called
    once and **before `createInertiaApp`**. `parts` lists what the client
-   runs: the toasts, the counts, the lists, realtime... `allParts()` is all
-   of them. Inertia 3 has no getter for the current page. The first page's
+   runs: the toasts, the counts, realtime... `allParts()` is all of them
+   but the lists and the preferences, which their components start. Inertia 3 has no getter for the current page. The first page's
    props (the inbox counts, the first toasts) only reach listeners that are
    already attached when Inertia boots. Later calls return the same client
    and ignore their options.

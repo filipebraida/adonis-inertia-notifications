@@ -19,6 +19,22 @@ first:
 1.0 comes once the API has gone a few minors without a breaking change.
 From then on, a break waits for a major (2.0).
 
+## 0.9 → 0.10
+
+`allParts()` leaves out `inbox()` and `preferences()`. The components that
+read them start them when they need them, so a first screen built on
+`allParts()` gets lighter. An app that reads `client.inbox` or
+`client.preferences` outside those components, such as
+`getNotificationsClient()!.inbox!.onArrival(...)` at startup, adds the part
+next to the others:
+
+```ts
+import { allParts } from 'adonis-inertia-notifications/client/all'
+import { inbox } from 'adonis-inertia-notifications/client/inbox'
+
+initNotifications({ parts: [...allParts({ realtime: transmitRealtime() }), inbox()] })
+```
+
 ## 0.8 → 0.9
 
 Nothing breaks.
@@ -31,19 +47,8 @@ Nothing breaks.
   `<NotificationList>`, `useNotifications`, the center's panel,
   `<NotificationPreferences>` and `usePreferences`.
 
-One deprecation: from 0.10, `allParts()` leaves out `inbox()` and
-`preferences()`, which the components start themselves, so a first screen
-built on `allParts()` gets lighter too. An app that reads `client.inbox` or
-`client.preferences` outside those components, such as
-`getNotificationsClient()!.inbox!.onArrival(...)` at startup, sees a warning
-in the console in 0.9. Add the part next to the others to keep it:
-
-```ts
-import { allParts } from 'adonis-inertia-notifications/client/all'
-import { inbox } from 'adonis-inertia-notifications/client/inbox'
-
-initNotifications({ parts: [...allParts({ realtime: transmitRealtime() }), inbox()] })
-```
+0.9 also warned that 0.10 would leave `inbox()` and `preferences()` out of
+`allParts()`; see below.
 
 ## 0.5 → 0.6
 

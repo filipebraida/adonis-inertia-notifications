@@ -100,8 +100,9 @@ The ready-made components need `tailwind-merge`, a peer dependency: a build
 without it fails to resolve the import.
 
 The browser downloads the parts `initNotifications({ parts })` lists, and
-the components the app renders. `allParts()` brings every part, including
-the lists, preferences, push and browser alerts. A screen that needs only
+the components the app renders. `allParts()` brings every part a page runs,
+push and browser alerts included; the lists and the preferences come with
+their components. A screen that needs only
 toasts, or toasts and a bell, can list fewer (see
 [Pick the parts](./getting-started.md#pick-the-parts)). What the first
 screen downloads, gzipped, with the peers left out; the Transmit client and

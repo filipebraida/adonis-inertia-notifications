@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **Breaking:** `allParts()` leaves out `inbox()` and `preferences()`, which
+  the components start when they need them, so a first screen built on
+  `allParts()` no longer carries the lists. Code that reads `client.inbox` or
+  `client.preferences` outside the components adds the part next to
+  `allParts()`. See [0.9 → 0.10](docs/migration.md#09--010).
+
 ## 0.9.0
 
 - The components and hooks of the lists and of the preferences start their
@@ -18,11 +26,8 @@
 - `npm run size` reports what the first screen downloads; the chunks fetched
   on demand show apart.
 - **Deprecated:** from 0.10, `allParts()` leaves out `inbox()` and
-  `preferences()`, which the components start themselves. Reading
-  `client.inbox` or `client.preferences` outside the components, with
-  `allParts()` alone, warns once. To keep it, add `inbox()` or
-  `preferences()` to `parts` next to `allParts()`. See
-  [0.8 → 0.9](docs/migration.md#08--09).
+  `preferences()`. Reading `client.inbox` or `client.preferences` outside the
+  components, with `allParts()` alone, warns once.
 
 ## 0.8.1
 

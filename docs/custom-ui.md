@@ -1506,8 +1506,7 @@ banner already says the same thing.
 The client returned by `getNotificationsClient()` holds the stores, each
 with its part (`client.inbox` with `inbox()`, and so on). Code that reads
 `client.inbox` or `client.preferences` outside the components lists the
-part itself: from 0.10, `allParts()` leaves both out
-([0.8 → 0.9](./migration.md#08--09)).
+part itself: `allParts()` leaves both out.
 
 | Member            | Description                                                                                         |
 | ----------------- | --------------------------------------------------------------------------------------------------- |
