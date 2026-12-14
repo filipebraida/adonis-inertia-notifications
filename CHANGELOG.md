@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.10.0
 
 - **Breaking:** `allParts()` leaves out `inbox()` and `preferences()`, which
   the components start when they need them, so a first screen built on
