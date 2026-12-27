@@ -52,7 +52,7 @@ export default defineConfig({
     './src/client/vue/entries/preferences.ts',
   ],
   outDir: './build',
-  external: ['./stubs/main.js', '../stubs/main.js'],
+  deps: { neverBundle: ['./stubs/main.js', '../stubs/main.js'] },
   clean: true,
   format: 'esm',
   minify: 'dce-only',

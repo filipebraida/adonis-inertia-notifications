@@ -22,5 +22,8 @@
   },
   "devDependencies": {
     "playwright": "^1.50.0"
+  },
+  "overrides": {
+    "vite": "^6.4.6"
   }
 }
