@@ -1,5 +1,6 @@
 ---
-title: Show toasts with useToasts and toast
+title: useToasts and toast
+description: Show toasts from the browser and render them with your own markup, with durations, duplicates and the queue.
 ---
 
 # Show toasts with `useToasts` and `toast`
@@ -87,7 +88,7 @@ A `VisibleToast` has the `ToastData` fields (`id`, `type`, `title`,
 
 ## Show a toast from the browser
 
-Toasts arrive from the server's `ctx.toast` (see [Sending](../sending/messages.md)):
+Toasts arrive from the server's `ctx.toast` (see [Show a toast from the server](../sending/toasts.md)):
 the page's flash after a redirect or a navigation, or the
 `X-Notifications-Toasts` header on the answers to programmatic requests.
 They also come from the client, with `toast` (from `./react` or `./vue`):

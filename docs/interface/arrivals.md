@@ -1,8 +1,13 @@
 ---
 title: Arrivals and live lists
+description: Mark items seen, react to arrivals and keep a list of your own correct with and without realtime.
 ---
 
 # Arrivals and live lists
+
+What a list or a bell of your own does as notifications arrive: mark what
+the user saw, react to an arrival, and stay correct when a realtime message
+is lost. Read [`useNotifications`](./use-notifications.md) first.
 
 ## Mark items seen as the user scrolls
 

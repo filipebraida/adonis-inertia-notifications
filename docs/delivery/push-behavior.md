@@ -1,8 +1,13 @@
 ---
 title: Pushes on the device
+description: Which push replaces which, what a click opens, the service worker and browser support.
 ---
 
 # Pushes on the device
+
+What the user sees on the device: which push replaces which, what a click
+opens, what the service worker does, and which browsers support it. To turn
+push on, see [Web push](./web-push.md).
 
 ## The tag: what replaces what on a device
 

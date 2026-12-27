@@ -1,5 +1,6 @@
 ---
 title: Client options
+description: The parts and options of initNotifications(), with their entries and defaults.
 ---
 
 # Client options

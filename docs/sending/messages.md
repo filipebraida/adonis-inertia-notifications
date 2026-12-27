@@ -1,17 +1,18 @@
 ---
 title: Send inbox messages
+description: "Describe what a person sees in their inbox: title, body, link, actor and buttons, with limits and transactions."
 ---
 
 # Send inbox messages
 
-This page shows how to describe what a person sees in their inbox, how to add
-buttons to it, and how to show a toast from a controller. Read it after
+This page shows how to describe what a person sees in their inbox, and how to
+add buttons to it. Read it after
 [Getting started](../start/getting-started.md), once the bell is on screen.
 
 An inbox notification is a Facteur notification class with
 `deliverBy: { inbox: true }`. Its `asInboxMessage()` method returns an
-`InboxMessage`. A toast is a short message that is shown once and never
-stored: you queue it with `ctx.toast` during a request.
+`InboxMessage`. For a short message that is shown once and never stored, see
+[Show a toast from the server](./toasts.md).
 
 ## Send your first inbox message
 
@@ -149,7 +150,7 @@ you can chain them.
 | `.quiet()`                              | Stores the item and lets it arrive quietly: it is counted and listed, but shows no toast and does not call `onArrival`.                                                           |
 | `.push(on = true)`                      | Also sends it to the recipient's devices as a web push, once it is stored and committed. Not when it arrives quietly, nor when the user turned push off for its category. See [Web push](../delivery/web-push.md). |
 | `.mention(flag = true)`                 | The notification is about the recipient (a mention, a reply to them). It reaches them even in a thread they muted.                                                               |
-| `.unlessReadWithin(minutes, channels)`  | Sends the other channels only if the item is still unread after `minutes`. See [Digests and notification hours](../people/digests.md).                                         |
+| `.unlessReadWithin(minutes, channels)`  | Sends the other channels only if the item is still unread after `minutes`. See [Mail only if unread](../people/held-mail.md).                                         |
 | `.from(this)`                           | Takes the type (`options.identifier`, or the class name) and `options.category` from the notification class. It also reads Facteur's `options.critical`.                          |
 | `.type(id)`                             | Sets the type yourself, instead of `.from(this)`.                                                                                                                                 |
 | `.useTransaction(trx)`                  | Stores the item inside your transaction. The realtime "arrived" event and the web push wait for the commit.                                                                       |
@@ -157,10 +158,10 @@ you can chain them.
 `.from(this)` never overwrites a type or category that `.type()` or
 `.category()` already set. The explicit call always wins, in any order.
 
-`.key()`, `.once()`, `.collapse()`, `.quiet()` and `.mention()` are explained
-in [Item lifecycle](./repeats.md), with throttling, snoozing and muting.
-Texts, locales and icon names are explained in
-[Translations and icons](../interface/texts.md).
+`.key()`, `.once()`, `.collapse()`, `.quiet()` and `.mention()` are explained in
+[Replace, collapse and throttle](./repeats.md). Texts and locales are in
+[Texts and languages](../interface/texts.md), icon names in
+[Icons](../interface/icons.md#icon-names).
 
 ### Show who did it
 

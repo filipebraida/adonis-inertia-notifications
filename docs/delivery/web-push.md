@@ -1,5 +1,6 @@
 ---
 title: Web push
+description: "Send notifications to a user's devices with the site closed: setup, the device control and what is pushed."
 ---
 
 # Web push
@@ -112,7 +113,7 @@ the shared prop has no `push` key, and no service worker is registered.
    Adding a `preferences` block turns the whole preferences feature on:
    the preferences screen, its routes and the `inbox_preferences` table.
    To keep preferences off, leave the `preferences` block out. See
-   [Preferences and pause](../people/preferences.md).
+   [Preferences](../people/preferences.md).
 
 4. **Run the migration.** The package's migration creates the
    `inbox_push_subscriptions` table:

@@ -1,5 +1,6 @@
 ---
 title: Running it in production
+description: "What to check before you deploy: scheduled commands, realtime on several servers, time zones and bundle size."
 ---
 
 # Running it in production
@@ -69,7 +70,7 @@ While realtime is down, the counts are polled every 30 s
 A push is sent after the send resolves. A script, a command or a job that
 sends and then ends must await `inbox.push.settled()` first, or the push may
 be lost. Large sends have their own advice. Both are explained in
-[Web push](../delivery/web-push.md).
+[Running web push](../delivery/push-operations.md).
 
 Run `node ace inbox:push:check` in the deploy. It exits with code 1 when push
 is off or a part is missing.
@@ -83,7 +84,7 @@ Running several at once is safe.
 
 Run the migration of `inbox_digest_items` first.
 
-See [Digests and notification hours](../people/digests.md).
+See [Digests](../people/digests.md).
 
 ## Time zones
 

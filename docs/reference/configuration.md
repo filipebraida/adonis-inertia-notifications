@@ -1,5 +1,6 @@
 ---
 title: Configuration
+description: Every option of config/inbox.ts, with its default, and what fails at boot.
 ---
 
 # Configuration
@@ -73,12 +74,12 @@ again, and is refused at boot when preferences are on.
 | `notifiableType` | `string`          | `'users'`               | The value stored as the notifiable type. The routes, the shared prop and `page()` use it with `auth.user.id` unless you call `resolveNotifiableUsing()`. Change it if your recipients are not users.      |
 | `routePrefix`    | `string`          | `'/_notifications'`     | The prefix of the routes that `router.notifications()` registers. The shared prop's `url` falls back to it until the routes are registered.                                                               |
 | `sharedProp`     | `string`          | `'inbox'`               | The name of the Inertia shared prop. If you change it, name it for the types too: `shareInbox<'myInbox'>(ctx)`.                                                                                           |
-| `flashKey`       | `string`          | `'notifications'`       | The session flash key that carries toasts across redirects. If you change it, name it for the types too: `flashToasts<'alerts'>(ctx)`. See [Sending](../sending/messages.md).                                       |
+| `flashKey`       | `string`          | `'notifications'`       | The session flash key that carries toasts across redirects. If you change it, name it for the types too: `flashToasts<'alerts'>(ctx)`. See [Show a toast from the server](../sending/toasts.md).                                       |
 | `perPage`        | `number`          | `20`                    | Items per page. It cannot be greater than `maxPerPage` (boot error).                                                                                                                                       |
 | `maxPerPage`     | `number`          | `100`                   | The most items a client may ask for with `?per_page=`.                                                                                                                                                     |
 | `pruneAfterDays` | `number`          | `90`                    | `inbox:prune` and `prune()` delete read or archived items older than this. A positive number of at most 365 000. See [Prune old rows](./commands-and-errors.md#prune-old-rows).                                                                                       |
 | `realtime`       | `'auto' \| false` | `'auto'`                | `'auto'` plugs in the Transmit broadcaster when `@adonisjs/transmit` is installed and registered. `false` keeps the inbox offline even then. See [Realtime](../delivery/realtime.md).                               |
-| `translate`      | `boolean`         | `true`                  | Toast and inbox texts go through `ctx.i18n` when the app has it. `false` sends them as written and only fills the `{placeholders}`. See [Translations and icons](../interface/texts.md).            |
+| `translate`      | `boolean`         | `true`                  | Toast and inbox texts go through `ctx.i18n` when the app has it. `false` sends them as written and only fills the `{placeholders}`. See [Texts and languages](../interface/texts.md).            |
 | `selectable`     | `boolean`         | `true`                  | Lets users select items to change them together. `false` hides selection in the panel and turns `POST /batch` off (404).                                                                                  |
 | `findNotifiable` | `(search) => user` | none                    | Who `node ace inbox:send` sends to, from what was typed (an id, an email). Answers the user, or `null` when there is none. See [Try a notification out](../sending/messages.md#try-a-notification-out).            |
 
@@ -97,7 +98,7 @@ defaults to `true`. Read and seen are always allowed.
 | `actions.mute`     | No muting. The mute routes and `/mutes` answer 404. The stored mutes stay, but they are not applied and not shown.                     |
 
 The shared prop's `allowedActions` follows these keys. See
-[Item lifecycle](../sending/repeats.md) for snoozing and muting.
+[Pause, snooze and mute](../people/pause-snooze-mute.md) for snoozing and muting.
 
 ## Categories, chips and tabs
 
@@ -138,8 +139,8 @@ A category entry (`InboxCategoryConfig`):
 | `optIn`       | `boolean`  | `false`                    | Off until the user turns it on. A locked category is never opt-in. Ignored without a `preferences` block.                                                                       |
 | `digest`      | `boolean`  | `false`                    | With digests on, the user picks how often its mail arrives. Needs a category that is not locked and offers a digest channel. Ignored without `digests`.                          |
 
-See [Preferences and pause](../people/preferences.md) and
-[Digests and hours](../people/digests.md) for the last five fields.
+See [Preferences](../people/preferences.md) and
+[Digests](../people/digests.md) for the last five fields.
 
 A tab entry (`InboxTabConfig`):
 
@@ -185,7 +186,7 @@ How categories and tabs behave:
   so the browser can place arrivals and changes in a tab's list without
   knowing the tab's meta.
 
-### Details and limits of tab meta
+### Limits of tab meta
 
 - An array or an object stored under a meta key never matches a scalar, on
   any of the three databases. On MySQL each value is compared by
@@ -206,7 +207,7 @@ How categories and tabs behave:
 
 `limit` and `seconds` are positive integers. Once any category is
 configured, a `throttle` key must be a configured category. See
-[Item lifecycle](../sending/repeats.md).
+[Throttle a category](../sending/repeats.md#throttle-a-category-throttle).
 
 ## Preferences and pause
 
@@ -228,7 +229,7 @@ configured, a `throttle` key must be a configured category. See
 Channels and groups are shown in the order you write them. A Facteur
 channel is covered by one column only. A `via` that names no channel of
 `config/notifications.ts` logs a warning. See
-[Preferences and pause](../people/preferences.md).
+[Preferences](../people/preferences.md).
 
 ## Web push
 
@@ -289,7 +290,7 @@ The fields of `digests`:
 `notificationHours.days` gives the starting ranges of each day,
 `'HH:MM-HH:MM'` in 24 h, at most 4 a day. A day left out starts at
 `07:00-22:00`. An empty list is a day without hours. See
-[Digests and hours](../people/digests.md).
+[Notification hours](../people/notification-hours.md).
 
 ## Announcements
 

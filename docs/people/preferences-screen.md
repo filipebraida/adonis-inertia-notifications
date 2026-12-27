@@ -1,10 +1,9 @@
 ---
 title: The preferences screen
+description: The NotificationPreferences component, its props and markup, and how to build the screen yourself.
 ---
 
 # The preferences screen
-
-## Show the preferences screen
 
 `<NotificationPreferences>` is the table of preferences: a row per
 category, a column per channel, a switch in each cell. Each switch is
@@ -62,7 +61,7 @@ export default function NotificationSettings(props: { preferences: PreferencesRe
 
 This page also places the notification hours editor itself, so it turns
 off the one inside the table (`:hours-editor="false"`, see
-[Digests and notification hours](./digests.md)):
+[Notification hours](./notification-hours.md)):
 
 <!-- mirror: examples/vue/inertia/pages/settings/notifications.vue -->
 
@@ -92,9 +91,10 @@ defineProps<{ preferences: PreferencesResponse | null }>()
 <!-- /framework -->
 
 To build your own screen instead, use the `usePreferences()` hook (a
-composable in Vue), described in [Custom UI](../interface/build-your-own.md).
+composable in Vue), described in
+[Build a preferences screen](#build-a-preferences-screen-with-usepreferences).
 
-### How the screen behaves
+## How the screen behaves
 
 - It renders **nothing**, and loads nothing, while the app has no
   preferences configured (the shared prop has no `preferences: true`) and
@@ -133,16 +133,16 @@ composable in Vue), described in [Custom UI](../interface/build-your-own.md).
 - There is no realtime for preferences. Another tab sees a change the
   next time it loads the table.
 
-### Props
+## Props
 
 | Prop                    | Description                                                                                                                                                                                                                                                                                                                                                          |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `initial`               | `PreferencesResponse \| null`: the table the page already has (`inbox.preferencesFor()`), shown on the server and on the first render.                                                                                                                                                                                                                              |
-| `hoursLabels`           | `NotificationHoursLabels`: the texts of the notification hours editor below the table (see [Digests and notification hours](./digests.md)).                                                                                                                                                                                                               |
+| `hoursLabels`           | `NotificationHoursLabels`: the texts of the notification hours editor below the table (see [Notification hours](./notification-hours.md)).                                                                                                                                                                                                               |
 | `hoursEditor`           | `false` leaves the notification hours editor out of the table, for a page that places `<NotificationHoursEditor>` itself (one editor per page). Defaults to `true`.                                                                                                                                                                                                  |
 | `labels`                | `PreferencesLabels`: `title` (the caption), `category`, `locked`, `global`, `globalDescription`, `toggle` (`{category}`, `{channel}`), `toggleDisabled`, `channelOff`, `empty`, `loading`, `error`, `reloadFailed`, `retry`. Also the `PushLabels` of the device control (`pushDevice`, `pushOff`, `pushOn`, `pushTurnOn`, …, one per `inbox_push_*` text). The save toast reads the translations. |
 | `classes`               | `PreferencesClasses`: `preferences` (the root), `table`, `head`, `group`, `row`, `label`, `description`, `badge`, `switch`, `error`, `push` (the device control), `select` (a frequency menu), `hours` (the hours editor), `time` (its time fields).                                                                                                                 |
-| `locale`                | The language of the device list's times ("Active 5 minutes ago" and its full date) and of the weekday names of the hours editor below the table. The provider's by default. Under SSR, give it (or the provider's) from data both renders see, such as an Inertia shared prop (see [Digests and notification hours](./digests.md)).                      |
+| `locale`                | The language of the device list's times ("Active 5 minutes ago" and its full date) and of the weekday names of the hours editor below the table. The provider's by default. Under SSR, give it (or the provider's) from data both renders see, such as an Inertia shared prop (see [Notification hours](./notification-hours.md)).                      |
 | `renderCategory(row)`   | Replaces the label, badge and description of a category (`PreferencesRow`: `key`, `label`, `description`, `locked`, `cells`).                                                                                                                                                                                                                                       |
 | `renderGroup(group)`    | Replaces a group's heading (`{ key, label, description }`).                                                                                                                                                                                                                                                                                                         |
 | `renderChannel(column)` | Replaces a channel's column heading (`{ key, label }`).                                                                                                                                                                                                                                                                                                             |
@@ -152,7 +152,7 @@ In Vue the props are the same (`:hours-editor`, `:hours-labels`), and the
 render props are the slots `#category`, `#group`, `#channel` and `#empty`,
 with the same argument.
 
-### Markup and accessibility
+## Markup and accessibility
 
 - A `<table>` with a screen-reader-only `<caption>` and a column header
   per channel (`<th scope="col">`).
@@ -176,7 +176,7 @@ with the same argument.
   use Push" (`inbox_preferences_needs_inbox`): a push needs the in-app
   choice.
 
-### The web push control
+## The web push control
 
 While [web push](../delivery/web-push.md) is on and the browser supports it, the
 table (or the "empty" text) is followed by the device control:
@@ -194,7 +194,7 @@ its state changes while the page is open (an `aria-live` region). After a
 removal, the focus goes to the next device's Remove button, else the
 previous one's, else the control's button. The control hides in a browser
 without web push. `<PushDevices>` is the same control on its own (see
-[Web push](../delivery/web-push.md)).
+[Show the device control](../delivery/web-push.md#show-the-device-control)).
 
 ```html
 <div data-inbox-push-device data-state="off" role="group" aria-labelledby="…" tabindex="-1">
@@ -234,7 +234,7 @@ without web push. `<PushDevices>` is the same control on its own (see
 The heading of the other devices is an `<h3>`: put the component under an
 `<h2>`.
 
-### Styling and tests
+## Styling and tests
 
 The switches use two theme tokens: `--color-inbox-switch` (off) and
 `--color-inbox-switch-checked` (on). `shadcn.css` maps them to
@@ -264,8 +264,7 @@ For tests of the server side, see [Testing](../operate/testing.md).
 
 ## Build a preferences screen with `usePreferences`
 
-`usePreferences` is the store `<NotificationPreferences>` is built on (see
-[Preferences and pause](./preferences.md)). Every component shares
+`usePreferences` is the store `<NotificationPreferences>` is built on. Every component shares
 it.
 
 <!-- react -->

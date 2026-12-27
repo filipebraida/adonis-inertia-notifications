@@ -1,5 +1,6 @@
 ---
 title: Coming from inertiaui/notifications
+description: Where this package behaves differently from the Laravel package inertiaui/notifications, and what stays the same.
 ---
 
 # Coming from inertiaui/notifications
@@ -65,7 +66,7 @@ Otherwise the route answers 404. There is no redirect to the list.
 **No scheduler needed for snoozes.** The user's own reads bring their ended
 snoozes back, and an open tab reads at `counts.wakeAt`.
 `node ace inbox:unsnooze` is optional. See
-[Item lifecycle](../sending/repeats.md).
+[Snooze an item](../people/pause-snooze-mute.md#snooze-an-item).
 
 **Mutes are per tenant.** Muting a thread in one tenant does not mute it in
 another.
@@ -80,7 +81,7 @@ not show.
 
 **Other channels.** Mutes and `once()` skip mail and the other channels only
 through `withInboxRules()` on the notification class, because Facteur has no
-global hook. See [Item lifecycle](../sending/repeats.md).
+global hook. See [Apply the rules to every channel](../sending/repeats.md#apply-the-rules-to-every-channel-withinboxrules).
 
 ## Preferences and pause
 
@@ -109,7 +110,7 @@ device section alone.
 **No realtime for preferences**, as in the reference. Another tab sees a
 change the next time it loads the table.
 
-See [Preferences and pause](../people/preferences.md).
+See [Preferences](../people/preferences.md).
 
 ## Browser alerts and web push
 
@@ -180,7 +181,7 @@ sender.
 **A notification removed before its digest leaves it.** One replaced by its
 `key()` shows its newest content once.
 
-See [Digests and notification hours](../people/digests.md).
+See [Digests](../people/digests.md).
 
 ## Announcements
 
@@ -226,5 +227,5 @@ Some behaviour follows the reference on purpose. A port can rely on it:
   come from the reference too.
 
 The pages that describe each of these say so where it matters:
-[Components](../interface/components.md), [Custom UI](../interface/build-your-own.md) and
+[Ready-made components](../interface/components.md), [Build your own notification UI](../interface/build-your-own.md) and
 [Web push](../delivery/web-push.md).

@@ -1,13 +1,13 @@
 ---
-title: "Toasts on screen: <Toaster>"
+title: Toasts on screen
+description: "The Toaster component: props, colors, toasts of your own, keyboard, and the toasts of arriving notifications."
 ---
 
 # Toasts on screen: `<Toaster>`
 
-## Show toasts: `<Toaster>`
-
 The Toaster shows the toasts of the client's toast store: toasts flashed on
-the server by `ctx.toast` (see [Sending](../sending/messages.md)), or made with
+the server by `ctx.toast` (see
+[Show a toast from the server](../sending/toasts.md)), or made with
 `toast()` in the browser. It handles stacking, timers, swiping, the keyboard
 and screen readers.
 
@@ -24,7 +24,7 @@ On the server and during hydration the Toaster renders nothing. The toasts
 appear once the page is hydrated, in an element of their own appended to
 `<body>`.
 
-### Toaster props
+## Toaster props
 
 | Prop            | Default          | Description                                                                                                                                         |
 | --------------- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -51,12 +51,12 @@ is 5 per Toaster; the other toasts wait in the queue. How long a toast stays,
 how repeated toasts are counted and how the queue is ordered are on
 [Durations, duplicates and the queue](./use-toasts.md#durations-duplicates-and-the-queue).
 
-#### Toaster labels
+### Toaster labels
 
 `labels` holds the texts of one Toaster. Without it, the texts come from the
 translations (`setTranslations()`, keys `toaster_label`, `toast_dismiss`,
 `toast_count`, `toast_type_*` and `toaster_hotkey_*`; see
-[Translations and icons](./texts.md)).
+[All the text keys](../reference/text-keys.md)).
 
 | Key       | Default                                         | What it is                                                                       |
 | --------- | ----------------------------------------------- | -------------------------------------------------------------------------------- |
@@ -72,7 +72,7 @@ Coming from inertiaui/notifications: `label` is `labels.region`,
 `dismissLabel` is `labels.dismiss`, `typeLabels` is `labels.types`, and the
 placeholders are `{title}` and `{count}`, not `:title`.
 
-### Change the colors and spacing of the toasts
+## Change the colors and spacing of the toasts
 
 Colors and the radius are Tailwind theme tokens. Override them in your CSS,
 and under `.dark` too:
@@ -92,7 +92,7 @@ and under `.dark` too:
 | `--radius-toast`                                                                                                             | The radius                                          |
 | `--toast-offset`, `--toast-gap`, `--toast-peek`, `--toast-width`, `--toast-duration`, `--toast-easing`                       | The stack, read on `.notifications-toast-list`      |
 
-### Render toasts of your own
+## Render toasts of your own
 
 Use `components` for the toasts of one type, or `renderToast` (Vue: the
 `#toast` slot) for every toast. The Toaster still handles stacking, timers,
@@ -106,7 +106,7 @@ swiping, the keyboard and announcements.
   `data-toast-no-swipe` to anything else that should not, such as selectable
   text.
 
-### How toast actions behave
+## How toast actions behave
 
 - The first action is the primary one, outlined in the action color. The
   other actions are secondary.
@@ -121,7 +121,7 @@ swiping, the keyboard and announcements.
 - While a visit runs, the action shows a spinner and the toast's actions are
   disabled.
 
-### Keyboard and screen readers in the toasts
+## Keyboard and screen readers in the toasts
 
 - Press <kbd>F8</kbd> (the `hotkey`) to move focus to the newest toast.
   <kbd>Tab</kbd> moves through the toasts, their actions and their dismiss
@@ -145,7 +145,7 @@ swiping, the keyboard and announcements.
 ## Arrival toasts
 
 A notification that arrives in real time shows a toast when its message asked
-for one (`InboxMessage.toast('success')`, see [Sending](../sending/messages.md)). This
+for one (`InboxMessage.toast('success')`, see [Send inbox messages](../sending/messages.md)). This
 is the `arrivalToasts` part (`/client/arrival-toasts`, in `allParts()`), and
 its `mode` sets which arrivals show a toast: `arrivalToasts({ mode: 'all' })`,
 or `allParts({ arrivalToasts: 'all' })`.
@@ -211,4 +211,4 @@ the client through a page visit, or a response whose headers it reads
 arrival toast shows, because the panel lists the item. Opening the panel
 closes the arrival toasts on screen, except one whose action is running.
 A panel of your own does the same with `openPanel` (see
-[Build your own notification UI](./arrivals.md#hold-arrival-toasts-while-your-panel-is-open)).
+[Hold arrival toasts while your panel is open](./arrivals.md#hold-arrival-toasts-while-your-panel-is-open)).

@@ -1,5 +1,6 @@
 ---
 title: Digests
+description: Send the mail of a category in one hourly, daily or weekly email, with a sender that runs every minute.
 ---
 
 # Digests
@@ -24,7 +25,9 @@ by cron or by your scheduler (see
 All three features need Luxon, the `inbox_digest_items` migration and
 [preferences](./preferences.md). Holding mail needs a `digests`
 block in `config/inbox.ts`, also for notification hours and
-`unlessReadWithin`. The next section sets it all up.
+`unlessReadWithin`. This page sets it all up. The other two features have
+pages of their own: [Notification hours](./notification-hours.md) and
+[Mail only if unread](./held-mail.md).
 
 ## Turn on digests
 

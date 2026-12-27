@@ -1,5 +1,6 @@
 ---
 title: Browser alerts
+description: The unread count in the tab title and app icon, a sound and system notifications while the app is open.
 ---
 
 # Browser alerts
@@ -262,7 +263,7 @@ Plural forms pick by `number`; a function gets both:
 setTranslations({ inbox_title_count: ({ number, title }) => `${title} • ${number} unread` })
 ```
 
-## Details and limits of the alerts
+## Limits of the alerts
 
 **Quiet arrivals.** During a pause, a throttled burst or a `.quiet()` send,
 the notification is counted and listed but not announced. The title and
@@ -271,8 +272,8 @@ system notification. A pause never quiets locked categories and
 `critical` notifications: they sound and pop up during a pause. `.quiet()`
 and a category's throttle still make them quiet. The same rule decides a
 [push](./web-push.md#what-pushes-and-what-does-not). See
-[Preferences and pause](../people/preferences.md) and
-[Item lifecycle](../sending/repeats.md) for pause and throttle.
+[Pause, snooze and mute](../people/pause-snooze-mute.md) and
+[Replace, collapse and throttle](../sending/repeats.md) for pause and throttle.
 
 **One tab alerts, not every tab.** Transmit delivers each arrival to each
 open tab; tabs never relay arrivals. So the tabs of a browser elect one tab

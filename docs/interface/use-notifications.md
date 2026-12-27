@@ -1,10 +1,13 @@
 ---
-title: "The inbox: useNotifications"
+title: useNotifications
+description: Read the inbox and change it from your own React or Vue markup, with views, actions, counts and selection.
 ---
 
 # The inbox: `useNotifications`
 
-## Read and change the inbox with `useNotifications`
+`useNotifications()` is the hook (React) or composable (Vue) that reads the
+inbox and changes it. Use it for a list, a bell or a counter with your own
+markup:
 
 ```tsx
 const { counts, items, loaded, loading, error, read, load } = useNotifications()
@@ -30,7 +33,7 @@ Options:
 | `view`    | The name of the view to read. Default `'default'`.                                                                                                                    |
 | `initial` | Where the view starts when nothing renders it yet: its scope and, with `items`, the first page the server rendered. The hook calls `prime()` for you (see below). |
 
-### Shared state
+## Shared state
 
 The same in every view:
 
@@ -52,7 +55,7 @@ The same in every view:
 | `inboxAbsent`                                  | `boolean`                                                                     | The page has no inbox: its prop was missing before any page shared it (a guest page, `shareInbox` not wired), or the user logged out. A list shows its empty state instead of loading.                 |
 | `signedOut`                                    | `boolean`                                                                     | The page's inbox prop is `null`, or an inbox request answered 401: nobody is signed in (as opposed to a missing prop).                                                                                                                   |
 
-### View state
+## View state
 
 | State        | Type                                           | Description                                                                                                                                                                                  |
 | ------------ | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -69,7 +72,7 @@ The same in every view:
 | `holding`    | `boolean`                                      | `holdArrivals(true)` is on.                                                                                                                                                                  |
 | `verifyFrom` | `string \| null`                               | Rows with an id below it are "to verify": realtime messages may have been lost, and a background reload read only the first page again. See [Verify rows after lost messages](./arrivals.md#verify-rows-after-lost-messages). |
 
-### Actions
+## Actions
 
 Every action is bound once per client (view actions once per view), so the
 functions keep their identity across renders.
@@ -104,7 +107,7 @@ The bulk changes (`markAllRead`, `archiveAll`, `markAllSeen`) act on the
 list of the hook's view. See [Bulk changes](#bulk-changes) for the exact
 scope.
 
-### Show counts on chips and tabs
+## Show counts on chips and tabs
 
 `unreadCount(state, { category } | { tab })` reads the number for a chip
 or a tab. It uses the live `counts.categories` / `counts.tabs`, and falls
@@ -178,8 +181,8 @@ report, call or wake.
 ## Select items with `useSelection`
 
 `useSelection(view?, { initial? })` keeps the selection of one view, for
-the checkboxes of your list and the `<SelectionBar>`. The Vue example at
-the top of this page uses it; the React panel in
+the checkboxes of your list and the `<SelectionBar>`. The Vue example of
+[Build your own notification UI](./build-your-own.md) uses it; the React panel in
 [Add the header and the selection bar](./building-blocks.md#add-the-header-and-the-selection-bar)
 uses it too.
 

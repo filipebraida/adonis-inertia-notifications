@@ -1,16 +1,16 @@
 ---
 title: Preferences
+description: Let each user choose what reaches them, by category and channel, and what their choices do to a send.
 ---
 
 # Preferences
 
 Preferences let each user choose what reaches them and how, in a table of
 categories by channels: comments in the app but not by email, product news
-not at all. Pause lets a user quiet new notifications for a while ("for
-1 hour", "until tomorrow") and resume when they want. Both are optional and
-off by default. This page covers the server side and the screens:
-`<NotificationPreferences>`, and the pause menu of the panel and the list
-page.
+not at all. They are optional and off by default. This page covers the
+server side; the table the user sees is in
+[The preferences screen](./preferences-screen.md), and the pause in
+[Pause, snooze and mute](./pause-snooze-mute.md).
 
 ## Turn preferences on
 
@@ -25,7 +25,7 @@ page.
    [`withInboxRules()`](../sending/repeats.md#apply-the-rules-to-every-channel-withinboxrules). Without it only the inbox
    applies the choices: the class keeps sending mail for a category the
    user switched off.
-4. Put [`<NotificationPreferences>`](./preferences-screen.md#show-the-preferences-screen) on a
+4. Put [`<NotificationPreferences>`](./preferences-screen.md) on a
    settings page.
 
 <!-- mirror: tests/types/readme/preferences_config.ts -->
@@ -65,6 +65,9 @@ Without the `inbox_preferences` table and with `preferences` on, every
 read of the choices fails. The sends still go out on every channel (the
 read fails open and is logged), and the preferences routes answer 500.
 
+While preferences are off, nothing is read, and `notificationCategory()` is
+only called when the config has a locked category.
+
 ## Declare channels and categories
 
 `preferences.channels` are the columns of the table, in order. Each one
@@ -90,7 +93,7 @@ On a category:
 | `optIn`       | `false`           | Off until the user turns it on.                                                                   |
 
 Labels and descriptions are translation keys or literal texts, like the
-category labels (see [Translations and icons](../interface/texts.md)).
+category labels (see [Texts and languages](../interface/texts.md)).
 
 Rules checked at boot:
 
@@ -210,6 +213,28 @@ or a used `once()` key do). With every channel switched off nothing goes
 out, but Facteur still runs the class's `afterSend()` and emits its "sent"
 event for that send.
 
+### Transactions
+
+The read of the choices runs in the inbox message's
+transaction (`useTransaction()`), in a savepoint of it, so a failed read
+leaves your transaction usable. A class without an inbox message has no
+way to hand its transaction over: send it after the commit. Inside an
+open transaction on SQLite, whose pool has one connection, such a send
+waits forever.
+
+### When the choices cannot be read
+
+It fails open:
+
+- A read that fails sends on every channel (the inbox stores) and is
+  logged through the app's logger.
+- A `notificationCategory()` that throws is logged too. The mixin applies
+  no preference to that send, so every other channel goes out. The inbox
+  channel still applies the recipient's `inbox` choice for the inbox
+  message's own category (`.category()`) when it stores.
+- For the locked rule, the category then falls back to the message's,
+  then the options'. A mute and `once()` still apply.
+
 ## Read and change preferences from your code
 
 The [inbox manager](../reference/inbox-manager.md#preferences-pause-and-quiet-time) reads and writes the same table:
@@ -277,7 +302,7 @@ emitter.on('inbox:resumed', ({ target }) => console.log(target.id))
 ## Routes
 
 The routes sit under the package's route prefix (`/_notifications` by
-default). See [Reference](../reference/configuration.md) for the full list.
+default). See [Routes](../reference/routes.md) for the full list.
 
 | Route              | Body                                                       | Answer                                                                                     | Off            |
 | ------------------ | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ | -------------- |
@@ -313,66 +338,9 @@ is a 422. In the answer, `counts.pausedUntil` is the end saved (`null`
 after a resume, with or without a pause). When the pause changed, the
 user's other tabs are told with a `changed` message of the same change.
 
-## Details and limits
+## Facteur's own preferences
 
-**`once()` and a switched-off inbox.** When the class uses
-`withInboxRules()` and has another channel (an `as<Channel>Message()`
-other than `asInboxMessage()`), the `once()` key is used up anyway, so
-that the same send is skipped on every channel next time:
-
-- A hidden row holds the key. It is stored read, archived and quiet, and
-  it shows in the Archived list. With `key()`, an existing keyed row keeps
-  its content and only records the once key.
-- That row is a row like any other. `inbox:prune` deletes it
-  `pruneAfterDays` after the send, and so does deleting it from the
-  archive. Either way the key is freed: the same `once()` send then goes
-  out again on the other channels.
-- A user who unarchives it gets, in their list, the item they had opted
-  out of.
-- An inbox-only class, a class without the mixin, or an inbox the mixin
-  did not decide for (a `.via()` inbox of another owner) stores nothing:
-  no other channel asks for the key. So an opt-in broadcast with `once()`
-  leaves no archived item with the users who never opted in.
-
-See [Item lifecycle](../sending/repeats.md) for `once()` and `key()`.
-
-**Transactions.** The read of the choices runs in the inbox message's
-transaction (`useTransaction()`), in a savepoint of it, so a failed read
-leaves your transaction usable. A class without an inbox message has no
-way to hand its transaction over: send it after the commit. Inside an
-open transaction on SQLite, whose pool has one connection, such a send
-waits forever.
-
-**It fails open.**
-
-- A read that fails sends on every channel (the inbox stores) and is
-  logged through the app's logger.
-- A `notificationCategory()` that throws is logged too. The mixin applies
-  no preference to that send, so every other channel goes out. The inbox
-  channel still applies the recipient's `inbox` choice for the inbox
-  message's own category (`.category()`) when it stores.
-- For the locked rule, the category then falls back to the message's,
-  then the options'. A mute and `once()` still apply.
-
-**Cost.**
-
-- While preferences are off, nothing is read, and `notificationCategory()`
-  is only called when the config has a locked category.
-- A pause costs one small query per counts read while pausing is on, and
-  nothing while it is off.
-
-**On the wire.** While pausing is on, every `counts` (each answer, each
-realtime message, the shared prop) carries `pausedUntil`: the end as ISO,
-or `null`. The client takes the newest counts by their `at`, so a late
-answer never undoes a newer pause. While pausing is off the field is not
-there, and the shared prop has no `pause` key.
-
-**The table.** A row of `inbox_preferences` is a choice the user made (a
-category on a channel), a channel's own switch (category `*`), or the
-person's settings (category and channel `*`, tenant `''`), which hold the
-pause.
-
-**Facteur's own preferences** (its `notification_preferences` table, read
+Facteur's own preferences (its `notification_preferences` table, read
 through its database adapter) are not used. The package neither reads
 nor writes them, because that table has no categories, opt-in or owner
 type. If your app turned them on, they still apply on their own, on top.

@@ -1,8 +1,13 @@
 ---
 title: Audiences and open tabs
+description: Choose who sees an announcement, what each person can do with it, and how it shows in open tabs.
 ---
 
 # Audiences and open tabs
+
+Who sees an [announcement](./announcements.md), what each person can do with
+it, and how it reaches the tabs already open. It needs `announcements` in
+`config/inbox.ts`, as in the [quick start](./announcements.md#quick-start).
 
 ## Target an audience
 
@@ -13,7 +18,8 @@ parameters the announcement was published with.
 It is not given the request. The counts of a realtime message are read in a
 job, a command or another person's request, where there is no request for
 that person. So the predicate loads what it needs itself, and imports a
-model inside the predicate, as in the config example above.
+model inside the predicate, as in the config of the
+[quick start](./announcements.md#quick-start).
 
 ### It fails closed
 

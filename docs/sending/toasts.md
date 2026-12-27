@@ -1,8 +1,12 @@
 ---
-title: Show a toast from the server (ctx.toast)
+title: Show a toast from the server
+description: Queue toasts with ctx.toast in a controller, translate them, and how they reach the browser after a redirect.
 ---
 
 # Show a toast from the server (`ctx.toast`)
+
+A toast is a short message that is shown once and never stored. Queue it with
+`ctx.toast` in a controller; it shows after the redirect:
 
 ```ts
 router.post('/invoices/:id', async ({ toast, response }) => {
@@ -52,8 +56,8 @@ ctx.toast.push(Toast.make('Sophie invited you', 'invite').with({ team: 'Acme' })
 | `.with(data)`                                                                  | Data for the component that renders the type (`toast.data`). Each call adds to the earlier ones. It travels as JSON, also through the session.                               |
 | `Toast.configureUsing(fn)`                                                     | Defaults for every toast created afterwards. See [Set defaults for every toast](#set-defaults-for-every-toast).                                                              |
 
-How the client renders toasts, and how to render your own types, is on the
-[Components](../interface/components.md) page.
+How the client renders toasts, and how to render your own types, is in
+[Toasts on screen](../interface/toaster.md).
 
 ## Translate a toast
 
@@ -76,7 +80,7 @@ filled. A malformed message never fails the request.
 A literal title that happens to equal a translation key is translated too
 (`'Saved'`, when your `en` file has a `Saved` key). To send every text as
 written, set `translate: false` in `config/notifications.ts` (see
-[Reference](../reference/configuration.md)). Placeholders are still filled, and nothing goes
+[Configuration](../reference/configuration.md)). Placeholders are still filled, and nothing goes
 through `ctx.i18n`, for toasts and inbox items alike.
 
 ## Set defaults for every toast

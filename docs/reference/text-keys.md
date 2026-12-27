@@ -1,5 +1,6 @@
 ---
 title: All the text keys
+description: Every key of setTranslations with its English default, and what the placeholders hold.
 ---
 
 # All the text keys

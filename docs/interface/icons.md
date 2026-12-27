@@ -1,8 +1,12 @@
 ---
 title: Icons
+description: Replace one icon or every icon of the components, for example with Lucide.
 ---
 
 # Icons
+
+Every icon is a [Heroicons](https://heroicons.com) icon that you can replace,
+one by one or with a set of your own, such as Lucide.
 
 ## Change one icon
 
@@ -123,7 +127,7 @@ takes the place of the global one.
 
 A value the framework cannot render keeps the built-in icon.
 
-## Details and limits
+## Which icon shows
 
 **Order for a toast's icon.** An image comes first. Then the toast's own
 icon name: from `icons` or a resolver, else a built-in icon of that name.

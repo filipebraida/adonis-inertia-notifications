@@ -1,13 +1,14 @@
 ---
-title: Build a list from the building blocks
+title: Building blocks
+description: Build a list from NotificationItem, ItemGroup, InboxHeader and SelectionBar.
 ---
 
 # Build a list from the building blocks
 
 The notification center and the notifications page are built from
 `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>` and `<SelectionBar>`.
-Use them in a list of your own. The panel and the page themselves are
-described in [Components](./components.md).
+Use them in a list of your own. The panel and the page themselves are described in
+[The bell](./bell.md) and [The notifications page](./notifications-page.md).
 
 ## Render items with `<NotificationItem>` and `<ItemGroup>`
 

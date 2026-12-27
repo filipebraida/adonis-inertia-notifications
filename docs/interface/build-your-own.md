@@ -1,10 +1,11 @@
 ---
 title: Build your own notification UI
+description: The hooks, composables, building blocks and framework-free core for an interface of your own.
 ---
 
 # Build your own notification UI
 
-The ready-made components (see [Components](./components.md)) cover most
+The ready-made components (see [Ready-made components](./components.md)) cover most
 apps. When you want your own markup, your design system or another toast
 library, build the interface yourself. You can start at one of three levels:
 
@@ -169,8 +170,7 @@ locale the nearest `<NotificationsProvider>` was given. Use it in a custom
 component that renders the package's strings itself. Both are `undefined`
 without a provider. In React the object keeps its identity while neither
 changes. In Vue each is a read-only ref, and `labels.value` keeps its
-identity while its entries do not change. See
-[Translations and icons](./texts.md) for the keys.
+identity while its entries do not change. See [All the text keys](../reference/text-keys.md).
 
 <!-- react -->
 
@@ -239,7 +239,7 @@ function too.
 | Texts and icons             | `trans`, `setTranslations`, `DEFAULT_TRANSLATIONS`, `resolveIcon`, `setIconResolver`                                                          | all                                                                                                                                                                                                          | `TranslationKey`, `TranslationOverrideKey`, `TranslationOverrides`, `TranslationParams`, `TranslationValue`, `IconContext`, `IconResolverFn`                           |
 
 The hours and frequency helpers are described with the hours editor in
-[Digests and notification hours](../people/digests.md). `claimActionErrors`
+[Notification hours](../people/notification-hours.md). `claimActionErrors`
 is for a custom list that shows `actionError` itself: call it while the
 list is on screen (in an effect, returning the release it gives you).
 While any claim is held, a failed action raises no toast, because the

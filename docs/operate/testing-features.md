@@ -1,8 +1,12 @@
 ---
 title: Testing push, digests and announcements
+description: Test web push, digests, notification hours and announcements in a Japa suite.
 ---
 
 # Testing push, digests and announcements
+
+How to test the optional features. Start with [Testing](./testing.md) for the
+helpers and for how to send in a test.
 
 ## Test push
 
@@ -239,8 +243,8 @@ preferences table or offers no digest.
   match, so an async predicate can never pass by accident. Return a
   boolean: `(item) => item.category === 'billing'`.
 
-For how digests and hours work, see
-[Digests and notification hours](../people/digests.md).
+For how they work, see [Digests](../people/digests.md) and
+[Notification hours](../people/notification-hours.md).
 
 ## Test announcements
 
@@ -335,8 +339,8 @@ test('a new user lists the welcome announcement and reads it', async ({ client, 
   whose ids are later than the announcements published after them. Fake
   clocks in the past, or publish and store in the order you assert.
 - The realtime message of a publish in a nested transaction is not sent
-  under a global test transaction, which never commits. See the real-time
-  part of [Announcements](../sending/announcements.md).
+  under a global test transaction, which never commits. See
+[Show it in open tabs](../sending/announcement-audiences.md#show-it-in-open-tabs).
 - `inbox:announce` and `inbox:announcements:withdraw`, run from a test with
   `ace.exec()`, print their line (`[ success ] Published announcement ...`)
   into the test output. This is harmless. Read `command.exitCode` (and

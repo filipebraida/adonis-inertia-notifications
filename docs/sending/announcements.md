@@ -1,5 +1,6 @@
 ---
 title: Announcements
+description: Publish one message for everyone, a tenant or an audience, then update, withdraw or expire it.
 ---
 
 # Announcements
@@ -143,7 +144,7 @@ an announcement with:
 Add both text keys where your app already gives the components' other texts,
 next to `inbox_delete`: in `setTranslations()`, or in the `labels` of your
 `<NotificationsProvider>` when you feed them from your own i18n files. See
-[Translations and icons](../interface/texts.md).
+[Texts and languages](../interface/texts.md).
 
 A UI of your own, or a test of the routes, tells an announcement from a
 notification by `InboxItem.announcement` (`true`). It reads the end from

@@ -116,3 +116,24 @@ test('the changelog is a page of the site', async () => {
   for (const name of await pages())
     assert.ok(!(await page(name)).includes('blob/main/CHANGELOG.md'), name)
 })
+
+const EDITED = ['start', 'sending', 'interface', 'people', 'delivery', 'operate', 'reference']
+
+test('each page opens with what it is, and has a description', async () => {
+  const wrong: string[] = []
+  for (const group of EDITED) {
+    for (const name of await readdir(DOCS + group)) {
+      const text = await readFile(`${DOCS}${group}/${name}`, 'utf8')
+      const description = /^---\n(?:.*\n)*?description: (.+)\n(?:.*\n)*?---/.exec(text)?.[1] ?? ''
+      const body = text.replace(/^---\n[\s\S]*?\n---\n/, '').replace(/^ *```[\s\S]*?^ *```$/gm, '')
+      const at = `${group}/${name}`
+      if (description.length < 30 || description.length > 160)
+        wrong.push(`${at}: a description of ${description.length} characters`)
+      if (body.match(/^# /gm)?.length !== 1) wrong.push(`${at}: not one title`)
+      if (!/^\s*# .+\n\n[^#<|\s-]/.test(body)) wrong.push(`${at}: no opening text`)
+      if (/^#+ Details and limits$/m.test(body)) wrong.push(`${at}: a "Details and limits"`)
+      if (group !== 'reference' && text.split(/\s+/).length > 3100) wrong.push(`${at}: too long`)
+    }
+  }
+  assert.deepEqual(wrong, [])
+})

@@ -1,5 +1,6 @@
 ---
 title: Replace, collapse and throttle
+description: Replace an item, send it only once, turn a burst into one item, limit a category, and apply the rules to every channel.
 ---
 
 # Replace, collapse and throttle
@@ -89,17 +90,38 @@ These rules decide what the inbox stores. The notification's other channels
 (mail, push...) still go out. To skip them by the same rules, see
 [`withInboxRules()`](#apply-the-rules-to-every-channel-withinboxrules).
 
-### Details and limits
+### Limits of `key()` and `once()`
 
 - Two first sends of the same key or once key can race. Only one item is
   stored: the unique index (owner, tenant, key) decides, and the loser
   stores nothing.
 - On MySQL, two sends of the same key to the same recipient, both inside
   transactions of yours, can deadlock. Retry your transaction (see
-  `.useTransaction()` in [Sending](./messages.md)).
+  `.useTransaction()` in [Transactions](./messages.md#transactions)).
 - A row whose key state is empty (its `collapsed` column is null) counts as
   keyed: a `key()` send of the same string replaces it, and a `once()` send
   is skipped by it.
+
+### `once()` and a switched-off inbox
+
+When the class uses
+`withInboxRules()` and has another channel (an `as<Channel>Message()`
+other than `asInboxMessage()`), the `once()` key is used up anyway, so
+that the same send is skipped on every channel next time:
+
+- A hidden row holds the key. It is stored read, archived and quiet, and
+  it shows in the Archived list. With `key()`, an existing keyed row keeps
+  its content and only records the once key.
+- That row is a row like any other. `inbox:prune` deletes it
+  `pruneAfterDays` after the send, and so does deleting it from the
+  archive. Either way the key is freed: the same `once()` send then goes
+  out again on the other channels.
+- A user who unarchives it gets, in their list, the item they had opted
+  out of.
+- An inbox-only class, a class without the mixin, or an inbox the mixin
+  did not decide for (a `.via()` inbox of another owner) stores nothing:
+  no other channel asks for the key. So an opt-in broadcast with `once()`
+  leaves no archived item with the users who never opted in.
 
 ## Collapse a burst (`collapse`)
 
@@ -179,7 +201,7 @@ name the one actor:
 }
 ```
 
-### Details and limits
+### Limits of `collapse()`
 
 - `collapse()` needs `group()`, and cannot be combined with `key()` or
   `once()`. `store()` throws `E_INBOX_INVALID_MESSAGE` before it writes.
@@ -252,7 +274,7 @@ push...) still go out.
 - A `.quiet()` send arrives the same way, throttled or not: it is announced
   quietly, so other open tabs keep their counts right.
 
-### Details and limits
+### How sends are counted
 
 - A send is counted after the write, once it is committed:
   - Outside a transaction of yours: after the inbox's own transaction
@@ -316,12 +338,12 @@ It also applies the rules of other pages:
 - With [digests](../people/digests.md) configured, it **holds** the mail
   of a digest category, of a paused user, and outside the user's
   notification hours. It keeps a mail or a push waiting for
-  `unlessReadWithin` (see [Digests and hours](../people/digests.md)).
+  `unlessReadWithin` (see [Mail only if unread](../people/held-mail.md)).
   `withInboxRules(Base, { hold: false })` opts a class out of holding and
   waiting; the other rules stay. A send that names its own mail target
   (`.via({ mail: { to } })`) mails at once.
 
-### Details and limits
+### Limits of `withInboxRules()`
 
 - It is a check **before** the write. Two sends of the same once key racing
   can both pass it: the inbox keeps only one, but the other channels may

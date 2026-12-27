@@ -1,8 +1,11 @@
 ---
 title: Commands and errors
+description: The Ace commands and the errors, with what each does or means.
 ---
 
 # Commands and errors
+
+The Ace commands of the package, and the errors it throws or answers with.
 
 ## Commands
 
@@ -10,14 +13,14 @@ title: Commands and errors
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------- |
 | `node ace make:inbox-notification <name>`         | Creates a Facteur notification delivered by the inbox channel. `--force` (`-f`) overwrites an existing file.                                                                                                                          | [Getting started](../start/getting-started.md)            |
 | `node ace inbox:prune [--days=N]`                 | Deletes items read or archived more than N days ago (unread items are kept), and with digests and announcements their old rows too. N defaults to `pruneAfterDays`. | [Prune old rows](#prune-old-rows)                  |
-| `node ace inbox:unsnooze`                         | Brings back every user's ended snoozes, as new items. Optional: the reads already do it for their user.                                                                                                                              | [Item lifecycle](../sending/repeats.md)              |
+| `node ace inbox:unsnooze`                         | Brings back every user's ended snoozes, as new items. Optional: the reads already do it for their user.                                                                                                                              | [Snooze an item](../people/pause-snooze-mute.md#snooze-an-item)              |
 | `node ace inbox:send [notification] [user]`       | Sends one of your notifications to a user with the params of its class's `static sample(to)`, through every channel, and prints each channel: `sent` or `failed (reason)`. Asks for what is left out. Exits 1 when a channel fails. | [Sending](../sending/messages.md#try-a-notification-out) |
-| `node ace inbox:digests:send [--limit=N]`         | Sends the digests (and what waits for `unlessReadWithin`) that are due. Run it every minute. `--limit` caps the owners of the run (a positive whole number). Prints what it did, then the counts as one JSON line. Exits 0 also when sends failed (the next run retries them). Does nothing while digests are off. | [Digests and hours](../people/digests.md)        |
+| `node ace inbox:digests:send [--limit=N]`         | Sends the digests (and what waits for `unlessReadWithin`) that are due. Run it every minute. `--limit` caps the owners of the run (a positive whole number). Prints what it did, then the counts as one JSON line. Exits 0 also when sends failed (the next run retries them). Does nothing while digests are off. | [Run the sender every minute](../people/digests.md#run-the-sender-every-minute)        |
 | `node ace inbox:announce <title> [...]`           | Publishes an announcement and prints its id. Flags: `--body`, `--url`, `--icon`, `--category`, `--audience` (`name` or `name:p1,p2`), `--tenant`, `--expires` (`30m`, `12h`, `7d` or an ISO date), `--key`. Exits 1 with the error when it is refused, and while announcements are off. | [Announcements](../sending/announcements.md)                |
 | `node ace inbox:announcements:withdraw <idOrKey>` | Withdraws an announcement from everyone. Exits 1 when none has that id or key, and while announcements are off.                                                                                                                     | [Announcements](../sending/announcements.md)                |
 | `node ace inbox:push:vapid`                       | Generates a VAPID key pair and prints the `VAPID_*` env lines, the `start/env.ts` declarations and the `push` config. Writes no file.                                                                                                | [Web push](../delivery/web-push.md)                          |
-| `node ace inbox:push:check`                       | Checks each part of the web push setup and says how to fix each failure. Exits 1 when one fails (warnings do not).                                                                                                                  | [Web push](../delivery/web-push.md)                          |
-| `node ace inbox:push:test <id>`                   | Sends a test push to every device of that user (no inbox row) and prints each push service's answer (host, status, reason). Exits 1 when push is off, the user has no device, or no device accepted the push.                       | [Web push](../delivery/web-push.md)                          |
+| `node ace inbox:push:check`                       | Checks each part of the web push setup and says how to fix each failure. Exits 1 when one fails (warnings do not).                                                                                                                  | [`inbox:push:check`](../delivery/push-troubleshooting.md#inboxpushcheck)                          |
+| `node ace inbox:push:test <id>`                   | Sends a test push to every device of that user (no inbox row) and prints each push service's answer (host, status, reason). Exits 1 when push is off, the user has no device, or no device accepted the push.                       | [`inbox:push:test`](../delivery/push-troubleshooting.md#inboxpushtest-id)                          |
 
 ### Prune old rows
 

@@ -1,8 +1,12 @@
 ---
 title: Shared prop and wire types
+description: The inbox prop of every page, the counts, and the TypeScript shapes of the JSON.
 ---
 
 # Shared prop and wire types
+
+What the server sends to the browser: the shared prop of every page, and the
+TypeScript shapes of the JSON.
 
 ## Shared prop
 
@@ -120,8 +124,8 @@ page loaded.
 | `visible`     | always                       | How many rows the inbox list holds: the same rows as `latest`.                                                                                                                   |
 | `categories`  | with `categories`            | The unread count of each configured category, by key.                                                                                                                            |
 | `tabs`        | with `tabs`                  | The unread count of each configured tab, by key.                                                                                                                                 |
-| `wakeAt`      | while a snooze is set        | The earliest snooze end (ISO), ended or not. The client reads the counts again at that time, which brings the item back. See [Item lifecycle](../sending/repeats.md).            |
-| `pausedUntil` | while pausing is on          | The end of the pause (ISO), or `null`. It travels with the counts so a newer reading always wins. See [Preferences and pause](../people/preferences.md).                      |
+| `wakeAt`      | while a snooze is set        | The earliest snooze end (ISO), ended or not. The client reads the counts again at that time, which brings the item back. See [Snooze an item](../people/pause-snooze-mute.md#snooze-an-item).            |
+| `pausedUntil` | while pausing is on          | The end of the pause (ISO), or `null`. It travels with the counts so a newer reading always wins. See [Pause, snooze and mute](../people/pause-snooze-mute.md).                      |
 | `nextExpiry`  | while a visible announcement has an end | The next end (ISO) among what the person sees.                                                                                                                         |
 
 `latest` and `visible` are read in the same statement as `unread`:
@@ -130,7 +134,7 @@ page loaded.
   keyed send that replaced it) gets a new id. So `latest` moves up exactly
   when something new shows on top of the list. Without realtime, the client
   compares it with the mark its lists were read with, to tell that
-  something arrived (see [Custom UI](../interface/build-your-own.md)). If `latest` is
+  something arrived (see [Arrivals and live lists](../interface/arrivals.md)). If `latest` is
   missing, the client reloads no list on its own.
 - An item unarchived or unsnoozed by hand keeps its id, so `latest` does not
   move for it, but `visible` does. Without realtime, each list keeps the
@@ -218,7 +222,7 @@ The shapes that travel as page props (`InboxItem`, `ActionData`,
 | `ActionData`                                 | An action of an item or a toast.                                                                                                                                                   |
 | `InboxResult`                                | The recorded outcome of an actionable item.                                                                                                                                        |
 | `InboxChange`                                | A state change: `{ action, ids, until?, group? }`.                                                                                                                                 |
-| `ToastData`, `ToastType`, `ToastPosition`    | A toast as the client receives it. See [Sending](../sending/messages.md).                                                                                                                    |
+| `ToastData`, `ToastType`, `ToastPosition`    | A toast as the client receives it. See [Send inbox messages](../sending/messages.md).                                                                                                                    |
 | `InboxSharedProp`                            | The shared prop.                                                                                                                                                                   |
 | `InboxCategory`, `InboxTab`                  | `{ key, label, unread }` entries of the shared prop.                                                                                                                               |
 | `NotificationListPageProps`                  | The props of `inbox.page()`, for a page component.                                                                                                                                 |
@@ -255,7 +259,9 @@ The module also exports the two header names the client needs:
 The optional parts of the wire, by feature. A key that is absent reads as
 off (or as "no announcement").
 
-Item lifecycle (see [Item lifecycle](../sending/repeats.md)):
+Item lifecycle (see
+[Replace, collapse and throttle](../sending/repeats.md) and
+[Pause, snooze and mute](../people/pause-snooze-mute.md)):
 
 - `InboxItem.snoozedUntil` (ISO or `null`), `muted` (its thread is muted
   for the reader), `actors` (up to 5 `{ name, avatar }`, newest first),
@@ -266,8 +272,8 @@ Item lifecycle (see [Item lifecycle](../sending/repeats.md)):
 - the `arrived` message's `replaces` (the id an item had before it moved to
   the top) and `quiet: true` (counted and listed, no toast).
 
-Preferences and pause (see
-[Preferences and pause](../people/preferences.md)):
+Preferences and pause (see [Preferences](../people/preferences.md) and
+[Pause, snooze and mute](../people/pause-snooze-mute.md)):
 
 - `PreferencesResponse` and `PreferencesUpdate`;
 - `InboxCounts.pausedUntil` (ISO or `null`, absent while pausing is off);

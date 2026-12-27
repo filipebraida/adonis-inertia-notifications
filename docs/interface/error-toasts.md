@@ -1,8 +1,13 @@
 ---
 title: Error toasts
+description: The toasts shown when a request or an inbox action fails, their texts, and how to show a failure in a form instead.
 ---
 
 # Error toasts
+
+The toasts that tell the user something failed: an action on a notification,
+or any request of your app. Read this page to change their texts, or to show
+a failure in your own form instead.
 
 ## Failed inbox actions
 
@@ -85,7 +90,7 @@ getNotificationsClient()!.configure({ errorToasts: true })
 ### Choose the texts and the statuses
 
 The texts come from the `error_toast_` translations (`setTranslations()`, see
-[Translations and icons](./texts.md)). Every server error
+[Texts and languages](./texts.md)). Every server error
 shares the `error_toast_5xx` key and its `error_toast_5xx_description`.
 
 | Key       | Default title                | Covers                                                      |

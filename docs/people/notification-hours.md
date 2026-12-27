@@ -1,8 +1,13 @@
 ---
 title: Notification hours
+description: Let users set the hours they accept notifications in, with time zones and the ready-made editor.
 ---
 
 # Notification hours
+
+Notification hours let each user choose when notifications may disturb them.
+They need Luxon and [preferences](./preferences.md); to hold mail outside the
+hours, also [digests](./digests.md#turn-on-digests).
 
 ## Set notification hours
 

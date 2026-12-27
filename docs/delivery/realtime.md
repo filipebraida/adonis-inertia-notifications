@@ -1,5 +1,6 @@
 ---
 title: Realtime
+description: Show new notifications in every open tab at once, through Transmit or a broadcaster of your own.
 ---
 
 # Realtime

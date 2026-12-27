@@ -1,14 +1,14 @@
 ---
 title: Texts and languages
+description: Change the built-in texts, use Brazilian Portuguese or another language, and translate stored titles.
 ---
 
 # Texts and languages
 
 Every text the components show (buttons, tooltips, empty states, the names
-screen readers read) has an English default that you can change. Every icon
-is a Heroicons icon that you can replace, for example with Lucide. Read this
-page when your app is not in English, when you want other words, or when
-your app uses another icon set.
+screen readers read) has an English default that you can change. Read this
+page when your app is not in English, or when you want other words. For the
+icons, see [Icons](./icons.md).
 
 ## Change one text
 
@@ -24,8 +24,9 @@ setTranslations({ inbox_title: 'Inbox', inbox_mark_all_as_read: 'Read all' })
 ```
 
 To change a text for one component only, use its `labels` prop. A component
-names its labels in its own words (`title`, `markAllAsRead`); the
-[components page](./components.md) lists them.
+names its labels in its own words (`title`, `markAllAsRead`); each
+component's page lists them, such as
+[Toaster labels](./toaster.md#toaster-labels).
 
 <!-- react -->
 
@@ -319,11 +320,13 @@ InboxMessage.make('notifications.invoice_paid', { number: invoice.number })
   the response: the text goes out with its placeholders filled in.
 - `translate: false` in the config sends every text as written, only
   filling the `{placeholders}`. Use it when your literal texts could clash
-  with a key. It defaults to `true`. See [Reference](../reference/configuration.md).
+  with a key. It defaults to `true`. See [Configuration](../reference/configuration.md#general-options).
 - The labels of the categories, tabs and preference channels in the config
   are translated the same way.
 
-See [Sending](../sending/messages.md) for `InboxMessage` and toasts.
+See
+[Send inbox messages](../sending/messages.md) and
+[Show a toast from the server](../sending/toasts.md).
 
 **The names of actors** in a title or body ("Sophie and 2 others", through
 `{actors}`) are made on the server, from these keys of your `@adonisjs/i18n`

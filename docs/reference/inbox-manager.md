@@ -1,5 +1,6 @@
 ---
 title: Inbox manager
+description: "Every method of the server API: read and change items, preferences, push, digests and announcements."
 ---
 
 # Inbox manager
@@ -36,7 +37,7 @@ Most methods take a `target`: `{ type: 'users', id: '1', tenantId: null }`.
 | ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `mark(target, ids, action)`                                  | `read`, `unread`, `seen`, `archive`, `unarchive` or `delete`. Returns the ids that changed.                                                                                                                                                                                      |
 | `markAll(target, action, { before?, category?, tab?, onlyRead? })` | `read`, `seen` or `archive` over the visible list, up to the `before` id, narrowed to a tab and/or a category. `onlyRead` (archive only) leaves the unread items alone. Returns the ids that changed.                                                                       |
-| `store(target, message)`                                     | Stores an `InboxMessage` for the target, as the inbox channel does. Returns the row, or `null` when nothing was stored. See [Sending](../sending/messages.md).                                                                                                                             |
+| `store(target, message)`                                     | Stores an `InboxMessage` for the target, as the inbox channel does. Returns the row, or `null` when nothing was stored. See [Send inbox messages](../sending/messages.md).                                                                                                                             |
 | `wouldStore(target, message)`                                | Whether `store()` would store the message now (mute and `once` rules): what `withInboxRules()` asks. Preferences are not part of it: `true` does not promise a row for a category switched off for the inbox.                                                                  |
 
 ## Snooze and mute
@@ -52,7 +53,7 @@ Most methods take a `target`: `{ type: 'users', id: '1', tenantId: null }`.
 | `mutedGroups(target, groups)`             | Which of the groups the target muted, as a `Set`, as stored.                                                                         |
 | `mutes(target)`                           | The target's mutes in its tenant, newest first, at most 500: `{ group, mutedAt }[]`.                                                 |
 
-See [Item lifecycle](../sending/repeats.md).
+See [Pause, snooze and mute](../people/pause-snooze-mute.md).
 
 ## Keyed and actionable items
 
@@ -67,7 +68,7 @@ See [Item lifecycle](../sending/repeats.md).
 | `completeAll(key, { action?, message? })`            | `complete({ key })` for every recipient with the key.                                                                                                                                                                    |
 | `revertResultAll(key)`                               | `revertResult({ key })` for every recipient with the key.                                                                                                                                                                |
 
-See [Item lifecycle](../sending/repeats.md) for `key()` and `once()`.
+See [Replace, collapse and throttle](../sending/repeats.md) for `key()` and `once()`.
 
 ### Act for every recipient
 
@@ -132,8 +133,8 @@ await inbox.retractAll('invite-9')
 | `timezoneOf(owner)`                       | The person's zone: `timezoneOf` from the config, else the zone they saved, else `digests.timezone`, else `'UTC'`.                                                                                                                                                                                 |
 | `localeOf(owner)`                         | The person's language as the config's `localeOf` answers it, or `undefined` for the app's default.                                                                                                                                                                                               |
 
-See [Preferences and pause](../people/preferences.md) and
-[Digests and hours](../people/digests.md).
+See [Preferences](../people/preferences.md) and
+[Digests](../people/digests.md).
 
 ## Import past notifications
 
@@ -142,7 +143,7 @@ See [Preferences and pause](../people/preferences.md) and
 | `import(target, message, { sourceId, sentAt, readAt? })` | Stores a past notification as it happened.                           |
 | `importMany(target, rows)`                               | `import()` for many rows, 200 per insert. Returns how many were stored. |
 
-See [Item lifecycle](../sending/repeats.md).
+See [Import existing notifications](../sending/import.md).
 
 ## Requests, tenants and realtime
 
@@ -189,7 +190,7 @@ compares wrong as text on SQLite and MySQL. The same rule applies to
 | `push.settled()`                                                           | Settles once every push dispatched so far is done.                                                                                                                                                                                                                                 |
 | `push.deliver(job)`                                                        | Sends the push a `PushJob` describes (what `push.dispatch` got), for a queue's worker in another process. It reads the row again and pushes only if it still may: not gone, read, archived or quiet; the owner's push preference (unless the row's category is locked or the job says `critical`); the devices. Not counted by `settled()`. |
 
-See [Web push](../delivery/web-push.md).
+See [Running web push](../delivery/push-operations.md).
 
 ## Digests: `inbox.digests`
 
@@ -205,7 +206,7 @@ See [Web push](../delivery/web-push.md).
 | `digests.useFacteur(resolver)`                 | Where Facteur comes from. The provider sets it; a test or an app without that provider passes its own instance.                                                 |
 
 Each returns 0, `[]` or nothing without a query while digests are off. See
-[Digests and hours](../people/digests.md).
+[Digests](../people/digests.md).
 
 ## Announcements: `inbox.announcements`
 
@@ -348,4 +349,4 @@ const props = defineProps<NotificationListPageProps>()
 <!-- /framework -->
 
 `InboxPageProps`, from the package root, is the type of `inbox.page()`'s
-result. See [Components](../interface/notifications-page.md#show-every-notification-on-a-page-notificationlist) for `<NotificationList>`.
+result. See [The notifications page](../interface/notifications-page.md) for `<NotificationList>`.

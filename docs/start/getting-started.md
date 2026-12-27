@@ -1,5 +1,6 @@
 ---
 title: Getting started
+description: From an empty AdonisJS app to a bell that shows its first notification, step by step, in React or Vue.
 ---
 
 # Getting started
@@ -47,8 +48,8 @@ Optional, for one feature each:
 | The `<Toaster>` and the other components | Tailwind CSS ^4.1 and `tailwind-merge` ^3.7. Your app's Tailwind generates their classes. |
 | Translated titles | `@adonisjs/i18n` ^3 |
 | [Realtime](../delivery/realtime.md) | `@adonisjs/transmit` ^3 and `@adonisjs/transmit-client` ^1.1 |
-| The per-category `throttle` ([item lifecycle](../sending/repeats.md)) | `@adonisjs/limiter` ^3.1 |
-| [Digests and notification hours](../people/digests.md) | `luxon` ^3 (an app with Lucid usually has it), and a scheduler that runs `node ace inbox:digests:send` every minute |
+| The per-category [`throttle`](../sending/repeats.md#throttle-a-category-throttle) | `@adonisjs/limiter` ^3.1 |
+| [Digests](../people/digests.md) | `luxon` ^3 (an app with Lucid usually has it), and a scheduler that runs `node ace inbox:digests:send` every minute |
 | [Web push](../delivery/web-push.md) | Nothing to install. HTTPS in production (browsers offer push only on HTTPS and `localhost`), and outgoing HTTPS from the server to the browsers' push services. |
 
 ## Install and configure
@@ -541,7 +542,9 @@ does not have it, import the file by its relative path.
 
 After the send, the row is in `inbox_notifications`. If it is not, check the
 `inbox` entry of `notificationTargets()` (step 2). The body, the link, the
-actions, the icon and toasts from controllers are in [Sending](../sending/messages.md).
+actions and the icon are in [Send inbox messages](../sending/messages.md),
+toasts from controllers in
+[Show a toast from the server](../sending/toasts.md).
 
 ## Show the bell
 
@@ -603,8 +606,9 @@ links to it. That page is yours to add, with `<NotificationList>` and
 `inbox.page(ctx)`, under a route named `notifications`
 (`.as('notifications')`). The examples build its URL with `urlFor`, the URL
 builder AdonisJS generates for your Inertia app (`inertia/client.ts`), so a
-renamed route is a type error instead of a dead link. [Components](../interface/components.md) shows how, and lists every
-prop, slot and event of the bell. A complete Vue app is in
+renamed route is a type error instead of a dead link. [The notifications page](../interface/notifications-page.md) shows how,
+and [The bell](../interface/bell.md) lists every prop, slot and event of the
+bell. A complete Vue app is in
 [`examples/vue`](../../examples/vue) (AdonisJS 7, Inertia with Vue and SSR,
 SQLite, Transmit).
 

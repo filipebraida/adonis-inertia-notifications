@@ -1,8 +1,12 @@
 ---
 title: Push commands and troubleshooting
+description: The commands that create keys, check the setup and send a test push, and fixes for common problems.
 ---
 
 # Push commands and troubleshooting
+
+The commands that set up, check and test [web push](./web-push.md), and what
+to do when a push does not arrive.
 
 ## Commands (`inbox:push:*`)
 

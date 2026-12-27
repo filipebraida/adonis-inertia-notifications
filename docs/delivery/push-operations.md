@@ -1,8 +1,12 @@
 ---
 title: Running web push
+description: The push configuration, sends from scripts and to many people, and how to rotate the keys.
 ---
 
 # Running web push
+
+Running [web push](./web-push.md) in production: its configuration, sends
+from scripts and to many people, and the keys.
 
 ## Configuration (`push`)
 

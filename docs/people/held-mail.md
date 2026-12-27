@@ -1,8 +1,13 @@
 ---
-title: Mail only if unread, and held mail
+title: Mail only if unread
+description: Send mail or push only when the notification is still unread, and manage the mail that waits.
 ---
 
 # Mail only if unread, and held mail
+
+Send the mail or the push of a notification only if the user has not read it
+in the app, and manage what waits. It needs a `digests` block in
+`config/inbox.ts` and the sender (see [Digests](./digests.md#turn-on-digests)).
 
 ## Send mail or push only if unread: `unlessReadWithin`
 
@@ -209,6 +214,6 @@ a collapse, a wake from a snooze). Three rare limits:
   params.
 - A held item lives until it is sent or left out, or until `inbox:prune`
   deletes it: `pruneAfterDays` after its send time, or once its failed
-  tries add up to that many days. See [the reference](../reference/configuration.md).
+  tries add up to that many days. See [Prune old rows](../reference/commands-and-errors.md#prune-old-rows).
 - The logs carry identifiers only (owner, item id, channel, error name and
   code), never an address, a subject, a body or params.

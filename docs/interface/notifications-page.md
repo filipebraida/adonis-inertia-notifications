@@ -1,10 +1,9 @@
 ---
-title: "The notifications page: <NotificationList>"
+title: The notifications page
+description: "The NotificationList component: every notification on a page of its own, with filters and infinite scroll."
 ---
 
 # The notifications page: `<NotificationList>`
-
-## Show every notification on a page: `<NotificationList>`
 
 Every notification on a page of its own. It has the header (tabs and category
 chips as real links, "Mark all as read", "Archive all"), the list with day
@@ -52,7 +51,7 @@ import { NotificationList } from 'adonis-inertia-notifications/vue'
 To render the first page of rows on the server too, see
 [Render the first page on the server](#render-the-first-page-on-the-server).
 
-### What the list page does
+## What the list page does
 
 - **Data.** The list comes from the client's store (the inbox's JSON routes,
   view `'page'`), not from an Inertia scroll prop. Actions are optimistic and
@@ -94,7 +93,7 @@ To render the first page of rows on the server too, see
   [Keyboard](./components.md#keyboard): J/K, U/E, H, X, Enter; Escape does nothing here. The
   failed-action message is cleared when the page unmounts.
 
-### NotificationList props
+## NotificationList props
 
 | Prop                                                                     | Default         | Description                                                                                                                |
 | ------------------------------------------------------------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------- |
@@ -116,7 +115,7 @@ To render the first page of rows on the server too, see
 | `renderItem`, `renderEmpty`, `renderLoading`, `renderError`, `renderTab` |                 | As on `<NotificationCenter>`. Vue: slots.                                                                                  |
 | `renderHeader`                                                           |                 | Replaces the bulk actions next to the tabs (`InboxHeaderRenderProps`); the tabs stay. Vue: slot `#header`.                 |
 
-### Render the first page on the server
+## Render the first page on the server
 
 Return `inbox.page(ctx)` from the route and hand its props to the list as
 they are. Without `initial`, the server renders only the header and the
@@ -178,7 +177,7 @@ const props = defineProps<NotificationListPageProps>()
 How `inbox.page()` and the reuse of its rows work in detail is in
 [What `inbox.page()` returns](#what-inboxpage-returns-and-when-its-rows-are-reused).
 
-### Pick what scrolls
+## Pick what scrolls
 
 The list follows the window, or the nearest ancestor that really scrolls: one
 that clips (`overflow-y: auto | scroll`) **and** has more content than
@@ -200,7 +199,7 @@ that returns the element, or `null` for the window.
 scrollRoot={() => document.querySelector('#content')}
 ```
 
-### Keep sticky parts below your header
+## Keep sticky parts below your header
 
 The day headings, the "N new" button and the selection bar stick to the
 window, or to the box that scrolls the list. Set `--inbox-sticky-top` and
@@ -213,7 +212,7 @@ non-visible overflow, even one that does not scroll. So an
 Use `overflow-x: clip` on it instead: it clips without becoming a scroll
 container.
 
-### Pages without the inbox prop
+## Pages without the inbox prop
 
 A page without the inbox shared prop (a guest page, or `shareInbox` not
 wired) or a logged-out page (the prop is `null`) shows the empty list instead
@@ -228,7 +227,7 @@ An inbox request answered 401 (the session expired) counts as a `null`
 prop: the inbox is signed out, with no error toast, and polling and the
 realtime channel stop. The next page that shares the prop brings it back.
 
-### Find the page's parts in tests
+## Find the page's parts in tests
 
 The page's parts are `[data-inbox-page]`, `[data-inbox-day]`,
 `[data-inbox-list]` (one per day), `[data-inbox-load-more]` and
@@ -270,7 +269,7 @@ returns `{ filter, tab, category, notifications, nextCursor, revision,
 latest, visible }`.
 
 `latest` and `visible` are the inbox's arrival marks (see `counts.latest` and
-`counts.visible` in the [Reference](../reference/configuration.md)), read before the rows.
+`counts.visible` in the [shared prop](../reference/shared-prop.md#counts)), read before the rows.
 Without realtime, the list compares later counts with these marks. So an
 arrival while the server read the page (after the rows, before the shared
 prop) reloads the list once instead of being missed. Rows from a server that
@@ -298,4 +297,4 @@ any other list on screen loads again.
 `useNotifications({ view, initial })` is what the list uses: a view nobody
 renders yet starts on `initial` (its scope, and `items`/`nextCursor`), and
 the server and the hydration render it from there. See
-[Custom UI](./build-your-own.md).
+[`useNotifications`](./use-notifications.md).

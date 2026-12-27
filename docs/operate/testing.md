@@ -1,5 +1,6 @@
 ---
 title: Testing
+description: Test the notifications your app sends, the toasts it shows, snoozes, mutes and preferences.
 ---
 
 # Testing
@@ -361,4 +362,5 @@ The message names what was expected and what was found ("but it is off",
 inbox)").
 
 For how preferences and the pause work, see
-[Preferences and pause](../people/preferences.md).
+[Preferences](../people/preferences.md) and
+[Pause, snooze and mute](../people/pause-snooze-mute.md).

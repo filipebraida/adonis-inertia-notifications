@@ -1,8 +1,13 @@
 ---
 title: Pause, snooze and mute
+description: Let users pause notifications for a while, snooze one item until later, or mute a thread.
 ---
 
 # Pause, snooze and mute
+
+Three ways for a user to get fewer interruptions: pause every notification
+for a while, snooze one item until later, or mute one thread. Pausing is off
+until you turn it on; snoozing and muting are on.
 
 ## Pause notifications
 
@@ -43,7 +48,7 @@ pause: { presets: [15, 60, 'tomorrow'] },
   `arrived { quiet: true }`, like a throttled one. A throttled arrival
   during a pause is quiet too.
 - **Web push follows the inbox.** A quiet arrival is not pushed (see
-  [Web push](../delivery/web-push.md)), and the push is dropped, not kept for the
+  [What pushes and what does not](../delivery/web-push.md#what-pushes-and-what-does-not)), and the push is dropped, not kept for the
   end of the pause. Locked and `critical` notifications push, unless
   `.quiet()` or the throttle made them quiet.
 - A toast your code queues (`ctx.toast`) is not an arrival: it still
@@ -59,6 +64,9 @@ pause: { presets: [15, 60, 'tomorrow'] },
   does nothing until pausing is turned on.
 - If reading the pause fails during a send or a wake, the notification
   arrives with sound and the error is logged.
+
+A pause costs one small query per counts read while pausing is on, and
+nothing while it is off.
 
 ### Mail during a pause
 
@@ -117,15 +125,16 @@ await inbox.resume(target) // true: a pause was running
 - `pausedUntil()` answers `null` while pausing is off.
 - The events are listed under [React to changes](./preferences.md#react-to-changes).
 
-To offer the pause from your own UI, see the hooks in
-[Custom UI](../interface/build-your-own.md).
+To offer the pause from your own UI, see
+[Pause from your own UI](../interface/item-actions.md#pause-from-your-own-ui).
 
 ### The pause on screen
 
 With `pause` in the config, the header of `<NotificationCenter>` (the
 panel) and of `<NotificationList>` (the list page) offers the pause.
-Without it, none of the following shows. See
-[Components](../interface/components.md) for the rest of these components.
+Without it, none of the following shows. See [The bell](../interface/bell.md) and
+[The notifications page](../interface/notifications-page.md) for the rest of
+these components.
 
 - The "More actions" menu exists when "Archive all" **or** the pause is
   offered. It holds a group named "Pause notifications"
@@ -167,6 +176,14 @@ The same in React and Vue. In tests, query the pause by:
 | `[data-inbox-resume]`                   | The Resume button                               |
 | `[data-inbox-pause-announcer]`          | The live region                                 |
 | `[data-inbox-paused]`                   | The bell                                        |
+
+### The pause on the wire
+
+While pausing is on, every `counts` (each answer, each
+realtime message, the shared prop) carries `pausedUntil`: the end as ISO,
+or `null`. The client takes the newest counts by their `at`, so a late
+answer never undoes a newer pause. While pausing is off the field is not
+there, and the shared prop has no `pause` key.
 
 ## Snooze an item
 
@@ -240,7 +257,7 @@ Each item comes back once, however many reads, tabs or commands race for it.
 `until` is an ISO 8601 time with its zone (`Z` or `±HH:MM`). A time without
 a zone is refused with a 422. See [Routes](../reference/routes.md) for all routes.
 
-### Details and limits
+### Limits of a snooze
 
 - `until` is cut to the second and must be in the future. The route allows
   60 seconds of clock skew. `inbox.snooze()` throws a `RangeError` for an
@@ -403,7 +420,7 @@ Without a framework layer, `client.inbox!.mutes()` reads the same list; the
   timed out, but that the re-read shows saved, is relayed to the other tabs
   (`BroadcastChannel`) as its answer would have been.
 
-### Details and limits
+### Limits of a mute
 
 - A group is at most 255 characters. `mute()`, `unmute()` and
   `InboxMessage.group()` throw `E_INBOX_FIELD_TOO_LONG` above that.

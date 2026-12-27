@@ -1,5 +1,6 @@
 ---
 title: Routes
+description: The HTTP routes of the package, their bodies and answers, and when they answer 404.
 ---
 
 # Routes

@@ -1,8 +1,13 @@
 ---
 title: App setup in detail
+description: Styles in a monorepo, client and provider options, time zones and the rules of server rendering.
 ---
 
 # App setup in detail
+
+The details behind [Getting started](./getting-started.md): styles in a
+monorepo, the options of the client and the provider, and the rules of server
+rendering. Come here when a step there needs more than its defaults.
 
 ## Styles in a monorepo
 
@@ -69,7 +74,7 @@ The props are the same in React and Vue.
 | `sharedProp` | The name of the inbox prop, when it is not `inbox`. |
 | `now` | The clock of the server render and of the hydration. Defaults to the counts' `at`. |
 | `timeZone` | The browser's time zone. Defaults to the one the browser wrote to its cookie (see below). The server render and the hydration use it for the day headings, the paused line's hour, the "Snoozed until" line's and the item time title's. Then the browser's zone takes over. A list's own `timeZone` wins for its headings. |
-| `labels` | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Translations and icons](../interface/texts.md). |
+| `labels` | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Texts and languages](../interface/texts.md). |
 | `locale` | The locale of numbers, dates and relative times for everything below (a component's own `locale` wins). |
 
 `now` defaults to the counts' `at`: the server's clock when it read them.
@@ -117,7 +122,7 @@ the server renders the headings in UTC and the rest in its own zone.
 - Never call `setTranslations()` on the server. Its table is global, shared
   by every request whatever its locale. Texts the server renders come from
   the provider's `labels` (one table per request) or from a component's own
-  `labels` prop. See [Translations and icons](../interface/texts.md).
+  `labels` prop. See [Texts and languages](../interface/texts.md).
 - Only times may differ between the server and the browser (an item's time,
   "Snoozed until", the list's day headings). In Vue those elements carry
   `data-allow-mismatch`, so Vue does not warn, and they show the browser's
@@ -153,7 +158,7 @@ hooks as **composables** (`useNotifications`, `useCounts`, `useToasts`,
 `toast`, `runAction`, the parts and the types. The components render the same markup, classes, ARIA, texts
 and keyboard as React's, on the server too. Render props become slots,
 callbacks become events, and the controlled props become `v-model`s: see
-[Components](../interface/components.md) and [Custom UI](../interface/build-your-own.md).
+[React props and Vue slots and events](../interface/components.md#react-props-and-vue-slots-and-events) and [How the Vue composables differ](../interface/build-your-own.md#how-the-vue-composables-differ).
 
 ## Entries and parts
 

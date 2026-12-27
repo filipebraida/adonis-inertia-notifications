@@ -1,5 +1,6 @@
 ---
 title: Upgrading
+description: What changes between versions, what to do about it, and how deprecations work.
 ---
 
 # Upgrading

@@ -1,13 +1,19 @@
 ---
 title: Devices and shared computers
+description: Build a push control with usePush, and what happens to a device when people share a computer.
 ---
 
 # Devices and shared computers
 
+One browser where a user turned [web push](./web-push.md) on is a device. Here
+is how to offer that with a control of your own, and what the package does
+when people share a computer.
+
 ## Build your own control with `usePush`
 
-`usePush()` gives web push on this device, for a control of your own. The
-built-in device control is built on it. Every component shares one store;
+`usePush()` gives web push on this device, for a control of your own. It is the store behind
+the device control of `<NotificationPreferences>` (also exported alone as
+`<PushDevices>`). Every component shares one store;
 outside a component, use `getNotificationsClient().push`.
 
 <!-- react -->
@@ -320,13 +326,3 @@ Remove them where you delete the account:
 await user.delete()
 await inbox.push.forgetOwner({ type: 'users', id: String(user.id), tenantId: null })
 ```
-
-## Turn on web push from your own control with `usePush`
-
-`usePush()` is the store behind the device control of
-`<NotificationPreferences>` (also exported alone as `<PushDevices>`). It
-returns whether this device receives pushes and why it cannot, the actions
-`enable()`, `disable()`, `loadDevices()` and `removeDevice(id)`, and the
-user's other devices. In Vue each field is a read-only ref. The fields, the
-examples and the details are in
-[Build your own control with `usePush`](#build-your-own-control-with-usepush).

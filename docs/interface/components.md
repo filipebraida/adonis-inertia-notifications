@@ -1,5 +1,6 @@
 ---
 title: Ready-made components
+description: The styled components for React and Vue, the shortest setup, keyboard shortcuts and accessibility.
 ---
 
 # Ready-made components
@@ -15,25 +16,25 @@ Each also has a smaller entry of its own, and reads one part of the client,
 which `initNotifications()` must start (see
 [Entries and parts](../start/app-setup.md#entries-and-parts)).
 
-| Component                                                    | What it is                                         | Where it is documented                                                              |
-| ------------------------------------------------------------ | -------------------------------------------------- | ----------------------------------------------------------------------------------- |
-| [`<Toaster>`](./toaster.md#show-toasts-toaster)                          | The toasts. Render one, next to `<App>`.           | This page                                                                           |
-| [`<NotificationCenter>`](./bell.md)   | The bell and its panel, in your layout's header.   | This page                                                                           |
-| [`<NotificationList>`](./notifications-page.md#show-every-notification-on-a-page-notificationlist) | Every notification, on a page of its own. | This page                                                                    |
-| `<NotificationsProvider>`                                    | Wraps the app in both entries, so the server renders the inbox as the page's props describe it. | [Getting started](../start/getting-started.md)  |
-| `<NotificationPreferences>`                                  | The user's preferences table, on a settings page.  | [Preferences and pause](../people/preferences.md)                                 |
-| `<NotificationHoursEditor>`                                  | The editor of the user's notification hours.       | [Digests and notification hours](../people/digests.md)                            |
-| `<PushDevices>`                                              | The web push control on its own.                   | [Web push](../delivery/web-push.md)                                                           |
-| `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useSelection` | Building blocks for a layout of your own. | [Custom UI](./build-your-own.md)                                               |
+| Component | What it is | Where it is documented |
+| --- | --- | --- |
+| `<Toaster>` | The toasts. Render one, next to `<App>`. | [Toasts on screen](./toaster.md) |
+| `<NotificationCenter>` | The bell and its panel, in your layout's header. | [The bell](./bell.md) |
+| `<NotificationList>` | Every notification, on a page of its own. | [The notifications page](./notifications-page.md) |
+| `<NotificationsProvider>` | Wraps the app in both entries, so the server renders the inbox as the page's props describe it. | [Set up the app entries](../start/getting-started.md#set-up-the-app-entries) |
+| `<NotificationPreferences>` | The user's preferences table, on a settings page. | [The preferences screen](../people/preferences-screen.md) |
+| `<NotificationHoursEditor>` | The editor of the user's notification hours. | [Notification hours](../people/notification-hours.md) |
+| `<PushDevices>` | The web push control on its own. | [Web push](../delivery/web-push.md#show-the-device-control) |
+| `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useSelection` | Building blocks for a layout of your own. | [Building blocks](./building-blocks.md) |
 
 How to install the styles and how to write the app entries (React, Vue, SSR)
-is in [Getting started](../start/getting-started.md). Texts, locales and icons are in
-[Translations and icons](./texts.md).
+is in [Getting started](../start/getting-started.md). Texts and locales are in
+[Texts and languages](./texts.md), icons in [Icons](./icons.md).
 
 The components read the client's stores. A notification read in the panel
 shows as read on the page, in another tab and on another device at once. For
 markup that is entirely your own, use the hooks and composables in
-[Custom UI](./build-your-own.md).
+[Build your own notification UI](./build-your-own.md).
 
 They need `tailwind-merge`, a peer dependency most Tailwind and shadcn apps
 already have (`npm i tailwind-merge` otherwise).

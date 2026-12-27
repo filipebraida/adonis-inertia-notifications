@@ -1,8 +1,13 @@
 ---
 title: Item actions in your own UI
+description: Open an item, run its action, snooze it, mute its thread and offer the pause from your own markup.
 ---
 
 # Item actions in your own UI
+
+What a row of your own does when the user opens it, runs its action, snoozes
+it or mutes its thread, and how to offer the pause. The functions come from
+[`useNotifications`](./use-notifications.md).
 
 ## Open an item
 
@@ -127,7 +132,7 @@ still shows it muted. One read after it shows what the server says.
 ## Pause from your own UI
 
 With `pause` in the config (see
-[Preferences and pause](../people/preferences.md)), `pauseOptions` holds
+[Turn pausing on](../people/pause-snooze-mute.md#turn-pausing-on)), `pauseOptions` holds
 the menu's presets and `pausedUntil` the end of the user's pause.
 `pause()` and `resume()` change it:
 

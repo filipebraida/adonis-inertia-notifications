@@ -1,5 +1,6 @@
 ---
 title: Import existing notifications
+description: Bring notifications sent before the inbox existed into it, with their dates and read state.
 ---
 
 # Import existing notifications
@@ -105,7 +106,7 @@ messages' transaction (`useTransaction()`) when they have one; for
 - An imported `key()` row is replaced by a later `key()` send, and an
   imported `once()` row holds its key, as if they had been sent.
 
-## Details and limits
+## What an import does not do
 
 - The item's id is derived from the recipient, its tenant, `sourceId` and
   `sentAt`: a UUID v7 of `sentAt` whose random part is a SHA-256 of the

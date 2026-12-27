@@ -1,5 +1,6 @@
 ---
-title: "The bell: <NotificationCenter>"
+title: The bell
+description: "The NotificationCenter component: the bell, its panel, its props, and how to replace its parts."
 ---
 
 # The bell: `<NotificationCenter>`
@@ -126,8 +127,7 @@ inertiaui/notifications. It receives:
 - Show your own "Mark all as read" and "Archive all" only while
   `canMarkAllRead` and `canArchiveAll` are true. Neither is offered in the
   Snoozed list. `markAllRead()` and `archiveAll()` do nothing otherwise.
-- The pause props are described with `<InboxHeader>` in
-  [Custom UI](./build-your-own.md).
+- The pause props are described with [`<InboxHeader>`](./building-blocks.md#inboxheader).
 
 ## Custom items without click handlers
 

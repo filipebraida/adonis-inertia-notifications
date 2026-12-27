@@ -1,5 +1,6 @@
 ---
 title: Database tables
+description: The tables and migrations of the package, their columns and indexes, and the rules for MySQL.
 ---
 
 # Database tables
@@ -85,8 +86,8 @@ nullable), `created_at`, `updated_at`. The unique index
 the channel.
 
 A row is a choice the user made (a category on a channel), a channel's own
-switch (category `*`), or the person's settings (category and channel `*`),
-which hold the pause. This is why `*` is refused as a key in the config.
+switch (category `*`), or the person's settings (category and channel `*`,
+tenant `''`), which hold the pause. This is why `*` is refused as a key in the config.
 
 ## `inbox_push_subscriptions`
 
