@@ -306,3 +306,68 @@ for (const width of [1280, 390]) {
     await live.done()
   })
 }
+
+test('a click on "Run it" before the demo loads is kept', async () => {
+  const { page, done } = await open('', {}, (it) =>
+    it.route('**/Live*.js', async (route) => {
+      await new Promise((ready) => setTimeout(ready, 1500))
+      await route.continue()
+    })
+  )
+  // `open` waits for the demo: load again, and click at once.
+  await page.reload({ waitUntil: 'load' })
+  await page.waitForTimeout(300)
+  await button(page, 'Run it').click()
+  assert.equal(await page.locator(LIVE).count(), 0)
+  await page.locator(`${LIVE} [data-inbox-item]`).nth(2).waitFor()
+  await done()
+})
+
+for (const width of [390, 1000, 1280]) {
+  test(`at ${width}px the switch stays in reach down the page, and keeps the place`, async () => {
+    const { page, done } = await open('custom-ui', { viewport: { width, height: 844 } })
+    const heading = page.locator('.vp-doc h2').nth(3)
+    await heading.evaluate((it) => window.scrollTo(0, it.getBoundingClientRect().top - 300))
+    await page.waitForTimeout(300)
+    const top = () => heading.evaluate((it) => it.getBoundingClientRect().top)
+    const before = await top()
+    const vue = button(page, 'Vue')
+    assert.equal(await vue.count(), 1)
+    const box = (await vue.boundingBox())!
+    assert.ok(box.y >= 0 && box.y < 300, `the switch is at ${box.y}px`)
+    const covered = await page.locator('.VPLocalNav button:visible').evaluateAll(
+      (all, [left, right]) =>
+        all.filter((it) => {
+          const own = it.getBoundingClientRect()
+          return own.left < right && own.right > left
+        }).length,
+      [(await button(page, 'React').boundingBox())!.x, box.x + box.width]
+    )
+    assert.equal(covered, 0)
+    await vue.click()
+    await page.waitForTimeout(300)
+    assert.equal((await sides(page)).vue, true)
+    assert.ok(Math.abs((await top()) - before) < 3, `from ${before}px to ${await top()}px`)
+    await done()
+  })
+}
+
+test('what the shared text names shows for Vue too', async () => {
+  const { page, done } = await open('web-push')
+  await button(page, 'Vue').click()
+  for (const [path, code] of [
+    ['web-push', 'export function applyMuted()'],
+    ['components', "inertia.render('notifications', await inbox.page(ctx))"],
+    ['translations-and-icons', '`number` the count itself'],
+  ]) {
+    await page.goto(site.url + path, { waitUntil: 'networkidle' })
+    const shown = await page
+      .locator('.vp-doc pre')
+      .evaluateAll((all) => all.filter((it) => it.checkVisibility()).map((it) => it.textContent))
+    assert.ok(
+      shown.some((text) => text!.includes(code)),
+      `${path}: ${code}`
+    )
+  }
+  await done()
+})

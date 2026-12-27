@@ -2,8 +2,8 @@
 layout: landing
 sidebar: false
 pageClass: landing
-title: Home
-titleTemplate: false
+title: adonis-inertia-notifications
+titleTemplate: Notifications for AdonisJS and Inertia
 description: A notification inbox, a bell and toasts for AdonisJS apps that use Inertia, with React or Vue.
 home:
   note: AdonisJS and Inertia, in React and Vue

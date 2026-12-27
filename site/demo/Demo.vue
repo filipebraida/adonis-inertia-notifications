@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onMounted, ref, useTemplateRef } from 'vue'
+import { defineAsyncComponent, onMounted, ref, useTemplateRef, watch } from 'vue'
 
 import DemoStill from './DemoStill.vue'
 import './demo.css'
@@ -14,7 +14,20 @@ const mounted = ref(false)
 const live = useTemplateRef<{ run?: () => void }>('live')
 onMounted(() => (mounted.value = true))
 
-defineExpose({ run: () => live.value?.run?.() })
+// A click that comes before the components do runs once they are here.
+let waiting = false
+watch(live, (loaded) => {
+  if (!waiting || !loaded?.run) return
+  waiting = false
+  loaded.run()
+})
+
+defineExpose({
+  run() {
+    if (live.value?.run) live.value.run()
+    else waiting = true
+  },
+})
 </script>
 
 <template>

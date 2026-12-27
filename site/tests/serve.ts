@@ -34,8 +34,8 @@ export async function serve(dir: string) {
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}${BASE}`,
     close: () => {
-      server.closeAllConnections()
       server.close()
+      server.closeAllConnections()
     },
   }
 }

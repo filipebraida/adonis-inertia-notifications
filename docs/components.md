@@ -816,15 +816,16 @@ Return `inbox.page(ctx)` from the route and hand its props to the list as
 they are. Without `initial`, the server renders only the header and the
 loading state.
 
+```ts
+// controller
+return inertia.render('notifications', await inbox.page(ctx))
+```
+
 <!-- react -->
 
 **React**
 
 ```tsx
-// controller
-return inertia.render('notifications', await inbox.page(ctx))
-
-// page
 // The page's props as the browser gets them (`notifications` is `{ data }`).
 // JSON-shaped, so the page types AdonisJS generates accept `inbox.page()`.
 import type { NotificationListPageProps } from 'adonis-inertia-notifications/react'
@@ -837,8 +838,6 @@ export default function Notifications(props: NotificationListPageProps) {
 <!-- vue -->
 
 **Vue**
-
-The controller is the same.
 
 <!-- mirror: examples/vue/inertia/pages/notifications.vue -->
 

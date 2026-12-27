@@ -12,5 +12,8 @@ const { frontmatter } = useData()
     <template #doc-before>
       <FrameworkSwitch v-if="frontmatter.hasFrameworks" />
     </template>
+    <template #aside-top>
+      <FrameworkSwitch v-if="frontmatter.hasFrameworks" />
+    </template>
   </DefaultTheme.Layout>
 </template>

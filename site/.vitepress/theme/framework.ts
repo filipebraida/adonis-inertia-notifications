@@ -21,8 +21,14 @@ export function useFramework() {
       framework.value = document.documentElement.dataset.framework === 'vue' ? 'vue' : 'react'
     },
     choose(choice: Framework) {
+      // The sides differ in height: keep the heading being read where it is.
+      const heading = [...document.querySelectorAll('.vp-doc :is(h1, h2, h3, h4)')].find(
+        (it) => it.getBoundingClientRect().top > 0
+      )
+      const before = heading?.getBoundingClientRect().top ?? 0
       framework.value = choice
       document.documentElement.dataset.framework = choice
+      if (heading) window.scrollBy(0, heading.getBoundingClientRect().top - before)
       try {
         localStorage.setItem(KEY, choice)
       } catch {

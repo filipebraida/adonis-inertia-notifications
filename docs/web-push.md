@@ -147,26 +147,48 @@ function MuteToggle() {
 
 **Vue**
 
+```ts
+// inertia/muted.ts: the mute switch is the app's
+import { getNotificationsClient } from 'adonis-inertia-notifications/vue'
+
+const MUTED = 'notifications-muted'
+const SOUND = true // or '/sounds/ping.mp3'
+
+export function readMuted() {
+  try {
+    return localStorage.getItem(MUTED) === '1'
+  } catch {
+    return false // no storage (the server, a blocked private window): not muted
+  }
+}
+
+// Call once at startup, after `initNotifications()`.
+export function applyMuted() {
+  getNotificationsClient()?.configure({ alerts: { sound: readMuted() ? false : SOUND } })
+}
+
+export function setMuted(muted: boolean) {
+  try {
+    localStorage.setItem(MUTED, muted ? '1' : '0')
+  } catch {}
+  getNotificationsClient()?.configure({ alerts: { sound: muted ? false : SOUND } })
+}
+```
+
 ```vue
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
-import {
-  getNotificationsClient,
-  requestNotificationPermission,
-} from 'adonis-inertia-notifications/vue'
+import { requestNotificationPermission } from 'adonis-inertia-notifications/vue'
+import { readMuted, setMuted } from '~/muted'
 
 // Asks from a click: browsers refuse (or hide) a prompt that comes on load.
 // The permission is read once mounted, so the server render matches.
 const permission = ref<NotificationPermission>('denied')
-const MUTED = 'notifications-muted'
-const SOUND = true // or '/sounds/ping.mp3'
 const muted = ref(false)
 
 onMounted(() => {
   if (typeof Notification === 'function') permission.value = Notification.permission
-  try {
-    muted.value = localStorage.getItem(MUTED) === '1'
-  } catch {} // no storage (a blocked private window): not muted
+  muted.value = readMuted()
 })
 
 async function allow() {
@@ -174,11 +196,8 @@ async function allow() {
 }
 
 function toggleMute() {
-  try {
-    localStorage.setItem(MUTED, muted.value ? '0' : '1')
-  } catch {}
-  getNotificationsClient()?.configure({ alerts: { sound: muted.value ? SOUND : false } })
   muted.value = !muted.value
+  setMuted(muted.value)
 }
 </script>
 

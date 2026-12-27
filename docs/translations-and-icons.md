@@ -115,11 +115,7 @@ in an app with more than one language, or in an app rendered on the server.
   `locale`, each side uses its default locale, and a server and a browser
   rarely have the same one.
 
-<!-- react -->
-
-**React**
-
-```tsx
+```ts
 // both entries: one table per render, from the page's locale
 function labelsFor(locale: string): NotificationLabels {
   const t = messages[locale] // your i18n
@@ -132,7 +128,13 @@ function labelsFor(locale: string): NotificationLabels {
     // …
   }
 }
+```
 
+<!-- react -->
+
+**React**
+
+```tsx
 <NotificationsProvider
   page={props.initialPage}
   labels={labelsFor(props.initialPage.props.locale)}

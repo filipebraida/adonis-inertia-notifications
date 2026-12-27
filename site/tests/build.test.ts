@@ -81,3 +81,7 @@ test('the site has one copy of Vue', async () => {
       copies.push(name)
   assert.equal(copies.length, 1, copies.join(', '))
 })
+
+test('the title of the home names the package', async () => {
+  assert.match(await page('index.html'), /<title>adonis-inertia-notifications \| [^<]+<\/title>/)
+})
