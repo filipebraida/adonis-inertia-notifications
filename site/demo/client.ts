@@ -25,7 +25,11 @@ export function createDemo(): Demo {
   /** A UUID v7, whose order is the order of arrival. */
   const uuid = (time: number) => {
     const hex = time.toString(16).padStart(12, '0')
-    return `${hex.slice(0, 8)}-${hex.slice(8)}-7${crypto.randomUUID().slice(15)}`
+    // Not crypto.randomUUID(): a page on plain http does not have it.
+    const random = [...crypto.getRandomValues(new Uint8Array(10))]
+      .map((byte) => byte.toString(16).padStart(2, '0'))
+      .join('')
+    return `${hex.slice(0, 8)}-${hex.slice(8)}-7${random.slice(0, 3)}-8${random.slice(3, 6)}-${random.slice(6, 18)}`
   }
   const make = (time: number, title: string, body: string, more: Partial<InboxItem> = {}) => {
     const item: InboxItem = {

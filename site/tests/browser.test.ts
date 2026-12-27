@@ -371,3 +371,12 @@ test('what the shared text names shows for Vue too', async () => {
   }
   await done()
 })
+
+test('the demo runs on a plain http address, which has no crypto.randomUUID', async () => {
+  const { page, done } = await open('', {}, (it) =>
+    it.addInitScript(() => Reflect.deleteProperty(Crypto.prototype, 'randomUUID'))
+  )
+  await button(page, 'Run it').click()
+  await page.locator(`${LIVE} [data-inbox-item]`).nth(2).waitFor()
+  await done()
+})
