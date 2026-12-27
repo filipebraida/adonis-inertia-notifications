@@ -450,10 +450,10 @@ With `.useTransaction(trx)`, the realtime "arrived" event and the web push
 wait for the commit.
 
 If you pass a **nested** transaction (a savepoint), the "arrived" event fires
-when the savepoint is released, not when the outer transaction commits. Its
-counts are read inside the transaction, so they can miss what others commit
-before it. Pass the outer transaction when the event must wait for the real
-commit.
+when the outermost transaction commits from Lucid 22.6 on, and when the
+savepoint is released in earlier versions. Either way its counts are read
+inside the transaction, so they can miss what others commit before it. Pass
+the outer transaction to have them read after the commit.
 
 ### Deadlocks with `.key()` on MySQL
 

@@ -1,6 +1,10 @@
 import type { TransactionClientContract } from '@adonisjs/lucid/types/database'
 
-/** Whether a transaction is a savepoint: its `after('commit')` hooks run on release, with the outer transaction still open. */
+/**
+ * Whether a transaction is a savepoint. Before Lucid 22.6 its `after('commit')`
+ * hooks run on release, with the outer transaction still open; from 22.6 on,
+ * once the outermost one committed.
+ */
 export function isNested(trx: TransactionClientContract): boolean {
   return Boolean((trx.knexClient as { parentTransaction?: unknown }).parentTransaction)
 }

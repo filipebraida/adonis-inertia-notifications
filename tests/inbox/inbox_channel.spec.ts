@@ -278,17 +278,18 @@ test.group('Inbox channel', (group) => {
   })
 
   test('inside a savepoint, the counts still include the new row', async ({ assert }) => {
-    // The hook of a nested transaction runs when the savepoint is released,
-    // while the outer one is still open: only it can see the row.
+    // Before Lucid 22.6 the hook of a nested transaction runs when the
+    // savepoint is released, with the outer one still open: only it can see
+    // the row. Later versions run it once the outer one committed.
     const { db, facteur, manager, broadcaster, arrived } = await setup()
     manager.setBroadcaster(broadcaster)
     await db.transaction(async (outer) => {
       await outer.transaction(async (trx) => {
         await facteur.notification(InvoicePaidNotification).params({ trx }).to(user).send()
       })
-      assert.lengthOf(arrived, 1)
-      assert.containsSubset(arrived[0].payload.counts, { unread: 1, unseen: 1 })
     })
+    assert.lengthOf(arrived, 1)
+    assert.containsSubset(arrived[0].payload.counts, { unread: 1, unseen: 1 })
   })
 
   test('inside a transaction, nothing is published on rollback', async ({ assert }) => {

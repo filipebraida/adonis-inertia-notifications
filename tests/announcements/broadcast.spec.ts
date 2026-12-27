@@ -173,7 +173,7 @@ test.group('announcements | told on the announcement channels', (group) => {
   // the root (past 10, Node warns MaxListenersExceededWarning), or if one is
   // left behind once the root settles.
   for (const end of ['commit', 'rollback'] as const) {
-    test(`twelve nested publishes under one root share one listener (${end})`, async ({
+    test(`twelve nested publishes under one root add one listener at most (${end})`, async ({
       assert,
     }) => {
       const { db, manager, announcements } = await setup()
@@ -196,7 +196,8 @@ test.group('announcements | told on the announcement channels', (group) => {
       }
       await outer[end]()
       await new Promise((r) => setTimeout(r, 0))
-      assert.equal(during - start, 1)
+      // None from Lucid 22.6 on, whose hooks wait for the root themselves.
+      assert.isAtMost(during - start, 1)
       assert.equal(root.listenerCount('query'), start)
       assert.lengthOf(announcements(), end === 'commit' ? 12 : 0)
     })
