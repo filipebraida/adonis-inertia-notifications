@@ -1,10 +1,308 @@
-/* The choice hides the other side and the names. Without JavaScript both show. */
-html[data-framework='react'] [data-framework='vue'],
-html[data-framework='vue'] [data-framework='react'],
-html[data-framework] .framework-label {
+@import '@fontsource-variable/public-sans/wght.css';
+@import '@fontsource-variable/public-sans/wght-italic.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+
+:root {
+  --docs-heading: #18201b;
+  --docs-on-accent: #ffffff;
+  --docs-dot: #f2bd1d;
+  --docs-footer-bg: #163e28;
+  --docs-footer-text: #c5d6ca;
+
+  --vp-c-bg: #ffffff;
+  --vp-c-bg-alt: #eef2ef;
+  --vp-c-bg-elv: #ffffff;
+  --vp-c-bg-soft: #eef2ef;
+  --vp-c-border: #c9d1cc;
+  --vp-c-divider: #e0e5e2;
+  --vp-c-gutter: #e0e5e2;
+  --vp-c-text-1: #3f4a44;
+  --vp-c-text-2: #5c6862;
+  --vp-c-text-3: #5c6862;
+  --vp-c-brand-1: #1e4e25;
+  --vp-c-brand-2: #1e4e25;
+  --vp-c-brand-3: #1e4e25;
+  --vp-c-brand-soft: #eef2ef;
+  --vp-c-default-soft: #e0e5e2;
+
+  --vp-font-family-base: 'Public Sans Variable', system-ui, sans-serif;
+  --vp-font-family-mono: 'JetBrains Mono Variable', ui-monospace, monospace;
+  --vp-sidebar-width: 288px;
+  --vp-sidebar-bg-color: var(--vp-c-bg);
+  --vp-code-bg: var(--vp-c-bg-soft);
+  --vp-code-color: var(--docs-heading);
+  --vp-code-block-color: var(--docs-heading);
+  --vp-code-block-bg: var(--vp-c-bg-soft);
+  --vp-code-line-height: 1.65;
+  --vp-code-copy-code-bg: var(--vp-c-bg);
+  --vp-local-search-highlight-bg: var(--vp-c-brand-1);
+  --vp-local-search-highlight-text: var(--docs-on-accent);
+}
+
+.dark {
+  --docs-heading: #eef2ef;
+  --docs-on-accent: #10210f;
+
+  --vp-c-bg: #111613;
+  --vp-c-bg-alt: #18201b;
+  --vp-c-bg-elv: #18201b;
+  --vp-c-bg-soft: #1b241f;
+  --vp-c-border: #44524a;
+  --vp-c-divider: #2c3630;
+  --vp-c-gutter: #2c3630;
+  --vp-c-text-1: #c3ccc6;
+  --vp-c-text-2: #9aa69f;
+  --vp-c-text-3: #9aa69f;
+  --vp-c-brand-1: #93cda0;
+  --vp-c-brand-2: #93cda0;
+  --vp-c-brand-3: #93cda0;
+  --vp-c-brand-soft: #1b241f;
+  --vp-c-default-soft: #2c3630;
+}
+
+:focus-visible {
+  outline: 3px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+}
+
+/* Header */
+
+.VPNavBarTitle .title {
+  font-size: 17px;
+  border-bottom-color: transparent !important;
+  color: var(--docs-heading);
+}
+
+.VPNavBar.has-sidebar .divider {
+  padding-left: 0 !important;
+}
+
+.VPNavBarMenuLink.active {
+  font-weight: 600;
+  color: var(--docs-heading) !important;
+}
+
+/* Sidebar and "On this page" */
+
+.VPSidebarItem.level-0 {
+  padding-bottom: 8px !important;
+}
+
+.VPSidebar .group {
+  border-top: 0 !important;
+  padding-top: 4px !important;
+}
+
+.VPSidebarItem.level-0 > .item > .text {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--docs-heading) !important;
+}
+
+.VPSidebarItem.level-1 .link {
+  margin: 0 -12px;
+  padding: 3px 12px;
+  border-radius: 8px;
+}
+
+.VPSidebarItem.level-1 .link > .text {
+  font-size: 15px;
+  font-weight: 400;
+  color: var(--vp-c-text-1);
+}
+
+.VPSidebarItem.level-1.is-active > .item > .link {
+  background: var(--vp-c-bg-soft);
+}
+
+.VPSidebarItem.level-1.is-active > .item > .link > .text {
+  font-weight: 600;
+}
+
+.VPSidebarItem .items {
+  border-left: 0 !important;
+}
+
+.VPDocAsideOutline .content {
+  border-left: 0;
+  padding-left: 0;
+}
+
+.VPDocAsideOutline .outline-marker {
   display: none;
 }
 
+.VPDocAsideOutline .outline-title,
+.outline-link.active {
+  font-weight: 600;
+  color: var(--docs-heading);
+}
+
+/* Text */
+
+@media (min-width: 1280px) {
+  .VPDoc .content {
+    padding-right: 0 !important;
+  }
+
+  .VPDoc.has-aside .content-container {
+    max-width: 760px !important;
+  }
+}
+
+.vp-doc {
+  line-height: 1.65;
+}
+
+.vp-doc p {
+  line-height: inherit;
+}
+
+.vp-doc :is(h1, h2, h3, h4, h5, h6, strong) {
+  color: var(--docs-heading);
+  text-wrap: balance;
+}
+
+.vp-doc h1 {
+  margin-bottom: 24px;
+  font-size: clamp(32px, 6vw, 44px);
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  overflow-wrap: break-word;
+}
+
+.vp-doc h2 {
+  margin-top: 44px;
+  border-top: 0;
+  padding-top: 0;
+  font-size: 26px;
+}
+
+.vp-doc h2 .header-anchor {
+  top: 0;
+}
+
+.vp-doc a {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.vp-doc a:hover {
+  text-decoration: underline;
+}
+
+.vp-doc :not(pre) > code {
+  border-radius: 5px;
+  padding: 2px 6px;
+  overflow-wrap: anywhere;
+}
+
+.vp-doc :is(h1, h2, h3, h4) > code {
+  padding: 0;
+  background: none;
+}
+
+.vp-doc td code {
+  overflow-wrap: normal;
+}
+
+/* A note */
+.vp-doc blockquote {
+  position: relative;
+  border-left: 0;
+  border-radius: 12px;
+  padding: 16px 20px 16px 40px;
+  background: var(--vp-c-bg-soft);
+  color: inherit;
+}
+
+.vp-doc blockquote::before {
+  position: absolute;
+  top: 25px;
+  left: 20px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--docs-dot);
+  content: '';
+}
+
+.vp-doc tr,
+.vp-doc tr:nth-child(2n),
+.vp-doc th {
+  background: none;
+}
+
+.vp-doc thead tr {
+  border-top: 0;
+}
+
+.vp-doc :is(th, td) {
+  border: 0;
+  padding: 11px 16px 11px 0;
+  font-size: 15px;
+  vertical-align: top;
+}
+
+.vp-doc th {
+  color: var(--docs-heading);
+}
+
+@media (min-width: 640px) {
+  .vp-doc div[class*='language-'] {
+    border-radius: 12px;
+  }
+}
+
+/* React or Vue */
+
+.framework-switch {
+  display: inline-flex;
+  margin-bottom: 20px;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.framework-switch button {
+  min-height: 38px;
+  border-radius: 7px;
+  padding: 0 16px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--vp-c-text-1);
+}
+
+/* By the attribute of <html>, which is right before the page starts running. */
+html[data-framework='react'] .framework-switch [data-choice='react'],
+html[data-framework='vue'] .framework-switch [data-choice='vue'] {
+  background: var(--vp-c-brand-1);
+  color: var(--docs-on-accent);
+}
+
+/* The choice hides the other side and the names. Without JavaScript both show. */
+html[data-framework='react'] [data-framework='vue'],
+html[data-framework='vue'] [data-framework='react'],
+html[data-framework] .framework-label,
 html:not([data-framework]) .framework-switch {
   display: none;
+}
+
+/* Footer */
+
+.VPFooter {
+  border-top: 0 !important;
+  background: var(--docs-footer-bg) !important;
+}
+
+.VPFooter .container {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 24px;
+  max-width: 1180px;
+}
+
+.VPFooter p {
+  color: var(--docs-footer-text) !important;
 }

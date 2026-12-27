@@ -4,6 +4,7 @@ import { frameworkBlocks } from './plugins/framework'
 import { fromSite } from './plugins/imports'
 import { outsideLinks } from './plugins/links'
 import { slug } from './plugins/slug'
+import { codeTheme } from './theme/code'
 import { FRAMEWORK_SCRIPT } from './theme/framework'
 
 const REPO = 'filipebraida/adonis-inertia-notifications'
@@ -29,6 +30,7 @@ export default defineConfig({
   sitemap: { hostname: `https://filipe.braida.com.br${BASE}` },
   head: [['script', {}, FRAMEWORK_SCRIPT]],
   markdown: {
+    theme: codeTheme,
     anchor: { slugify: slug },
     config: (md) => {
       frameworkBlocks(md)
@@ -44,6 +46,10 @@ export default defineConfig({
     editLink: {
       pattern: `https://github.com/${REPO}/edit/main/docs/:path`,
       text: 'Edit on GitHub',
+    },
+    footer: {
+      message: 'MIT license',
+      copyright: 'For AdonisJS 7 with Inertia, in React 19 or Vue 3.5',
     },
     nav: [
       { text: 'Docs', link: '/getting-started', activeMatch: '^/(?!reference|$)' },
