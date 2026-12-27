@@ -36,6 +36,7 @@
     "coverage",
     "playground",
     "examples",
+    "site",
     "tests/types/vue_templates"
   ]
 }

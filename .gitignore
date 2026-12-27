@@ -12,3 +12,5 @@ examples/vue/*.tgz
 examples/vue/.env
 examples/vue/package-lock.json
 docs/superpowers/
+site/.vitepress/dist/
+site/.vitepress/cache/

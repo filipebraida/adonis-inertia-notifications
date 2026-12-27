@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict'
+import { existsSync } from 'node:fs'
+import { readdir, readFile } from 'node:fs/promises'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { slug } from '../.vitepress/plugins/slug.ts'
+
+const BASE = '/adonis-inertia-notifications/'
+const DIST = fileURLToPath(new URL('../.vitepress/dist/', import.meta.url))
+const DOCS = fileURLToPath(new URL('../../docs/', import.meta.url))
+const REPO = 'https://github.com/filipebraida/adonis-inertia-notifications'
+
+const files = async () =>
+  (await readdir(DIST, { recursive: true })).map((name) => name.replaceAll('\\', '/'))
+const page = (name: string) => readFile(DIST + name, 'utf8')
+const pages = async () => (await files()).filter((name) => name.endsWith('.html'))
+const ids = (html: string) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))
+
+test('every page of docs/ is on the site, and the working notes are not', async () => {
+  const docs = (await readdir(DOCS)).filter((name) => name.endsWith('.md'))
+  assert.ok(docs.length >= 17)
+  for (const name of docs) assert.ok(existsSync(DIST + name.replace(/\.md$/, '.html')), name)
+  assert.deepEqual(
+    (await files()).filter((name) => name.includes('superpowers')),
+    []
+  )
+  for (const name of await pages()) assert.ok(!(await page(name)).includes('superpowers'), name)
+})
+
+test('every internal link reaches a page and a heading', async () => {
+  const broken: string[] = []
+  let checked = 0
+  for (const name of await pages()) {
+    if (name === '404.html') continue
+    const html = await page(name)
+    for (const [, href] of html.matchAll(/<a\s[^>]*?href="([^"]+)"/g)) {
+      const url = new URL(href, `https://docs.test${BASE}${name.replace(/(index)?\.html$/, '')}`)
+      if (url.origin !== 'https://docs.test') continue
+      checked++
+      const anchor = url.hash.slice(1)
+      const target = `${url.pathname.replace(BASE, '') || 'index'}.html`
+      if (!existsSync(DIST + target)) broken.push(`${name}: ${href} (no page)`)
+      else if (anchor && !ids(await page(target)).has(decodeURIComponent(anchor)))
+        broken.push(`${name}: ${href} (no heading)`)
+    }
+  }
+  assert.ok(checked > 200)
+  assert.deepEqual(broken, [])
+})
+
+test('a link to a file outside docs/ goes to GitHub', async () => {
+  assert.ok((await page('getting-started.html')).includes(`href="${REPO}/blob/main/examples/vue"`))
+})
+
+test("headings have GitHub's anchors", async () => {
+  assert.equal(slug('1. Add the channel'), '1-add-the-channel')
+  assert.equal(slug('`<Toaster>` and `toast`'), 'toaster-and-toast')
+  assert.ok(ids(await page('components.html')).has('show-toasts-toaster'))
+})
+
+test('nothing loads from another domain', async () => {
+  const outside: string[] = []
+  for (const name of await files()) {
+    if (name.endsWith('.html')) {
+      for (const [tag] of (await page(name)).matchAll(/<(?:link|script|img|iframe)\s[^>]*>/g))
+        if (/\s(?:src|href)="(?:https?:)?\/\//.test(tag) && !/rel="canonical"/.test(tag))
+          outside.push(`${name}: ${tag}`)
+    }
+    if (name.endsWith('.css'))
+      for (const [url] of (await page(name)).matchAll(/url\(["']?(?:https?:)?\/\/[^)]*\)/g))
+        outside.push(`${name}: ${url}`)
+  }
+  assert.deepEqual(outside, [])
+})
