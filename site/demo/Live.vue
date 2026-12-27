@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount } from 'vue'
+import { onBeforeUnmount, useTemplateRef, watch } from 'vue'
 
 import {
   arrivalToasts,
@@ -14,6 +14,7 @@ import { NotificationCenter, NotificationList } from 'adonis-inertia-notificatio
 import { Toaster } from 'adonis-inertia-notifications/vue/toaster'
 
 import { createDemo } from './client'
+import { animateArrivals } from './motion'
 
 const demo = createDemo()
 const client = initNotifications(demo.bindings, {
@@ -22,12 +23,17 @@ const client = initNotifications(demo.bindings, {
 demo.start()
 onBeforeUnmount(() => client.destroy())
 
+const root = useTemplateRef<HTMLElement>('root')
+watch(root, (element, _before, cleanup) => {
+  if (element) cleanup(animateArrivals(element))
+})
+
 defineExpose({ run: demo.send })
 </script>
 
 <template>
   <!-- vp-raw: VitePress leaves the links inside alone. -->
-  <div class="demo vp-raw" data-demo="live">
+  <div ref="root" class="demo vp-raw" data-demo="live">
     <div class="demo-bar">
       Your app
       <NotificationCenter locale="en" />

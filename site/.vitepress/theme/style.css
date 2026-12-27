@@ -6,6 +6,7 @@
   --docs-heading: #18201b;
   --docs-on-accent: #ffffff;
   --docs-dot: #f2bd1d;
+  --docs-line: #c9ddce;
   --docs-footer-bg: #163e28;
   --docs-footer-text: #c5d6ca;
 
@@ -42,6 +43,7 @@
 .dark {
   --docs-heading: #eef2ef;
   --docs-on-accent: #10210f;
+  --docs-line: #2f5a3b;
 
   --vp-c-bg: #111613;
   --vp-c-bg-alt: #18201b;
@@ -84,6 +86,10 @@
 
 /* Sidebar and "On this page" */
 
+.VPSidebar .nav {
+  padding-top: 12px;
+}
+
 .VPSidebarItem.level-0 {
   padding-bottom: 8px !important;
 }
@@ -101,7 +107,7 @@
 
 .VPSidebarItem.level-1 .link {
   margin: 0 -12px;
-  padding: 3px 12px;
+  padding: 1px 12px;
   border-radius: 8px;
 }
 
@@ -457,12 +463,25 @@ html:not([data-framework]) .framework-switch {
   .home-demo > div:first-child {
     flex-grow: 1.2;
   }
+}
 
-  /* In sight while the reader is down at the button. */
-  .home-demo > div:last-child {
-    position: sticky;
-    top: calc(var(--vp-nav-height) + 24px);
-  }
+.home-demo header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.home-demo header .home-button {
+  flex: none;
+}
+
+/* The full width of the block, for the light that runs over it. */
+.home-demo .vp-doc .line {
+  display: inline-block;
+  margin: 0 -24px;
+  padding: 0 24px;
+  width: calc(100% + 48px);
 }
 
 .home-demo h2 {
@@ -537,5 +556,54 @@ html:not([data-framework]) .framework-switch {
 @media (max-width: 860px) {
   .home-feature-arrow {
     display: none;
+  }
+}
+
+/* Motion */
+
+@media (prefers-reduced-motion: no-preference) {
+  .home-button {
+    transition: transform 0.15s;
+  }
+
+  .home-button:active {
+    transform: scale(0.96);
+  }
+
+  .framework-switch button {
+    transition:
+      background-color 0.2s,
+      color 0.2s;
+  }
+
+  .home-feature-arrow {
+    transition: transform 0.2s;
+  }
+
+  .home-feature:hover .home-feature-arrow {
+    transform: translateX(6px);
+  }
+
+  .home-hero > * {
+    animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+
+  .home-hero > :nth-child(2) {
+    animation-delay: 0.05s;
+  }
+
+  .home-hero > :nth-child(3) {
+    animation-delay: 0.1s;
+  }
+
+  .home-hero > :nth-child(4) {
+    animation-delay: 0.15s;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
   }
 }

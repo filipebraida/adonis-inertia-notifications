@@ -380,3 +380,52 @@ test('the demo runs on a plain http address, which has no crypto.randomUUID', as
   await page.locator(`${LIVE} [data-inbox-item]`).nth(2).waitFor()
   await done()
 })
+
+/** The names of the animations running inside an element, one frame at a time, for a second. */
+const motion = (page: Page) =>
+  page.evaluate(async () => {
+    const seen = new Set<string>()
+    const until = performance.now() + 1000
+    while (performance.now() < until) {
+      for (const animation of document.querySelector('.home')!.getAnimations({ subtree: true }))
+        if (animation.id) seen.add(animation.id)
+      await new Promise(requestAnimationFrame)
+    }
+    return [...seen].sort()
+  })
+
+test('"Run it" sits beside the page it changes, which scrolls with the rest', async () => {
+  const { page, done } = await open('')
+  const run = (await button(page, 'Run it').boundingBox())!
+  const demo = (await page.locator(LIVE).boundingBox())!
+  assert.ok(run.x > demo.x && run.y < demo.y && demo.y - run.y < 100)
+  await page.evaluate(() => window.scrollBy(0, 400))
+  assert.equal(Math.round((await page.locator(LIVE).boundingBox())!.y), Math.round(demo.y - 400))
+  await done()
+})
+
+test('a run moves from the code to the page', async () => {
+  const { page, done } = await open('')
+  await button(page, 'Run it').click()
+  assert.deepEqual(await motion(page), ['arrive', 'count', 'line'])
+  assert.equal(await page.locator(`${LIVE} [data-inbox-item]`).count(), 3)
+  await done()
+})
+
+test('with reduced motion a run changes the page and moves nothing', async () => {
+  const { page, done } = await open('', { reducedMotion: 'reduce' })
+  await button(page, 'Run it').click()
+  assert.deepEqual(await motion(page), [])
+  assert.equal(await page.locator(`${LIVE} [data-inbox-item]`).count(), 3)
+  await done()
+})
+
+test('the menu shows every page, with nothing to open', async () => {
+  const { page, done } = await open('realtime')
+  const menu = page.locator('#VPSidebarNav')
+  const links = menu.getByRole('link')
+  assert.ok((await links.count()) >= PAGES.length - 1)
+  for (const link of await links.all()) assert.equal(await link.isVisible(), true)
+  assert.equal(await menu.locator('.collapsible').count(), 0)
+  await done()
+})

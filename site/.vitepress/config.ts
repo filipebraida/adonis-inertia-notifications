@@ -16,7 +16,6 @@ type Link = [text: string, page: string]
 
 const group = (text: string, links: Link[]): DefaultTheme.SidebarItem => ({
   text,
-  collapsed: true,
   items: links.map(([label, link]) => ({ text: label, link })),
 })
 

@@ -11,7 +11,7 @@ home:
   text: A notification inbox, a bell and toasts for your app. You declare the message beside your mail, and every page that person has open keeps up.
   start: { text: Get started, link: /getting-started }
   command: node ace add adonis-inertia-notifications
-  code: { title: Your code, text: One class for every channel. }
+  code: { title: Your code, text: One class for every channel., runs: 6 }
   demo: { title: Their page, text: 'The toast, the count and the list, without a reload.', run: Run it }
   features:
     title: What each person gets

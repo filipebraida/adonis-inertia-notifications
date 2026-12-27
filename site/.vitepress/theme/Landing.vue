@@ -6,6 +6,27 @@ import Demo from '../../demo/Demo.vue'
 
 const { frontmatter } = useData()
 const demo = useTemplateRef<{ run(): void }>('demo')
+const code = useTemplateRef<HTMLElement>('code')
+
+/** Lights the lines that send, one after the other, then the page answers. */
+function run() {
+  const lines = [...(code.value?.querySelectorAll<HTMLElement>('.line') ?? [])]
+  const sending = lines.slice(-frontmatter.value.home.code.runs)
+  if (!sending.length || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    demo.value?.run()
+    return
+  }
+  const color = getComputedStyle(code.value!).getPropertyValue('--docs-line')
+  for (const [index, line] of sending.entries()) {
+    line.animate([{ backgroundColor: color }, { backgroundColor: 'transparent' }], {
+      id: 'line',
+      delay: index * 50,
+      duration: 900,
+      easing: 'ease-in',
+    })
+  }
+  setTimeout(() => demo.value?.run(), sending.length * 50)
+}
 </script>
 
 <template>
@@ -26,14 +47,18 @@ const demo = useTemplateRef<{ run(): void }>('demo')
       <div>
         <h2>{{ frontmatter.home.code.title }}</h2>
         <p>{{ frontmatter.home.code.text }}</p>
-        <Content class="vp-doc" />
-        <button type="button" class="home-button" @click="demo?.run()">
-          {{ frontmatter.home.demo.run }}
-        </button>
+        <div ref="code"><Content class="vp-doc" /></div>
       </div>
       <div>
-        <h2>{{ frontmatter.home.demo.title }}</h2>
-        <p>{{ frontmatter.home.demo.text }}</p>
+        <header>
+          <div>
+            <h2>{{ frontmatter.home.demo.title }}</h2>
+            <p>{{ frontmatter.home.demo.text }}</p>
+          </div>
+          <button type="button" class="home-button" @click="run">
+            {{ frontmatter.home.demo.run }}
+          </button>
+        </header>
         <Demo ref="demo" />
       </div>
     </section>
