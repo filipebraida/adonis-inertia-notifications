@@ -53,13 +53,15 @@ Then send one notification and check that the row is in
   `config/notifications.ts` is Facteur's.
 - **Mail that ignores the user's choices.** Preferences, mutes and digests
   reach the other channels only through `withInboxRules()` on the class.
-- **Changing an item by sending it again.** `key()` makes a new notification
-  on top of the list. To change one in place, use `inbox.update(key, ...)`.
+- **Changing an item by sending it again.** A new send with the same `key()`
+  replaces the item: it goes to the top, unread, with a new id. To change it
+  in place, use `inbox.update(target, key, message)`, or
+  `inbox.updateAll(key, message)` for every recipient.
 - **Features that do nothing.** Preferences, pause, digests, notification
   hours, announcements and web push are off until `config/inbox.ts` turns
   them on.
-- **Digests that never leave.** `node ace inbox:digests:send` must run every
-  minute.
+- **Mail that never leaves.** Digests, and mail held by `unlessReadWithin()`,
+  leave when `node ace inbox:digests:send` runs. Run it every minute.
 - **`facteur.fake()` in a test of the inbox.** It stores nothing. Send for
   real.
 

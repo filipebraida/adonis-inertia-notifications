@@ -7,7 +7,8 @@ description: The skill in the npm package, llms.txt and the Markdown of every pa
 
 An agent that knows the package only from memory mixes versions and invents
 options. Point it at the documentation of the version you installed: it comes
-in the npm package, with a skill that says what to read for each task.
+in the npm package from version 0.12.0 on, with a skill that says what to read
+for each task.
 
 ## Tell your agent where to look
 
@@ -48,5 +49,6 @@ For an agent that reads the web, or a chat you paste into:
   **Copy page as Markdown** at the top of the page. It has the React and the
   Vue code, whichever you chose on the site.
 
-The site follows the latest version. For an older one, read the files in
-`node_modules`.
+The site follows the latest version. For another one, read the files in
+`node_modules`; before 0.12.0, the `docs/` folder of its
+[tag on GitHub](https://github.com/filipebraida/adonis-inertia-notifications/tags).

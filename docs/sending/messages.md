@@ -350,4 +350,4 @@ naming the field, before it writes a longer value. (MySQL would store a key
 cut short, and no later send with that key would ever match it.)
 
 `.group()` already refuses a longer group, with the same error.
-`inbox.update(key, message)` refuses a longer type or category.
+`inbox.update(target, key, message)` refuses a longer type or category.

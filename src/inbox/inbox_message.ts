@@ -150,7 +150,7 @@ export class InboxMessage {
    * Replaces the recipient's notification with the same key: it comes back
    * on top, unread, under a new id. A row stored with `once()` alone under
    * the same string is not replaced (the send is skipped). To edit in
-   * place, use `inbox.update(key, ...)`.
+   * place, use `inbox.update(target, key, ...)`.
    */
   key(k: string): this {
     this.#key = k

@@ -49,7 +49,7 @@ A `.quiet()` replacement arrives quietly: it is counted, but no toast pops.
 
 To change an item **in place** (a progress, a status) and keep its id, its
 position and its read/seen state, do not send it again with the key. Use
-`inbox.update(key, ...)` (see the [inbox manager](../reference/inbox-manager.md#keyed-and-actionable-items)).
+`inbox.update(target, key, message)` (see the [inbox manager](../reference/inbox-manager.md#keyed-and-actionable-items)).
 
 ## Send once (`once`)
 

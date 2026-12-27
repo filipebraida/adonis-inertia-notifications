@@ -4,6 +4,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { toMarkdown } from '../.vitepress/plugins/llms.ts'
 import { slug } from '../.vitepress/plugins/slug.ts'
 
 const SITE = 'https://filipe.braida.com.br/adonis-inertia-notifications/'
@@ -24,6 +25,23 @@ const headings = (text: string) =>
       slug(m[1])
     )
   )
+
+test('only links in the text get a full address, never code', () => {
+  const page = [
+    '---\ntitle: A\n---\n\n# A',
+    '<!-- react -->',
+    'A `span over\ntwo lines` and [`b`](./b.md), then `[c](./c.md)`.',
+    '```md\n[d](./d.md)\n\n\n<!-- react -->\n```',
+  ].join('\n\n')
+  assert.equal(
+    toMarkdown(page, 'x/a.md', 'https://example.com/', 'me/it'),
+    [
+      '# A',
+      'A `span over\ntwo lines` and [`b`](https://example.com/x/b.md), then `[c](./c.md)`.',
+      '```md\n[d](./d.md)\n\n\n<!-- react -->\n```\n',
+    ].join('\n\n')
+  )
+})
 
 test('llms.txt lists every page, with its address and what it holds', async () => {
   const text = await read('llms.txt')

@@ -386,7 +386,11 @@ html:not([data-framework]) .framework-switch {
   line-height: 32px;
 }
 
-.page-markdown > :hover {
+.page-markdown > [role='status'] {
+  color: var(--vp-c-brand-1);
+}
+
+.page-markdown > :is(a, button):hover {
   text-decoration: underline;
   color: var(--vp-c-brand-1);
 }

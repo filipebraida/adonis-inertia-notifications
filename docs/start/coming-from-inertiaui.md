@@ -52,8 +52,8 @@ The sections below give the details.
 **Moving to the top changes the id.** A `key()` replacement, a collapsed send
 and a snooze that ended come back on top under a **new id**, with
 `arrived { replaces: <old id> }`. The list here sorts by id; the reference
-changes `created_at` instead. `inbox.update(key)` still edits the item in
-place.
+changes `created_at` instead. `inbox.update(target, key, message)` still
+edits the item in place.
 
 Through `GET /:id/open` and `GET /:id`, an old id still leads to the item
 while both are true:

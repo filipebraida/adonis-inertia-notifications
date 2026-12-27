@@ -10,8 +10,8 @@ It also shows toasts sent from your controllers, even across a redirect.
 
 ![A notification arrives live with a toast and a count on the bell; the panel marks it read and archives it; then the notifications page.](docs/images/demo.gif)
 
-**[Read the documentation](https://filipe.braida.com.br/adonis-inertia-notifications/)**, where you can also try
-it in the page.
+**[Read the documentation](https://filipe.braida.com.br/adonis-inertia-notifications/)**,
+where you can also try it in the page.
 
 ## A first look
 
@@ -45,9 +45,9 @@ export default class InvoicePaidNotification extends Notification<User, { invoic
 await facteur.notification(InvoicePaidNotification).params({ invoice }).to(user).send()
 ```
 
-Beyond the inbox and the toasts, and off until you configure them:
-announcements, preferences per user, pause and snooze, email digests,
-realtime, browser alerts and web push.
+Optional, and off until you set them up: announcements, preferences per user,
+pause, email digests, realtime (with `@adonisjs/transmit`), browser alerts and
+web push.
 
 ## Install
 
@@ -95,11 +95,10 @@ and in the [changelog](CHANGELOG.md).
 Inspired by [inertiaui/notifications](https://github.com/inertiaui/notifications)
 (Laravel), adapted to AdonisJS, Facteur and the AdonisJS Inertia adapter.
 Parts of the interface, of the item rules and of web push are adapted from it,
-MIT, copyright (c) Protone Media B.V. Each adapted file
-names its source at the top. The built-in
-icons are [Heroicons](https://heroicons.com), MIT, copyright (c) Tailwind Labs,
-Inc. What was adapted,
-and the full license texts, are in [NOTICE.md](NOTICE.md).
+MIT, copyright (c) Protone Media B.V. Each adapted file names its source at the
+top. The built-in icons are [Heroicons](https://heroicons.com), MIT, copyright
+(c) Tailwind Labs, Inc. What was adapted, and the full license texts, are in
+[NOTICE.md](NOTICE.md).
 
 ## License
 

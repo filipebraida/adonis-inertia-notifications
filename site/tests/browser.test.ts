@@ -468,11 +468,23 @@ test('a page can be copied and seen as Markdown', async () => {
   })
   const source = await readFile(`${DIST}delivery/realtime.md`, 'utf8')
   await button(page, 'Copy page as Markdown').click()
-  await button(page, 'Copied').waitFor()
+  await page.getByRole('status').getByText('Copied').waitFor()
   assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source)
   const view = page.getByRole('link', { name: 'View as Markdown' })
   assert.match((await view.getAttribute('href'))!, /\/delivery\/realtime\.md$/)
   await done()
+})
+
+test('a page that cannot be fetched is not copied', async () => {
+  const { page } = await open('delivery/realtime', {
+    permissions: ['clipboard-read', 'clipboard-write'],
+  })
+  await page.evaluate(() => navigator.clipboard.writeText('before'))
+  await page.route('**/*.md', (route) => route.fulfill({ status: 404, body: 'Not found' }))
+  await button(page, 'Copy page as Markdown').click()
+  await page.getByRole('status').getByText('Could not copy').waitFor()
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'before')
+  await page.context().close()
 })
 
 test('the home leads a coding agent to its page', async () => {

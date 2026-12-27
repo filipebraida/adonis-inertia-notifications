@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 
 import type { DefaultTheme, SiteConfig } from 'vitepress'
 
-import { onSite } from './links'
+import { onSite } from './links.ts'
 
 interface Options {
   /** `owner/name` on GitHub, for the links to files that are not pages. */
@@ -12,22 +12,18 @@ interface Options {
   notes: string
 }
 
-const FENCE = /^\s*(`{3,})/
-
-/** Runs over the lines that are not code. */
-function mapText(text: string, change: (line: string) => string | null): string {
-  const kept: string[] = []
-  let fence: string | null = null
-  for (const line of text.split('\n')) {
-    const mark = FENCE.exec(line)?.[1]
-    const code = fence !== null || mark !== undefined
-    if (mark && fence === null) fence = mark
-    else if (line.trim() === fence) fence = null
-    const next = code ? line : change(line)
-    if (next !== null) kept.push(next)
-  }
-  return kept.join('\n')
-}
+/** Code, blocks and spans, comes first: what looks like a mark or a link there is an example. */
+const PARTS = new RegExp(
+  [
+    /^[ \t]*(?<fence>`{3,})[^\n]*\n[\s\S]*?^[ \t]*\k<fence>`*[ \t]*$/,
+    /(?<!`)(?<ticks>`+)(?!`)(?:(?!\n\s*\n)[\s\S])+?(?<!`)\k<ticks>(?!`)/,
+    /^[ \t]*(?<mark><!-- (?:mirror: .*|react|vue|\/framework) -->)\n+/,
+    /\]\((?<href>[^)\s]+)\)/,
+  ]
+    .map((part) => part.source)
+    .join('|'),
+  'gm'
+)
 
 /**
  * A page as an agent reads it: both frameworks, no comments of the site, and
@@ -35,17 +31,14 @@ function mapText(text: string, change: (line: string) => string | null): string 
  * where a link to a heading of the page needs its address too.
  */
 export function toMarkdown(source: string, page: string, url: string, repo: string, alone = true) {
-  const body = source.replace(/^---\n[\s\S]*?\n---\n/, '')
-  const text = mapText(body, (line) => {
-    if (/^\s*<!-- (mirror: .*|react|vue|\/framework) -->$/.test(line)) return null
-    // `[a](b)` in code is an example, not a link.
-    return line.replace(/(`+[^`]*`+)|\]\(([^)\s]+)\)/g, (whole, code, href) => {
-      if (code) return whole
-      if (href.startsWith('#')) return alone ? whole : `](${url}${page}${href})`
-      return `](${new URL(onSite(href, page, repo), url + page).href})`
-    })
+  const text = source.replace(/^---\n[\s\S]*?\n---\n/, '').replace(PARTS, (whole, ...rest) => {
+    const { mark, href } = rest.at(-1) as Record<string, string | undefined>
+    if (mark) return ''
+    if (!href) return whole
+    if (href.startsWith('#')) return alone ? whole : `](${url}${page}${href})`
+    return `](${new URL(onSite(href, page, repo), url + page).href})`
   })
-  return text.replace(/\n{3,}/g, '\n\n').trim() + '\n'
+  return text.trim() + '\n'
 }
 
 /** Writes `llms.txt`, `llms-full.txt` and a `.md` beside every page, in the order of the menu. */
