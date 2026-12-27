@@ -73,3 +73,11 @@ test('nothing loads from another domain', async () => {
   }
   assert.deepEqual(outside, [])
 })
+
+test('the site has one copy of Vue', async () => {
+  const copies: string[] = []
+  for (const name of await files())
+    if (name.endsWith('.js') && (await page(name)).includes('__VUE_SSR_SETTERS__'))
+      copies.push(name)
+  assert.equal(copies.length, 1, copies.join(', '))
+})

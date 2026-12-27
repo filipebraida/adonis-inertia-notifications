@@ -1,0 +1,80 @@
+@import 'tailwindcss' source(none);
+@import 'adonis-inertia-notifications/theme.css';
+@source '../../build/src/client';
+@source './*.vue';
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --default-font-family: var(--vp-font-family-base);
+  --default-mono-font-family: var(--vp-font-family-mono);
+}
+
+:root {
+  --color-inbox-surface: #ffffff;
+  --color-inbox-foreground: #18201b;
+  --color-inbox-muted-foreground: #5c6862;
+  --color-inbox-border: #e0e5e2;
+  --color-inbox-icon: #5c6862;
+  --color-inbox-icon-hover: #18201b;
+  --color-inbox-control-hover: #eef2ef;
+  --color-inbox-ring: #1e4e25;
+  --color-inbox-accent: #1e4e25;
+  --color-inbox-accent-subtle: #eef2ef;
+  --color-inbox-badge: #1e4e25;
+  --color-inbox-badge-foreground: #ffffff;
+  --color-inbox-unread: #f2bd1d;
+  --color-inbox-tooltip: #18201b;
+  --color-inbox-tooltip-foreground: #ffffff;
+  --color-toast-surface: #ffffff;
+  --color-toast-foreground: #18201b;
+  --color-toast-muted-foreground: #5c6862;
+  --color-toast-border: #e0e5e2;
+  --color-toast-icon: #5c6862;
+  --color-toast-icon-hover: #18201b;
+  --color-toast-control-hover: #eef2ef;
+  --color-toast-ring: #1e4e25;
+  --color-toast-success: #1e4e25;
+}
+
+.dark {
+  --color-inbox-surface: #18201b;
+  --color-inbox-foreground: #eef2ef;
+  --color-inbox-muted-foreground: #9aa69f;
+  --color-inbox-border: #2c3630;
+  --color-inbox-icon: #9aa69f;
+  --color-inbox-icon-hover: #eef2ef;
+  --color-inbox-control-hover: #2c3630;
+  --color-inbox-ring: #93cda0;
+  --color-inbox-accent: #93cda0;
+  --color-inbox-accent-subtle: #1b241f;
+  --color-inbox-badge: #93cda0;
+  --color-inbox-badge-foreground: #10210f;
+  --color-inbox-tooltip: #2c3630;
+  --color-inbox-tooltip-foreground: #eef2ef;
+  --color-toast-surface: #18201b;
+  --color-toast-foreground: #eef2ef;
+  --color-toast-muted-foreground: #9aa69f;
+  --color-toast-border: #2c3630;
+  --color-toast-icon: #9aa69f;
+  --color-toast-icon-hover: #eef2ef;
+  --color-toast-control-hover: #2c3630;
+  --color-toast-ring: #93cda0;
+  --color-toast-success: #93cda0;
+}
+
+.demo {
+  border: 1px solid var(--color-inbox-border);
+  border-radius: 14px;
+  background: var(--color-inbox-surface);
+  color: var(--color-inbox-foreground);
+}
+
+.demo-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--color-inbox-border);
+  padding: 8px 12px 8px 16px;
+  font-size: 15px;
+  font-weight: 600;
+}

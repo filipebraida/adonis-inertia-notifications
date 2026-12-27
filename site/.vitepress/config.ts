@@ -1,5 +1,7 @@
+import tailwind from '@tailwindcss/vite'
 import { defineConfig, type DefaultTheme } from 'vitepress'
 
+import { baseLayer } from './plugins/base_layer'
 import { frameworkBlocks } from './plugins/framework'
 import { fromSite } from './plugins/imports'
 import { outsideLinks } from './plugins/links'
@@ -38,7 +40,7 @@ export default defineConfig({
     },
   },
   vite: {
-    plugins: [fromSite()],
+    plugins: [fromSite(), baseLayer(), tailwind()],
   },
   themeConfig: {
     search: { provider: 'local' },

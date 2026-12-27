@@ -21,7 +21,7 @@ after(async () => {
   site?.close()
 })
 
-/** Opens a page in a fresh profile; the test fails on any error it logs. */
+/** Opens a page in a fresh profile; the test fails on any error it logs, or request it should not make. */
 async function open(
   path: string,
   options: BrowserContextOptions = {},
@@ -34,6 +34,11 @@ async function open(
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (entry) => {
     if (entry.type() === 'error' || entry.type() === 'warning') errors.push(entry.text())
+  })
+  // Only the site's own files: no other domain, and no server behind the demo.
+  page.on('request', (request) => {
+    const url = request.url()
+    if (!url.startsWith(site.url) || url.includes('_notifications')) errors.push(`asked for ${url}`)
   })
   await prepare?.(page)
   await page.goto(site.url + path, { waitUntil: 'networkidle' })
@@ -210,3 +215,94 @@ test('on a phone, the menus open with the keyboard', async () => {
   assert.equal(await sidebar.evaluate((nav) => nav.parentElement!.classList.contains('open')), true)
   await done()
 })
+
+const LIVE = '[data-demo=live]'
+const badge = (page: Page) => page.locator(`${LIVE} [data-inbox-badge]`)
+
+test('"Run it" shows the toast, and the item on top of the list', async () => {
+  const { page, done } = await open('')
+  await page.locator(`${LIVE} [data-inbox-item]`).nth(1).waitFor()
+  assert.equal(await badge(page).innerText(), '1')
+
+  await button(page, 'Run it').click()
+  await page.locator('[data-toast-id]', { hasText: 'Invoice 1042 was paid' }).waitFor()
+  await page.locator(`${LIVE} [data-inbox-item]`).nth(2).waitFor()
+  assert.equal(await badge(page).innerText(), '2')
+  const items = page.locator(`${LIVE} [data-inbox-title]`)
+  assert.equal(await items.first().innerText(), 'Invoice 1042 was paid')
+
+  const readAll = page.locator(`${LIVE} [data-inbox-read-all]`)
+  assert.equal(await readAll.evaluate((it) => getComputedStyle(it).padding), '4px 6px')
+  await readAll.click()
+  await page
+    .locator(`${LIVE} [data-inbox-item] [data-read=false]`)
+    .first()
+    .waitFor({ state: 'detached' })
+  await badge(page).waitFor({ state: 'detached' })
+  await done()
+})
+
+test('the tabs of the demo leave the address alone', async () => {
+  const { page, done } = await open('')
+  const address = page.url()
+  await page.locator(`${LIVE} [data-inbox-tab=unread]`).click()
+  await page.locator(`${LIVE} [data-inbox-tab=unread][aria-current=page]`).waitFor()
+  assert.equal(await page.locator(`${LIVE} [data-inbox-item]`).count(), 1)
+  assert.equal(page.url(), address)
+
+  await page.locator(`${LIVE} [data-inbox-bell]`).click()
+  const panel = page.getByRole('dialog')
+  await panel.getByText('Backup finished').waitFor()
+  assert.equal(page.url(), address)
+  await done()
+})
+
+test('the demo works again after leaving the home and coming back', async () => {
+  const { page, done } = await open('')
+  await page.locator(LIVE).waitFor()
+  await page.getByRole('link', { name: 'Get started' }).click()
+  await page.getByRole('heading', { level: 1, name: 'Getting started' }).waitFor()
+  assert.equal(await page.locator(LIVE).count(), 0)
+  await page.locator('.VPNavBarTitle a').click()
+  await page.locator(`${LIVE} [data-inbox-item]`).nth(1).waitFor()
+  await button(page, 'Run it').click()
+  await page.locator(`${LIVE} [data-inbox-item]`).nth(2).waitFor()
+  await done()
+})
+
+test('the dark theme chosen on a light system reaches the bell and the toast', async () => {
+  const { page, done } = await open('', { colorScheme: 'light' })
+  await page.locator('.VPNavBarAppearance button').click()
+  await button(page, 'Run it').click()
+  await page.locator('[data-toast-id]').waitFor()
+  const surface = (selector: string) =>
+    page
+      .locator(selector)
+      .first()
+      .evaluate((it) => {
+        const own = (at: Element) => getComputedStyle(at).backgroundColor
+        const found = [it, ...it.querySelectorAll('*')].find((at) => own(at) !== 'rgba(0, 0, 0, 0)')
+        return own(found!)
+      })
+  assert.equal(await surface(LIVE), 'rgb(24, 32, 27)')
+  assert.equal(await surface('[data-toast-id]'), 'rgb(24, 32, 27)')
+  assert.deepEqual(await faintText(page), [])
+  await done()
+})
+
+for (const width of [1280, 390]) {
+  test(`at ${width}px the page shows a still demo first, and does not jump`, async () => {
+    const viewport = { width, height: 900 }
+    const still = await open('', { viewport, javaScriptEnabled: false })
+    const demo = still.page.locator('[data-demo=still]')
+    assert.equal(await demo.getByText('Lena assigned you a task').isVisible(), true)
+    const before = await demo.evaluate((it) => it.getBoundingClientRect().height)
+    await still.done()
+
+    const live = await open('', { viewport })
+    await live.page.locator(`${LIVE} [data-inbox-item]`).nth(1).waitFor()
+    const after = await live.page.locator(LIVE).evaluate((it) => it.getBoundingClientRect().height)
+    assert.ok(Math.abs(after - before) <= 8, `${before}px, then ${after}px`)
+    await live.done()
+  })
+}
