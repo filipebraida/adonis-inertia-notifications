@@ -178,7 +178,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     assert.match(await style('.vp-doc pre code', 'font-family'), /^"JetBrains Mono Variable"/)
     assert.ok(await page.evaluate(() => document.fonts.check('16px "Public Sans Variable"')))
     assert.deepEqual(await faintText(page), [])
-    for (const path of ['components', 'reference', '']) {
+    for (const path of ['components', 'reference', 'changelog', '']) {
       await page.goto(site.url + path, { waitUntil: 'networkidle' })
       assert.deepEqual(await faintText(page), [], path)
     }
@@ -427,5 +427,15 @@ test('the menu shows every page, with nothing to open', async () => {
   assert.ok((await links.count()) >= PAGES.length - 1)
   for (const link of await links.all()) assert.equal(await link.isVisible(), true)
   assert.equal(await menu.locator('.collapsible').count(), 0)
+  await done()
+})
+
+test('the search box has one frame when it is focused', async () => {
+  const { page, done } = await open('realtime')
+  await page.keyboard.press('Control+k')
+  const input = page.locator('.VPLocalSearchBox input')
+  await input.waitFor()
+  assert.equal(await input.evaluate((it) => it === document.activeElement), true)
+  assert.equal(await input.evaluate((it) => getComputedStyle(it).outlineStyle), 'none')
   await done()
 })

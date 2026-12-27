@@ -6,6 +6,8 @@
   --docs-heading: #18201b;
   --docs-on-accent: #ffffff;
   --docs-dot: #f2bd1d;
+  --docs-warn: #7a5200;
+  --docs-warn-bg: #fbf0cf;
   --docs-line: #c9ddce;
   --docs-footer-bg: #163e28;
   --docs-footer-text: #c5d6ca;
@@ -43,6 +45,8 @@
 .dark {
   --docs-heading: #eef2ef;
   --docs-on-accent: #10210f;
+  --docs-warn: #f0cf72;
+  --docs-warn-bg: #3a3113;
   --docs-line: #2f5a3b;
 
   --vp-c-bg: #111613;
@@ -65,6 +69,11 @@
 :focus-visible {
   outline: 3px solid var(--vp-c-brand-1);
   outline-offset: 3px;
+}
+
+/* The box around the field already shows the focus. */
+.VPLocalSearchBox .search-input:focus-visible {
+  outline: none;
 }
 
 /* Header */
@@ -263,6 +272,45 @@ code {
   .vp-doc div[class*='language-'] {
     border-radius: 12px;
   }
+}
+
+/* Changelog: the date beside the version, and each kind of change as a label. */
+
+.changelog .vp-doc h2 {
+  margin-top: 56px;
+  border-top: 1px solid var(--vp-c-divider);
+  padding-top: 32px;
+}
+
+.changelog .vp-doc h2 .header-anchor {
+  top: 32px;
+}
+
+.changelog .vp-doc h2 + p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--vp-c-text-2);
+}
+
+.changelog .vp-doc h2 + p em {
+  font-style: normal;
+}
+
+.changelog .vp-doc h3 {
+  margin-top: 24px;
+  border-radius: 6px;
+  padding: 0 10px;
+  width: fit-content;
+  background: var(--vp-c-bg-soft);
+  font-size: 13px;
+  line-height: 26px;
+  letter-spacing: 0;
+  color: var(--vp-c-brand-1);
+}
+
+.changelog .vp-doc h3:is([id^='breaking'], [id^='deprecated']) {
+  background: var(--docs-warn-bg);
+  color: var(--docs-warn);
 }
 
 /* React or Vue */

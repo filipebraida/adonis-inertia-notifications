@@ -82,6 +82,13 @@ Text for both goes after `<!-- /framework -->`, and a heading goes before the
 first mark. A page new to `docs/` also needs its line in the menu, in
 `site/.vitepress/config.ts`.
 
+## Changelog
+
+A change an app can notice gets a line in `CHANGELOG.md`, which the site also
+shows. Under the version goes the date, then the changes by kind, in this
+order, leaving out the empty ones: `### Breaking`, `### Deprecated`,
+`### Added`, `### Changed`, `### Fixed`, `### Documentation`.
+
 ## Trying a change in a real app
 
 The package can be installed from a local checkout. With pnpm, inject it so

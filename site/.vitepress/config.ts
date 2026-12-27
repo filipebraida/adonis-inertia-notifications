@@ -84,7 +84,7 @@ export default defineConfig({
         ['Production', '/production'],
         ['Testing', '/testing'],
         ['Upgrading', '/migration'],
-        ['Changelog', `https://github.com/${REPO}/blob/main/CHANGELOG.md`],
+        ['Changelog', '/changelog'],
       ]),
       group('Reference', [['Reference', '/reference']]),
     ],

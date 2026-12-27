@@ -85,3 +85,14 @@ test('the site has one copy of Vue', async () => {
 test('the title of the home names the package', async () => {
   assert.match(await page('index.html'), /<title>adonis-inertia-notifications \| [^<]+<\/title>/)
 })
+
+test('the changelog is a page of the site', async () => {
+  const html = await page('changelog.html')
+  const versions = [...html.matchAll(/<h2 id="(\d+)"/g)].map((m) => m[1])
+  assert.ok(versions.length >= 16 && versions.includes('0110'))
+  assert.match(html, /href="\.\/components#show-a-failure-in-the-form-instead"/)
+  assert.ok(html.includes(`href="${REPO}/blob/main/README.md"`))
+  assert.match(await page('migration.html'), /href="\.\/changelog"/)
+  for (const name of await pages())
+    assert.ok(!(await page(name)).includes('blob/main/CHANGELOG.md'), name)
+})
