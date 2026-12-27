@@ -109,7 +109,8 @@ test('the switch works for the visit when storage is blocked', async () => {
   await done(/blocked/)
 })
 
-const PAGES = (await readdir(DIST))
+const PAGES = (await readdir(DIST, { recursive: true }))
+  .map((name) => name.replaceAll('\\', '/'))
   .filter((name) => name.endsWith('.html') && name !== '404.html')
   .map((name) => name.replace(/(index)?\.html$/, ''))
 const LOOK = {

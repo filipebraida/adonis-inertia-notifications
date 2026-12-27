@@ -4,6 +4,7 @@ import { readdir, readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
+import { onSite } from '../.vitepress/plugins/links.ts'
 import { slug } from '../.vitepress/plugins/slug.ts'
 
 const BASE = '/adonis-inertia-notifications/'
@@ -18,7 +19,9 @@ const pages = async () => (await files()).filter((name) => name.endsWith('.html'
 const ids = (html: string) => new Set([...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]))
 
 test('every page of docs/ is on the site, and the working notes are not', async () => {
-  const docs = (await readdir(DOCS)).filter((name) => name.endsWith('.md'))
+  const docs = (await readdir(DOCS, { recursive: true }))
+    .map((name) => name.replaceAll('\\', '/'))
+    .filter((name) => name.endsWith('.md') && !name.startsWith('superpowers/'))
   assert.ok(docs.length >= 17)
   for (const name of docs) assert.ok(existsSync(DIST + name.replace(/\.md$/, '.html')), name)
   assert.deepEqual(
@@ -47,6 +50,19 @@ test('every internal link reaches a page and a heading', async () => {
   }
   assert.ok(checked > 200)
   assert.deepEqual(broken, [])
+})
+
+test('a link is read from the folder of its page', () => {
+  const from = (page: string, href: string) => onSite(href, page, 'me/lib')
+  const github = 'https://github.com/me/lib/blob/main/'
+  assert.equal(from('sending/messages.md', '../../examples/vue'), github + 'examples/vue')
+  assert.equal(from('sending/messages.md', '../interface/bell.md#x'), '../interface/bell.md#x')
+  assert.equal(from('sending/messages.md', './toasts.md'), './toasts.md')
+  assert.equal(from('sending/messages.md', '../../CHANGELOG.md'), '../changelog.md')
+  assert.equal(from('changelog.md', 'docs/sending/messages.md'), './sending/messages.md')
+  assert.equal(from('changelog.md', 'README.md'), github + 'README.md')
+  for (const href of ['#x', '/x', 'https://a.test/b', 'mailto:a@b.test'])
+    assert.equal(from('sending/messages.md', href), href)
 })
 
 test('a link to a file outside docs/ goes to GitHub', async () => {

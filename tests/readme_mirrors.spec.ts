@@ -24,12 +24,14 @@ const MIRRORS = 'tests/types/readme/'
 
 const squash = (code: string) => code.replace(/\s+/g, ' ').trim()
 
-/** The documentation: the README and the pages of docs/ (not its subfolders). */
+/** The documentation: the README, the changelog and the pages of docs/. */
 async function documentation() {
-  const names = await readdir(new URL('docs/', BASE_URL))
-  const pages = names.filter((name) => name.endsWith('.md')).map((name) => 'docs/' + name)
+  const names = await readdir(new URL('docs/', BASE_URL), { recursive: true })
+  const pages = names
+    .map((name) => 'docs/' + name.replaceAll('\\', '/'))
+    .filter((name) => name.endsWith('.md') && !name.startsWith('docs/superpowers/'))
   const texts = new Map<string, string>()
-  for (const file of ['README.md', ...pages.sort()]) {
+  for (const file of ['README.md', 'CHANGELOG.md', ...pages.sort()]) {
     texts.set(file, await readFile(new URL(file, BASE_URL), 'utf8'))
   }
   return texts
@@ -186,7 +188,7 @@ test.group('Documentation links', () => {
     assert.equal(slug('1. Add the channel'), '1-add-the-channel')
   })
 
-  test('every relative link of the README and docs/ reaches a file and a heading', async ({
+  test('every relative link of the README, the changelog and docs/ reaches a file and a heading', async ({
     assert,
   }) => {
     const texts = await documentation()
