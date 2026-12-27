@@ -77,6 +77,8 @@ keeps the choice (here in `localStorage`) and passes `sound: false` through
 muted user stays muted on the next visit. You can do the same for
 `desktopNotifications`.
 
+<!-- react -->
+
 **React**
 
 <!-- mirror: tests/types/readme/alerts_controls.tsx -->
@@ -141,6 +143,8 @@ function MuteToggle() {
 }
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```vue
@@ -187,6 +191,8 @@ function toggleMute() {
   </button>
 </template>
 ```
+
+<!-- /framework -->
 
 Change any alert option while the page runs with
 `getNotificationsClient()?.configure({ alerts: { ... } })`. An option you
@@ -484,6 +490,8 @@ table; while preferences are off it shows the device section alone (the
 control and the other devices, no table). To put the control anywhere
 else, render `<PushDevices />`.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -493,6 +501,8 @@ export default function DevicesSettings() {
   return <PushDevices />
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -505,6 +515,8 @@ import { PushDevices } from 'adonis-inertia-notifications/vue'
   <PushDevices />
 </template>
 ```
+
+<!-- /framework -->
 
 The control hides while the app sends no pushes or the browser has no web
 push. Its props are the same as the device section of
@@ -534,6 +546,8 @@ Remove button, and `inbox_push_remove_failed` is a toast.
 built-in device control is built on it. Every component shares one store;
 outside a component, use `getNotificationsClient().push`.
 
+<!-- react -->
+
 **React**
 
 <!-- mirror: tests/types/readme/use_push.tsx -->
@@ -562,6 +576,8 @@ export function PushOnThisDevice() {
   )
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -596,6 +612,8 @@ const toggle = () => void (subscribed.value ? disable() : enable())
   </template>
 </template>
 ```
+
+<!-- /framework -->
 
 | Field              | Description |
 | ------------------ | ----------- |

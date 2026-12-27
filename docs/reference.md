@@ -797,6 +797,8 @@ The result typechecks against the page types AdonisJS generates
 (`InertiaPages`) when the page declares its props with
 `NotificationListPageProps`, with no cast on either side.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -808,6 +810,8 @@ export default function Notifications(props: NotificationListPageProps) {
   return <NotificationList initial={props} />
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -823,6 +827,8 @@ const props = defineProps<NotificationListPageProps>()
   <NotificationList :initial="props" />
 </template>
 ```
+
+<!-- /framework -->
 
 `InboxPageProps`, from the package root, is the type of `inbox.page()`'s
 result. See [Components](./components.md#show-every-notification-on-a-page-notificationlist) for `<NotificationList>`.

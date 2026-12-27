@@ -23,17 +23,23 @@ To change a text for one component only, use its `labels` prop. A component
 names its labels in its own words (`title`, `markAllAsRead`); the
 [components page](./components.md) lists them.
 
+<!-- react -->
+
 **React**
 
 ```tsx
 <NotificationCenter labels={{ title: 'Inbox' }} />
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```vue
 <NotificationCenter :labels="{ title: 'Inbox' }" />
 ```
+
+<!-- /framework -->
 
 A value can be a string with `{placeholders}`, plural forms (see
 [Plurals](#plurals)), or a function that gets the parameters and returns the
@@ -109,6 +115,8 @@ in an app with more than one language, or in an app rendered on the server.
   `locale`, each side uses its default locale, and a server and a browser
   rarely have the same one.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -132,6 +140,8 @@ function labelsFor(locale: string): NotificationLabels {
 >
 ```
 
+<!-- vue -->
+
 **Vue**
 
 The provider takes the same `labels` and `locale` props. In both entries,
@@ -145,6 +155,8 @@ h(
   () => [h(App, props), h(Toaster)]
 )
 ```
+
+<!-- /framework -->
 
 **With i18next.** Keep the package's texts as one namespace, in its own
 format: `{placeholders}` and plural forms as objects, not i18next's syntax.
@@ -188,6 +200,8 @@ the moment they are created:
 They only exist in the browser, so `setTranslations()` in the browser entry
 covers them. Pass it the same table as the provider, with `replace: true`:
 
+<!-- react -->
+
 **React**
 
 <!-- mirror: tests/types/readme/language_switch.ts -->
@@ -199,6 +213,8 @@ function onLanguageChange(locale: string) {
 }
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```ts
@@ -207,6 +223,8 @@ watch(locale, (value) => setTranslations(labelsFor(value), { replace: true }), {
   immediate: true,
 })
 ```
+
+<!-- /framework -->
 
 Keep `replace`. Without it, `setTranslations` merges: keys left out keep
 their current text. So going back to English (often `{}`) or to a partial
@@ -538,6 +556,8 @@ Give the component an `icons` prop: icons by name. A name can be a built-in
 part (`bell`, `dismiss`...), a toast type, or a name a toast or item carries
 (`.icon('cloud')`). See [Icon names](#icon-names).
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -545,6 +565,8 @@ import { Bell, Cloud } from 'lucide-react'
 
 <NotificationCenter icons={{ bell: Bell, cloud: Cloud }} />
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -557,6 +579,8 @@ import { Bell, Cloud } from 'lucide-vue-next'
   <NotificationCenter :icons="{ bell: Bell, cloud: Cloud }" />
 </template>
 ```
+
+<!-- /framework -->
 
 These components take `icons`, and also `iconResolver`, a function that
 answers for the names `icons` does not have: `<Toaster>`,
@@ -571,6 +595,8 @@ memoized.
 `fn(name, context)` returns an icon, or `null`, `undefined` or `false` to
 keep the built-in icon (Heroicons). `context` is `toast` or `inbox`.
 `setIconResolver(null)` removes it. With Lucide:
+
+<!-- react -->
 
 **React**
 
@@ -590,6 +616,8 @@ const lucide = {
 setIconResolver((name) => lucide[name as keyof typeof lucide])
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```ts
@@ -607,6 +635,8 @@ const lucide = {
 }
 setIconResolver((name) => lucide[name as keyof typeof lucide])
 ```
+
+<!-- /framework -->
 
 A component's `icons` prop wins over the resolver. Its `iconResolver` prop
 takes the place of the global one.

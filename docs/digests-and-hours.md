@@ -587,6 +587,8 @@ notification hours editor below its table (also when every category is
 locked). `<NotificationHoursEditor>` shows the same editor alone, for a page
 of its own.
 
+<!-- react -->
+
 **React**
 
 <!-- mirror: tests/types/readme/hours_editor.tsx -->
@@ -612,6 +614,8 @@ export default function QuietHours(props: { preferences: PreferencesResponse | n
 }
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```vue
@@ -636,6 +640,8 @@ defineProps<{ preferences: PreferencesResponse | null }>()
   </section>
 </template>
 ```
+
+<!-- /framework -->
 
 The table shows the editor below itself. To place
 `<NotificationHoursEditor>` somewhere else on the same page, pass

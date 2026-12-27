@@ -26,6 +26,8 @@ re-exports the types you render with (`InboxItem`, `InboxCounts`,
 The shortest working example is a list of the latest notifications with a
 "Mark as read" button:
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -57,6 +59,8 @@ export function UnreadSummary() {
   )
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -98,6 +102,8 @@ onMounted(() => load())
   </section>
 </template>
 ```
+
+<!-- /framework -->
 
 ## How the Vue composables differ
 
@@ -618,12 +624,16 @@ of the unnamed Toaster without a name. Use it for toast markup of your own.
 Your component then counts as showing those toasts (see
 [A Toaster name nobody shows](#a-toaster-name-nobody-shows)).
 
+<!-- react -->
+
 **React**
 
 ```tsx
 const { toasts, state, show, update, dismiss, pause, resume, timer, runAction } = useToasts()
 const sidebar = useToasts('sidebar') // the toasts of <Toaster name="sidebar">
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -654,6 +664,8 @@ const { toasts, dismiss, runAction } = useToasts()
   </ol>
 </template>
 ```
+
+<!-- /framework -->
 
 In Vue the name can be a ref or a getter; a change follows the other
 Toaster.
@@ -842,6 +854,8 @@ page's toasts, which arrive before the app renders, do not trigger it.
 [Preferences and pause](./preferences-and-pause.md)). Every component shares
 it.
 
+<!-- react -->
+
 **React**
 
 <!-- mirror: tests/types/readme/preference_switch.tsx -->
@@ -870,6 +884,8 @@ function MailSwitch({ category }: { category: string }) {
   )
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -906,6 +922,8 @@ function flip() {
   </button>
 </template>
 ```
+
+<!-- /framework -->
 
 `usePreferences({ initial? })` returns:
 
@@ -993,6 +1011,8 @@ changes. In Vue each is a read-only ref, and `labels.value` keeps its
 identity while its entries do not change. See
 [Translations and icons](./translations-and-icons.md) for the keys.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -1005,6 +1025,8 @@ function InboxTitle() {
   return <h2>{typeof own === 'string' ? own : trans('inbox_title')}</h2>
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -1026,6 +1048,8 @@ const title = computed(() => {
 </template>
 ```
 
+<!-- /framework -->
+
 Pass `locale` to `Intl` for dates and numbers.
 
 ## Build a list from the building blocks
@@ -1036,6 +1060,8 @@ Use them in a list of your own. The panel and the page themselves are
 described in [Components](./components.md).
 
 ### Render items with `<NotificationItem>` and `<ItemGroup>`
+
+<!-- react -->
 
 **React**
 
@@ -1053,6 +1079,8 @@ function Inbox({ now }: { now: number }) {
   )
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -1073,6 +1101,8 @@ const groups = computed(() => groupItems(items.value))
   </ul>
 </template>
 ```
+
+<!-- /framework -->
 
 In a real React list, memoize the groups:
 `useMemo(() => groupItems(items), [items])`. Each call builds new groups,
@@ -1227,6 +1257,8 @@ The `labels` of the item (`InboxItemLabels`): `itemControl`, `markAsRead`,
 notifications page. `<SelectionBar>` is the bar shown while items are
 selected.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -1284,6 +1316,8 @@ function Panel({ titleId, now }: { titleId: string; now: number }) {
 }
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```vue
@@ -1335,6 +1369,8 @@ const groups = computed(() => groupItems(items.value))
   <SelectionBar v-model:selected="selected" view="center" @done="list?.focus()" />
 </template>
 ```
+
+<!-- /framework -->
 
 In Vue, `onNavigate` is the `navigate(scope, href)` event, `renderTab` and
 `renderHeader` are the `#tab` and `#header` slots, and the bar's

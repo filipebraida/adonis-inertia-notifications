@@ -235,6 +235,8 @@ router
 `translate: false`, leave the second argument out: the labels go out as
 written, as the route sends them.
 
+<!-- react -->
+
 **React**
 
 <!-- mirror: tests/types/readme/preferences_page.tsx -->
@@ -255,6 +257,8 @@ export default function NotificationSettings(props: { preferences: PreferencesRe
   )
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -286,6 +290,8 @@ defineProps<{ preferences: PreferencesResponse | null }>()
   </div>
 </template>
 ```
+
+<!-- /framework -->
 
 To build your own screen instead, use the `usePreferences()` hook (a
 composable in Vue), described in [Custom UI](./custom-ui.md).

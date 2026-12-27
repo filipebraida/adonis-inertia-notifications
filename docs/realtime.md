@@ -70,6 +70,8 @@ Give the `realtime` part a Transmit adapter, in the browser entry, before
 for you. With `allParts()`, pass it as the `realtime` option. With parts of
 your own, it is `realtime(transmitRealtime())`, after `counts()`.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -87,6 +89,8 @@ initNotifications({
 createInertiaApp({/* ... */})
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```ts
@@ -103,6 +107,8 @@ initNotifications({
 
 createInertiaApp({/* ... */})
 ```
+
+<!-- /framework -->
 
 `transmitRealtime()` creates the client in the browser, on the first
 subscription, at the page's origin, with the options that keep realtime

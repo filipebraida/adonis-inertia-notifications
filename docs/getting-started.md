@@ -272,6 +272,8 @@ visits, or refresh on a timer with `poll` (see
 [Pick the parts](#pick-the-parts). Every part and option is in
 [Client options](./reference.md#client-options).
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -322,6 +324,8 @@ createInertiaApp({
   ),
 })
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -413,6 +417,8 @@ export default function render(page: Page) {
   })
 }
 ```
+
+<!-- /framework -->
 
 The provider's other props, the time zone and the rules of server rendering
 are in [Details and limits](#details-and-limits).
@@ -538,6 +544,8 @@ actions, the icon and toasts from controllers are in [Sending](./sending.md).
 Put `<NotificationCenter>` in your layout's header. The `<Toaster>` does not
 go here: it already sits next to `<App>`, in the entries.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -558,6 +566,8 @@ export default function Layout({ children }: { children: ReactNode }) {
 }
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```vue
@@ -576,6 +586,8 @@ import { urlFor } from '~/client'
   </main>
 </template>
 ```
+
+<!-- /framework -->
 
 Log in, send the notification, and the bell shows "1". It counts the unseen
 notifications. A click opens a panel with the list. With realtime, the count

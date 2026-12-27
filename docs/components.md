@@ -115,6 +115,8 @@ The entries below show only where the Toaster goes. The full entries, with
 rendering, are in
 [Set up the app entries](./getting-started.md#set-up-the-app-entries).
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -151,6 +153,8 @@ export default function AppLayout({ children }: { children: ReactNode }) {
   )
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -190,6 +194,8 @@ import { urlFor } from '~/client'
   </main>
 </template>
 ```
+
+<!-- /framework -->
 
 ## React props and Vue slots and events
 
@@ -543,6 +549,8 @@ This second bell shows the picked item on the page instead of opening it. It
 also notes the last action run, and closes its panel from the page. Unread
 items render as a plain link; the rest use the built-in item.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -594,6 +602,8 @@ export function PeekCenter() {
 }
 ```
 
+<!-- vue -->
+
 **Vue**
 
 `ItemSlotProps` types the `item` slot's payload in a component of your own.
@@ -642,6 +652,8 @@ function noted(_event: MouseEvent, item: InboxItem, index: number) {
   <p v-if="lastAction">Last action: {{ lastAction }}</p>
 </template>
 ```
+
+<!-- /framework -->
 
 ### Load the panel later
 
@@ -693,6 +705,8 @@ chips as real links, "Mark all as read", "Archive all"), the list with day
 headings and infinite scroll, a "N new" button for arrivals while the page is
 scrolled down, and a selection bar that stays at the bottom of the window.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -709,6 +723,8 @@ export default function Notifications() {
 }
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```vue
@@ -724,6 +740,8 @@ import { NotificationList } from 'adonis-inertia-notifications/vue'
   </main>
 </template>
 ```
+
+<!-- /framework -->
 
 To render the first page of rows on the server too, see
 [Render the first page on the server](#render-the-first-page-on-the-server).
@@ -798,6 +816,8 @@ Return `inbox.page(ctx)` from the route and hand its props to the list as
 they are. Without `initial`, the server renders only the header and the
 loading state.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -813,6 +833,8 @@ export default function Notifications(props: NotificationListPageProps) {
   return <NotificationList initial={props} />
 }
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -837,6 +859,8 @@ const props = defineProps<NotificationListPageProps>()
   </div>
 </template>
 ```
+
+<!-- /framework -->
 
 - `inbox.page(ctx, { perPage: 30 })` sets the size of that first page.
 - Server-rendered rows and relative times need the provider (its `now`).
@@ -1001,12 +1025,16 @@ A list of your own that renders `actionError` says so with
 `claimActionErrors(inbox)`. While the claim is held, no toast is raised. It
 is exported from `./react`, `./vue` and `./client`.
 
+<!-- react -->
+
 **React**
 
 ```tsx
 const inbox = getNotificationsClient()!.inbox!
 useEffect(() => claimActionErrors(inbox), [inbox])
 ```
+
+<!-- vue -->
 
 **Vue**
 
@@ -1018,6 +1046,8 @@ let release: (() => void) | undefined
 onMounted(() => (release = claimActionErrors(getNotificationsClient()!.inbox!)))
 onUnmounted(() => release?.())
 ```
+
+<!-- /framework -->
 
 ## Pause in the header and the bell
 

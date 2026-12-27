@@ -416,6 +416,8 @@ needs an item of the thread loaded.
   unmuted at once, in every list, as `unmute(item)` does. A failure puts it
   back and sets `actionError`.
 
+<!-- react -->
+
 **React**
 
 ```tsx
@@ -450,6 +452,8 @@ export function MutedThreads() {
 }
 ```
 
+<!-- vue -->
+
 **Vue**
 
 ```vue
@@ -479,6 +483,8 @@ async function unmute(group: string) {
   </ul>
 </template>
 ```
+
+<!-- /framework -->
 
 Without a framework layer, `client.inbox!.mutes()` reads the same list; the
 `inbox` exists with the `inbox()` part.

@@ -1,8 +1,10 @@
 import { defineConfig, type DefaultTheme } from 'vitepress'
 
+import { frameworkBlocks } from './plugins/framework'
 import { fromSite } from './plugins/imports'
 import { outsideLinks } from './plugins/links'
 import { slug } from './plugins/slug'
+import { FRAMEWORK_SCRIPT } from './theme/framework'
 
 const REPO = 'filipebraida/adonis-inertia-notifications'
 const BASE = '/adonis-inertia-notifications/'
@@ -25,9 +27,13 @@ export default defineConfig({
   description:
     'A notification inbox, a bell and toasts for AdonisJS apps that use Inertia, with React or Vue.',
   sitemap: { hostname: `https://filipe.braida.com.br${BASE}` },
+  head: [['script', {}, FRAMEWORK_SCRIPT]],
   markdown: {
     anchor: { slugify: slug },
-    config: (md) => outsideLinks(md, REPO),
+    config: (md) => {
+      frameworkBlocks(md)
+      outsideLinks(md, REPO)
+    },
   },
   vite: {
     plugins: [fromSite()],

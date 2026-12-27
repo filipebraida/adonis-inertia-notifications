@@ -1,0 +1,33 @@
+import { readonly, ref } from 'vue'
+
+export type Framework = 'react' | 'vue'
+
+const KEY = 'docs-framework'
+const framework = ref<Framework>('react')
+
+/** Runs in the head, before the first paint, so the other side never flashes. */
+export const FRAMEWORK_SCRIPT = `(() => {
+  let choice
+  try { choice = localStorage.getItem('${KEY}') } catch {}
+  document.documentElement.dataset.framework = choice === 'vue' ? 'vue' : 'react'
+})()`
+
+/** The reader's framework, kept in the browser for the whole site. */
+export function useFramework() {
+  return {
+    framework: readonly(framework),
+    /** Takes the choice the head script read. Call it once mounted. */
+    restore() {
+      framework.value = document.documentElement.dataset.framework === 'vue' ? 'vue' : 'react'
+    },
+    choose(choice: Framework) {
+      framework.value = choice
+      document.documentElement.dataset.framework = choice
+      try {
+        localStorage.setItem(KEY, choice)
+      } catch {
+        // Storage is blocked: the choice lasts for this visit.
+      }
+    },
+  }
+}

@@ -1,0 +1,10 @@
+/* The choice hides the other side and the names. Without JavaScript both show. */
+html[data-framework='react'] [data-framework='vue'],
+html[data-framework='vue'] [data-framework='react'],
+html[data-framework] .framework-label {
+  display: none;
+}
+
+html:not([data-framework]) .framework-switch {
+  display: none;
+}
