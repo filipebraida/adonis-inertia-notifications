@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.11.0
 
 - `claimRequestFailure(error)`, called in `onNetworkError`, tells
   `errorToasts` that the app shows that failure itself, such as a form with
