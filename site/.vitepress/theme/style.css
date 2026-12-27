@@ -370,6 +370,27 @@ html:not([data-framework]) .framework-switch {
   display: none;
 }
 
+/* The page as Markdown */
+
+.page-markdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 20px;
+  margin-bottom: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--vp-c-text-2);
+}
+
+.page-markdown > * {
+  line-height: 32px;
+}
+
+.page-markdown > :hover {
+  text-decoration: underline;
+  color: var(--vp-c-brand-1);
+}
+
 /* Footer */
 
 .VPFooter {
@@ -605,6 +626,71 @@ html:not([data-framework]) .framework-switch {
   .home-feature-arrow {
     display: none;
   }
+}
+
+.landing .VPFooter {
+  padding: 32px max(5vw, 20px);
+}
+
+/* One block with the footer below it, from side to side. */
+.home > .home-agents {
+  margin: 0 calc(-1 * max(5vw, 20px));
+  max-width: none;
+  padding: 80px max(5vw, 20px) 64px;
+  background: var(--docs-footer-bg);
+  color: var(--docs-footer-text);
+}
+
+.home-agents > div {
+  margin: 0 auto;
+  max-width: 1180px;
+}
+
+.home-agents :is(h2, h3, a) {
+  color: #ffffff;
+}
+
+.home-agents h2 {
+  font-size: 38px;
+}
+
+.home-agents ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 28px 40px;
+  margin: 36px 0 44px;
+}
+
+.home-agents h3 {
+  margin-bottom: 8px;
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.home-agents a {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.home-agents code {
+  display: block;
+  margin: 12px 0 20px;
+  border: 1px solid #3a6049;
+  border-radius: 10px;
+  padding: 16px 18px;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  color: #ffffff;
+}
+
+.home-agents div > a {
+  display: inline-block;
+  font-weight: 600;
+  line-height: 44px;
+}
+
+.home-agents :focus-visible {
+  outline-color: #ffffff;
 }
 
 /* Motion */

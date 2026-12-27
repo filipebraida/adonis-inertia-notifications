@@ -4,6 +4,7 @@ import DefaultTheme from 'vitepress/theme-without-fonts'
 import { nextTick, onMounted, watch } from 'vue'
 
 import FrameworkSwitch from './FrameworkSwitch.vue'
+import PageMarkdown from './PageMarkdown.vue'
 
 const { frontmatter } = useData()
 const route = useRoute()
@@ -27,6 +28,7 @@ watch(() => route.path, showCurrent, { flush: 'post' })
   <DefaultTheme.Layout>
     <template #doc-before>
       <FrameworkSwitch v-if="frontmatter.hasFrameworks" />
+      <PageMarkdown />
     </template>
     <template #aside-top>
       <FrameworkSwitch v-if="frontmatter.hasFrameworks" />

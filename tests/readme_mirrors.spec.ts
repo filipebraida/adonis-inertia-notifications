@@ -24,14 +24,15 @@ const MIRRORS = 'tests/types/readme/'
 
 const squash = (code: string) => code.replace(/\s+/g, ' ').trim()
 
-/** The documentation: the README, the changelog and the pages of docs/. */
+/** The documentation: the README, the changelog, the skill and the pages of docs/. */
 async function documentation() {
   const names = await readdir(new URL('docs/', BASE_URL), { recursive: true })
   const pages = names
     .map((name) => 'docs/' + name.replaceAll('\\', '/'))
     .filter((name) => name.endsWith('.md') && !name.startsWith('docs/superpowers/'))
   const texts = new Map<string, string>()
-  for (const file of ['README.md', 'CHANGELOG.md', ...pages.sort()]) {
+  const skill = 'skills/adonis-inertia-notifications/SKILL.md'
+  for (const file of ['README.md', 'CHANGELOG.md', skill, ...pages.sort()]) {
     texts.set(file, await readFile(new URL(file, BASE_URL), 'utf8'))
   }
   return texts

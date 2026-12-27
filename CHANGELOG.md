@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The npm package ships its documentation (`docs/`) and a skill for coding
+  agents, both of the version you installed. One line in your `AGENTS.md` or
+  `CLAUDE.md` points an agent to them: see
+  [For coding agents](docs/start/coding-agents.md).
+
+### Documentation
+
+- The site has an `llms.txt`, and every page as Markdown.
+- The README is shorter: the pages it listed are on the site.
+
 ## 0.11.0
 
 _December 27, 2026_

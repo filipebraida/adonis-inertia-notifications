@@ -17,7 +17,11 @@
     "!build/tests",
     "theme.css",
     "shadcn.css",
-    "NOTICE.md"
+    "NOTICE.md",
+    "/CHANGELOG.md",
+    "skills",
+    "docs/*/*.md",
+    "!docs/superpowers"
   ],
   "main": "build/index.js",
   "types": "./build/index.d.ts",
@@ -187,7 +191,7 @@
     "type": "git",
     "url": "git+https://github.com/filipebraida/adonis-inertia-notifications.git"
   },
-  "homepage": "https://github.com/filipebraida/adonis-inertia-notifications#readme",
+  "homepage": "https://filipe.braida.com.br/adonis-inertia-notifications/",
   "bugs": {
     "url": "https://github.com/filipebraida/adonis-inertia-notifications/issues"
   },

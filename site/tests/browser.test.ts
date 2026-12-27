@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readdir } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -459,5 +459,31 @@ test('the menu shows the line of the page that opens', async () => {
   await page.waitForTimeout(300)
   const first = page.locator('.VPSidebarItem.is-active', { hasText: 'Getting started' }).last()
   assert.equal(await inSight(first), true)
+  await done()
+})
+
+test('a page can be copied and seen as Markdown', async () => {
+  const { page, done } = await open('delivery/realtime', {
+    permissions: ['clipboard-read', 'clipboard-write'],
+  })
+  const source = await readFile(`${DIST}delivery/realtime.md`, 'utf8')
+  await button(page, 'Copy page as Markdown').click()
+  await button(page, 'Copied').waitFor()
+  assert.equal(await page.evaluate(() => navigator.clipboard.readText()), source)
+  const view = page.getByRole('link', { name: 'View as Markdown' })
+  assert.match((await view.getAttribute('href'))!, /\/delivery\/realtime\.md$/)
+  await done()
+})
+
+test('the home leads a coding agent to its page', async () => {
+  const { page, done } = await open('')
+  const section = page.locator('.home-agents')
+  assert.match((await section.textContent())!, /SKILL\.md/)
+  assert.match(
+    (await section.getByRole('link', { name: 'llms.txt' }).getAttribute('href'))!,
+    /\/adonis-inertia-notifications\/llms\.txt$/
+  )
+  await section.getByRole('link', { name: /coding agents/i }).click()
+  await page.waitForURL('**/start/coding-agents')
   await done()
 })

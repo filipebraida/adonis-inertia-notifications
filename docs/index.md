@@ -35,6 +35,19 @@ home:
       - title: Web push
         text: System notifications, even with the site closed.
         link: /delivery/web-push
+  agents:
+    title: Your coding agent can read it too
+    items:
+      - title: A skill in the npm package
+        text: It matches the version you installed, so your agent follows the API you have.
+      - title: llms.txt
+        text: An index of every page, with full links.
+        link: /llms.txt
+      - title: Every page as Markdown
+        text: Add .md to the address of any page.
+    text: 'One line in your AGENTS.md or CLAUDE.md is enough:'
+    line: For notifications, read node_modules/adonis-inertia-notifications/skills/adonis-inertia-notifications/SKILL.md first.
+    more: { text: More for coding agents, link: /start/coding-agents }
 ---
 
 <!-- mirror: tests/types/readme/home_invoice_paid.ts -->

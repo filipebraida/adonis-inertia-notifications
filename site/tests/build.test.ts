@@ -42,7 +42,8 @@ test('every internal link reaches a page and a heading', async () => {
       if (url.origin !== 'https://docs.test') continue
       checked++
       const anchor = url.hash.slice(1)
-      const target = `${url.pathname.replace(BASE, '') || 'index'}.html`
+      const path = url.pathname.replace(BASE, '') || 'index'
+      const target = /\.(md|txt)$/.test(path) ? path : `${path}.html`
       if (!existsSync(DIST + target)) broken.push(`${name}: ${href} (no page)`)
       else if (anchor && !ids(await page(target)).has(decodeURIComponent(anchor)))
         broken.push(`${name}: ${href} (no heading)`)
@@ -84,7 +85,10 @@ test('nothing loads from another domain', async () => {
   for (const name of await files()) {
     if (name.endsWith('.html')) {
       for (const [tag] of (await page(name)).matchAll(/<(?:link|script|img|iframe)\s[^>]*>/g))
-        if (/\s(?:src|href)="(?:https?:)?\/\//.test(tag) && !/rel="canonical"/.test(tag))
+        if (
+          /\s(?:src|href)="(?:https?:)?\/\//.test(tag) &&
+          !/rel="(canonical|alternate)"/.test(tag)
+        )
           outside.push(`${name}: ${tag}`)
     }
     if (name.endsWith('.css'))

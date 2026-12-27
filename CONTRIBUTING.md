@@ -49,10 +49,10 @@ so run the example's `npm run typecheck` after changing one.
 
 ## Documentation
 
-The README is the front page: what the package is, a first look and the map
-of the pages. Everything else lives in `docs/`, one page per subject. A new
-fact goes to the page that owns its subject (the list in the README names
-them), not to the README, and it is written once: other pages link it.
+The README is the front page: what the package is, a first look and how to
+install it. Everything else lives in `docs/`, one page per subject. A new
+fact goes to the page that owns its subject (the menu, in
+`site/.vitepress/config.ts`, lists them), not to the README, and it is written once: other pages link it.
 
 `tests/readme_mirrors.spec.ts` checks the README and `docs/`: every
 relative link reaches a file and a heading, no code fence is left open, and a

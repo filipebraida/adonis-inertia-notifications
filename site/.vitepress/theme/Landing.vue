@@ -79,5 +79,25 @@ function run() {
         <span aria-hidden="true" class="home-feature-arrow">→</span>
       </a>
     </section>
+
+    <section v-if="frontmatter.home.agents" class="home-agents">
+      <div>
+        <h2>{{ frontmatter.home.agents.title }}</h2>
+        <ul>
+          <li v-for="item in frontmatter.home.agents.items" :key="item.title">
+            <h3>
+              <a v-if="item.link" :href="withBase(item.link)" target="_self">{{ item.title }}</a>
+              <template v-else>{{ item.title }}</template>
+            </h3>
+            <p>{{ item.text }}</p>
+          </li>
+        </ul>
+        <p>{{ frontmatter.home.agents.text }}</p>
+        <code>{{ frontmatter.home.agents.line }}</code>
+        <a :href="withBase(frontmatter.home.agents.more.link)"
+          >{{ frontmatter.home.agents.more.text }} →</a
+        >
+      </div>
+    </section>
   </main>
 </template>
