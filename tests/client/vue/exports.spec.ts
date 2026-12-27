@@ -147,6 +147,7 @@ test.group('./vue exports', () => {
       'DEFAULT_TRANSLATIONS',
       'InboxHttpError',
       'claimActionErrors',
+      'claimRequestFailure',
       'getNotificationsClient',
       'requestNotificationPermission',
     ] as const) {

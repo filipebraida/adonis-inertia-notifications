@@ -60,8 +60,9 @@ export interface InertiaBindings {
   onHttpException(listener: (res: HttpResponseLike) => boolean | void): () => void
   /**
    * A request through Inertia's http client failed (visits, `useHttp`, the
-   * `http` helpers), except those made with `request()`. Cancellations are
-   * left out. Reported once any `request()` calls in flight have settled.
+   * `http` helpers), except those made with `request()` and those claimed with
+   * `claimRequestFailure()`. Cancellations are left out. Reported after the
+   * request's own callbacks, once any `request()` calls in flight have settled.
    */
   onRequestFailure(listener: (failure: RequestFailure) => void): () => void
   visit(url: string, opts: VisitOptions): void
@@ -225,6 +226,19 @@ function failureOf(error: unknown): RequestFailure | null {
   return null
 }
 
+/** Errors somebody else shows: the app's claims and those of `request()` calls. */
+const claimed = new WeakSet<object>()
+
+/**
+ * Says the app shows this failure itself, so `errorToasts` raises no toast
+ * for it; other failures still toast, at the same url too. Call it with the
+ * error a visit or `useHttp` hands to `onNetworkError`, inside that callback:
+ * after an `await` or in an effect, the toast may already be open.
+ */
+export function claimRequestFailure(error: unknown): void {
+  if (typeof error === 'object' && error !== null) claimed.add(error)
+}
+
 /** Reports a listener's error instead of throwing, so it cannot break Inertia's pipeline. */
 function safely(fn: () => void) {
   try {
@@ -251,8 +265,6 @@ export function createInertiaBindings(
   const router = inertiaRouter as unknown as RouterLike
   const http = inertiaHttp as unknown as HttpLike
   const claimTimeout = options.claimTimeout ?? 10_000
-  /** Errors of `request()` calls, claimed in its catch. */
-  const own = new WeakSet<object>()
   /** One promise per `request()` call in flight, resolved once it settled. */
   const inFlight = new Set<Promise<void>>()
   return {
@@ -340,30 +352,38 @@ export function createInertiaBindings(
       let active = true
       const timers = new Set<ReturnType<typeof setTimeout>>()
       const report = (error: unknown, failure: RequestFailure) => {
-        if (active && !own.has(error as object)) safely(() => listener(failure))
+        if (active && !claimed.has(error as object)) safely(() => listener(failure))
       }
       const off = http.onError((error) => {
         const failure = failureOf(error)
         if (!failure) return
+        const calls = [...inFlight]
         // Inertia runs the error handlers, then rethrows the same error
-        // object, where `request()` claims it. So one of ours always arrives
-        // while its call is in flight; with none in flight it is the app's.
-        if (inFlight.size === 0) return report(error, failure)
-        // Wait for the calls in flight to settle (each claims its error
-        // first), bounded so a hung request cannot hold a toast forever.
-        // Claimed by identity, not url, so an app request to the same url
-        // still counts. Not returned: Inertia awaits handlers, which would
-        // deadlock with the inbox call.
-        let timer: ReturnType<typeof setTimeout> | undefined
-        const bound = new Promise<void>((resolve) => {
-          timer = setTimeout(resolve, claimTimeout)
-          timers.add(timer)
-        })
-        void Promise.race([Promise.all([...inFlight]), bound]).then(() => {
-          clearTimeout(timer)
-          timers.delete(timer!)
-          report(error, failure)
-        })
+        // object to `request()` or to the app's `onNetworkError`, all in
+        // microtasks. The next task comes after them, claims included.
+        // Not returned: Inertia awaits handlers, which would hold those
+        // callbacks back.
+        const nextTask = setTimeout(() => {
+          timers.delete(nextTask)
+          if (claimed.has(error as object)) return
+          // With every call settled it cannot be one of ours.
+          const pending = calls.filter((call) => inFlight.has(call))
+          if (pending.length === 0) return report(error, failure)
+          // An app handler that waits delays the rethrow, so one of ours may
+          // not be claimed yet: wait for the calls to settle, bounded so a
+          // hung request cannot hold a toast forever.
+          let timer: ReturnType<typeof setTimeout> | undefined
+          const bound = new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, claimTimeout)
+            timers.add(timer)
+          })
+          void Promise.race([Promise.all(pending), bound]).then(() => {
+            clearTimeout(timer)
+            timers.delete(timer!)
+            report(error, failure)
+          })
+        }, 0)
+        timers.add(nextTask)
       })
       return () => {
         active = false
@@ -411,7 +431,7 @@ export function createInertiaBindings(
         return normalize(await http.getClient().request(config))
       } catch (error) {
         // Keep our errors out of onRequestFailure.
-        if (typeof error === 'object' && error !== null) own.add(error)
+        claimRequestFailure(error)
         // An error status is an answer; network errors and cancellations propagate.
         const response = responseOf(error)
         if (response) return normalize(response)

@@ -41,7 +41,8 @@ export type {
   ErrorToastMessages,
   ErrorToastsOption,
 } from './error_toasts.js'
-export { createInertiaBindings } from './inertia.js'
+// A form that shows a failure inline claims it, which leaves its error toast out.
+export { claimRequestFailure, createInertiaBindings } from './inertia.js'
 export type { BindingsOptions, InertiaBindings, PageSource, RequestFailure } from './inertia.js'
 export { transmitAdapter } from './realtime.js'
 export { reconnectingEventSource } from './reopening_event_source.js'

@@ -7,6 +7,7 @@ import type { http as InertiaHttp, router as InertiaRouter } from '@inertiajs/co
 import { initAll } from './helpers.ts'
 import { getNotificationsClient } from '../../src/client/core/init.ts'
 import {
+  claimRequestFailure,
   createInertiaBindings,
   type HttpResponseLike,
   type RequestFailure,
@@ -510,7 +511,7 @@ test.group('createInertiaBindings', () => {
     assert.equal(calls, 0)
   })
 
-  test('onRequestFailure reports failed http client requests at once when no request() is in flight', async ({
+  test('onRequestFailure reports failed http client requests in the next task when no request() is in flight', async ({
     assert,
   }) => {
     let reply: Reply | 'network' = { status: 503, data: 'down', headers: { 'X-A': 'b' } }
@@ -520,6 +521,9 @@ test.group('createInertiaBindings', () => {
 
     // As `useHttp` or the `http` helpers would call it.
     await assert.rejects(() => http.getClient().request({ method: 'get', url: '/api/a' }))
+    // Not yet: the request's own callbacks may still claim it.
+    assert.lengthOf(seen, 0)
+    await tick()
     assert.lengthOf(seen, 1)
     reply = 'network'
     await assert.rejects(() => http.getClient().request({ method: 'post', url: '/api/b' }))
@@ -664,6 +668,43 @@ test.group('createInertiaBindings', () => {
     assert.lengthOf(seen, 1)
     gates.forEach((open) => open())
     await hung
+  })
+
+  test('unsubscribing drops a failure not reported yet', async ({ assert }) => {
+    const { http, bindings } = setup(() => 'network')
+    const seen: RequestFailure[] = []
+    const off = bindings.onRequestFailure((failure) => seen.push(failure))
+    await assert.rejects(() => http.getClient().request({ method: 'get', url: '/api/a' }))
+    off()
+    await tick()
+    assert.deepEqual(seen, [])
+  })
+
+  test('a claim holds when an inbox request hangs past the wait', async ({ assert }) => {
+    const http = fakeHttp((config) =>
+      config.url === '/n/hung' ? new Promise(() => {}) : 'network'
+    )
+    const bindings = createInertiaBindings(
+      fakeRouter() as unknown as typeof InertiaRouter,
+      http as unknown as typeof InertiaHttp,
+      { claimTimeout: 20 }
+    )
+    const seen: RequestFailure[] = []
+    const off = bindings.onRequestFailure((failure) => seen.push(failure))
+    void bindings.request('get', '/n/hung')
+    const send = () => http.getClient().request({ method: 'get', url: '/api/x' })
+    await send().catch(claimRequestFailure)
+    await assert.rejects(send)
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    // Only the one nobody claimed.
+    assert.lengthOf(seen, 1)
+    off()
+  })
+
+  test('claimRequestFailure ignores what is not an error object', ({ assert }) => {
+    for (const value of [undefined, null, 'offline', 0]) {
+      assert.doesNotThrow(() => claimRequestFailure(value))
+    }
   })
 
   test('requests of the inbox never reach the visit error listeners', async ({ assert }) => {

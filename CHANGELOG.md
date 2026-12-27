@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+- `claimRequestFailure(error)`, called in `onNetworkError`, tells
+  `errorToasts` that the app shows that failure itself, such as a form with
+  an inline notice. Only that failure loses its toast: others still show
+  theirs, and an open toast stays. See
+  [Show a failure in the form instead](docs/components.md#show-a-failure-in-the-form-instead).
+- An error toast opens one task after the request failed, once the callbacks
+  of the request have run, instead of right before them.
+
 ## 0.10.0
 
 - **Breaking:** `allParts()` leaves out `inbox()` and `preferences()`, which

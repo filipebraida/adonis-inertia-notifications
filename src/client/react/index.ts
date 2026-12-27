@@ -249,6 +249,7 @@ export {
   InboxHttpError,
   InboxTimeoutError,
   claimActionErrors,
+  claimRequestFailure,
   openPanel,
 } from '../core/index.js'
 export type { TranslationOverrides } from '../core/index.js'

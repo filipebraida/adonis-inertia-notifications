@@ -213,6 +213,7 @@ test.group('public exports', () => {
         'addRange',
         'batchControls',
         'claimActionErrors',
+        'claimRequestFailure',
         'createInertiaBindings',
         'createSeenTracker',
         'dayProblem',
@@ -296,6 +297,7 @@ test.group('public exports', () => {
         'actorsText',
         'batchControls',
         'claimActionErrors',
+        'claimRequestFailure',
         'createSeenTracker',
         'getNotificationsClient',
         'groupItems',
@@ -355,6 +357,7 @@ test.group('public exports', () => {
     // `error instanceof InboxHttpError` must hold whichever entry the app imports from.
     assert.strictEqual(react.InboxHttpError, client.InboxHttpError)
     assert.strictEqual(react.claimActionErrors, client.claimActionErrors)
+    assert.strictEqual(react.claimRequestFailure, client.claimRequestFailure)
   })
 
   test('./react hands out the permission request of the client module', ({ assert }) => {
@@ -500,7 +503,11 @@ const frameworkEntries = (barrel: 'react' | 'vue'): Entry[] =>
   }))
 
 const ENTRIES: Entry[] = [
-  clientEntry('toasts', ['toasts'], ['ErrorToastsOption', 'ToastSettings', 'ToastsOptions']),
+  clientEntry(
+    'toasts',
+    ['claimRequestFailure', 'toasts'],
+    ['ErrorToastsOption', 'ToastSettings', 'ToastsOptions']
+  ),
   clientEntry('counts', ['counts'], ['CountsOptions']),
   clientEntry('item', ['item']),
   clientEntry(

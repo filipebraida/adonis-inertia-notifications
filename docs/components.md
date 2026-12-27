@@ -1175,6 +1175,84 @@ toasts({
 })
 ```
 
+### Show a failure in the form instead
+
+A form that tells the user about a failed connection itself would show it
+twice, next to the toast. `claimRequestFailure(error)` says the app shows this
+failure, and leaves its toast out. It also comes from `/client/toasts`, for an
+app with toasts alone:
+
+<!-- mirror: tests/types/readme/claim_request_failure.tsx -->
+
+```tsx
+import { useState } from 'react'
+import { useForm } from '@inertiajs/react'
+import { claimRequestFailure } from 'adonis-inertia-notifications/react'
+
+export function InviteForm() {
+  const form = useForm({ email: '' })
+  const [offline, setOffline] = useState(false)
+
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault()
+        form.post('/invites', {
+          onStart: () => setOffline(false),
+          onNetworkError: (error) => {
+            claimRequestFailure(error) // the alert below replaces the toast
+            setOffline(true)
+            return false // Inertia's own: no `networkError` event, no unhandled rejection
+          },
+        })
+      }}
+    >
+      <input value={form.data.email} onChange={(e) => form.setData('email', e.target.value)} />
+      <button disabled={form.processing}>Invite</button>
+      {offline && <p role="alert">No answer from the server. Check your connection.</p>}
+    </form>
+  )
+}
+```
+
+`useHttp` hands over the same error, in React and in Vue:
+
+<!-- mirror: tests/types/readme/claim_request_failure_vue.ts -->
+
+```ts
+import { ref } from 'vue'
+import { useHttp } from '@inertiajs/vue3'
+import { claimRequestFailure } from 'adonis-inertia-notifications/vue'
+
+const offline = ref(false)
+const search = useHttp({ term: '' })
+
+function submit() {
+  offline.value = false
+  search
+    .post('/search', {
+      onNetworkError: (error) => {
+        claimRequestFailure(error)
+        offline.value = true
+      },
+    })
+    .catch(() => {}) // useHttp also rejects with the failure
+}
+```
+
+- The claim is for that failure alone. Another request's failure still
+  toasts, at the same url too, and a toast already open stays open.
+- Without a claim the toast shows, even when `onNetworkError` returns `false`.
+- Claim inside the callback, before any `await` and not in an effect. The
+  toast waits for the callbacks of the request, and a later claim does not
+  close it.
+- An `http.onError` handler of your own that awaits a request or a timer makes
+  Inertia hold `onNetworkError` back past that wait, so the claim comes too
+  late. Start that work without returning its promise.
+- For a visit, only a failure without an answer can be claimed: Inertia hands
+  `onHttpException` the response, not the error. `useHttp` rejects with the
+  error, so a `catch` can claim an error status too.
+
 ### What shows an error toast and what does not
 
 - Other statuses without an entry (404, 422, a bare 409) keep Inertia's
@@ -1196,6 +1274,8 @@ toasts({
 - Each text has a fixed id, so a failure repeated while its toast is open
   updates that toast instead of stacking another. Error toasts stay open
   until dismissed (`toasts.persistentErrors`).
+- A failure the app claimed does not toast. See
+  [Show a failure in the form instead](#show-a-failure-in-the-form-instead).
 - The inbox's own requests never toast. See
   [Inbox requests and error toasts](#inbox-requests-and-error-toasts).
 
