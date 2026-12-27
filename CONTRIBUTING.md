@@ -54,7 +54,7 @@ of the pages. Everything else lives in `docs/`, one page per subject. A new
 fact goes to the page that owns its subject (the table in the README says
 which), not to the README, and it is written once: other pages link it.
 
-`tests/readme_mirrors.spec.ts` checks the README and `docs/*.md`: every
+`tests/readme_mirrors.spec.ts` checks the README and `docs/`: every
 relative link reaches a file and a heading, no code fence is left open, and a
 block tagged `<!-- mirror: … -->` equals the code that compiles.
 

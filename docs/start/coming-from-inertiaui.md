@@ -1,3 +1,7 @@
+---
+title: Coming from inertiaui/notifications
+---
+
 # Coming from inertiaui/notifications
 
 This package follows the Laravel package `inertiaui/notifications` (called
@@ -61,7 +65,7 @@ Otherwise the route answers 404. There is no redirect to the list.
 **No scheduler needed for snoozes.** The user's own reads bring their ended
 snoozes back, and an open tab reads at `counts.wakeAt`.
 `node ace inbox:unsnooze` is optional. See
-[Item lifecycle](./item-lifecycle.md).
+[Item lifecycle](../sending/repeats.md).
 
 **Mutes are per tenant.** Muting a thread in one tenant does not mute it in
 another.
@@ -76,7 +80,7 @@ not show.
 
 **Other channels.** Mutes and `once()` skip mail and the other channels only
 through `withInboxRules()` on the notification class, because Facteur has no
-global hook. See [Item lifecycle](./item-lifecycle.md).
+global hook. See [Item lifecycle](../sending/repeats.md).
 
 ## Preferences and pause
 
@@ -105,7 +109,7 @@ device section alone.
 **No realtime for preferences**, as in the reference. Another tab sees a
 change the next time it loads the table.
 
-See [Preferences and pause](./preferences-and-pause.md).
+See [Preferences and pause](../people/preferences.md).
 
 ## Browser alerts and web push
 
@@ -149,7 +153,7 @@ another user signs in. Besides that:
 writes `.env`), so it has no `--force`. Invalid keys stop the boot (the
 reference fails each page). Missing keys turn push off, with a warning.
 
-See [Web push](./web-push.md).
+See [Web push](../delivery/web-push.md).
 
 ## Digests and notification hours
 
@@ -176,7 +180,7 @@ sender.
 **A notification removed before its digest leaves it.** One replaced by its
 `key()` shows its newest content once.
 
-See [Digests and notification hours](./digests-and-hours.md).
+See [Digests and notification hours](../people/digests.md).
 
 ## Announcements
 
@@ -191,7 +195,7 @@ See [Digests and notification hours](./digests-and-hours.md).
   `pruneAfterDays`.
 - Realtime is off by default. It sends only the id, on shared channels.
 
-See [Announcements](./announcements.md).
+See [Announcements](../sending/announcements.md).
 
 ## What stays the same
 
@@ -218,9 +222,9 @@ Some behaviour follows the reference on purpose. A port can rely on it:
 - A frequency is per category and tenant, one menu per row.
 - Apple refuses a VAPID subject on `localhost` or `example.com`, as the
   reference reports. Some browser facts in
-  [Browser support and what was verified](./web-push.md#browser-support-and-what-was-verified)
+  [Browser support and what was verified](../delivery/push-behavior.md#browser-support-and-what-was-verified)
   come from the reference too.
 
 The pages that describe each of these say so where it matters:
-[Components](./components.md), [Custom UI](./custom-ui.md) and
-[Web push](./web-push.md).
+[Components](../interface/components.md), [Custom UI](../interface/build-your-own.md) and
+[Web push](../delivery/web-push.md).

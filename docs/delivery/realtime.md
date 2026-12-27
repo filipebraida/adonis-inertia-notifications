@@ -1,3 +1,7 @@
+---
+title: Realtime
+---
+
 # Realtime
 
 With realtime, a new notification shows up in every open tab at once, without
@@ -25,7 +29,7 @@ Without Transmit, the bell's counts and lists still stay correct:
 
 What you do not get: a toast or a new row the moment a notification arrives
 in another request. The `realtime()` and `crossTab()` parts and their options
-are listed in [Client options](./reference.md#client-options).
+are listed in [Client options](../reference/client-options.md).
 
 ## Turn on realtime with Transmit
 
@@ -119,7 +123,7 @@ through an outage and a deploy:
 - `eventSourceFactory: reconnectingEventSource()`: after an HTTP error, such
   as a proxy's 502 while the app restarts, the browser closes the stream for
   good. This opens it again (see
-  [Restarts and outages](./production.md#restarts-and-outages)).
+  [Restarts and outages](../operate/production.md#restarts-and-outages)).
 
 Without them, the counts fall back to polling, but arrivals stop until a
 reload. It also gives Transmit a client id that works over plain http:
@@ -182,12 +186,12 @@ realtime(null, { poll: 30_000 }) // refresh the counts every 30 s
 ```
 
 `poll` also works next to an adapter, as a fallback. The options of each part
-are in [Client options](./reference.md#client-options).
+are in [Client options](../reference/client-options.md).
 
 **Announcements.** The `announcements()` part (from
 `adonis-inertia-notifications/client/announcements`, in `allParts()`)
 subscribes the announcement channels the shared prop names and fetches what
-they tell (see [Announcements](./announcements.md#with-broadcast-true)). It
+they tell (see [Announcements](../sending/announcement-audiences.md#with-broadcast-true)). It
 needs `realtime`, `counts` and `item`. Without it, an announcement shows on
 the next read.
 
@@ -248,7 +252,7 @@ never loads. Put HTTP/2 in front of the app (a reverse proxy such as Caddy or
 nginx), where the streams share one connection.
 
 For more servers, restarts and short-lived scripts, see
-[Production](./production.md).
+[Production](../operate/production.md).
 
 ## Which counts win
 
@@ -305,7 +309,7 @@ put the new one on top, instead of adding a duplicate.
 with `quiet: true`.
 
 **Announcements.** The two announcement methods are used only with
-[announcements](./announcements.md) and `broadcast: true`. A broadcaster
+[announcements](../sending/announcements.md) and `broadcast: true`. A broadcaster
 without them tells no announcement, and the prop carries `channels: []`: the
 tabs see announcements on their next read. The Transmit broadcaster
 implements both.

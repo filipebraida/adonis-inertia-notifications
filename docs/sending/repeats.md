@@ -1,4 +1,8 @@
-# Item lifecycle
+---
+title: Replace, collapse and throttle
+---
+
+# Replace, collapse and throttle
 
 These tools decide what happens to an item after the first send: whether a
 later send replaces it, is skipped, or joins it, and what the user can do
@@ -11,10 +15,10 @@ same notification many times, or when users get too many notifications.
 | send a notification only once per recipient       | [`once()`](#send-once-once)                     |
 | turn a burst of sends into one item               | [`collapse()`](#collapse-a-burst-collapse)      |
 | limit how many items of a category pop up         | [`throttle`](#throttle-a-category-throttle)     |
-| hide an item until later                          | [snooze](#snooze-an-item)                       |
-| stop the notifications of one thread              | [mute](#mute-a-thread)                          |
+| hide an item until later                          | [snooze](../people/pause-snooze-mute.md#snooze-an-item)                       |
+| stop the notifications of one thread              | [mute](../people/pause-snooze-mute.md#mute-a-thread)                          |
 | apply these rules to mail, push and the rest too  | [`withInboxRules()`](#apply-the-rules-to-every-channel-withinboxrules) |
-| bring notifications sent before the inbox existed | [`inbox.import()`](#import-existing-notifications) |
+| bring notifications sent before the inbox existed | [`inbox.import()`](./import.md) |
 
 The shortest example: an export job that reports its progress in one item.
 
@@ -39,13 +43,13 @@ The replacement is a new notification:
 - it takes the new type, category, group and data;
 - it gets a **new id**. The realtime `arrived` event names the id it
   `replaces`. A link with the old id still opens it through
-  `GET /:id/open`, within limits (see [Routes](./reference.md#routes)).
+  `GET /:id/open`, within limits (see [Routes](../reference/routes.md)).
 
 A `.quiet()` replacement arrives quietly: it is counted, but no toast pops.
 
 To change an item **in place** (a progress, a status) and keep its id, its
 position and its read/seen state, do not send it again with the key. Use
-`inbox.update(key, ...)` (see the [inbox manager](./reference.md#keyed-and-actionable-items)).
+`inbox.update(key, ...)` (see the [inbox manager](../reference/inbox-manager.md#keyed-and-actionable-items)).
 
 ## Send once (`once`)
 
@@ -92,7 +96,7 @@ These rules decide what the inbox stores. The notification's other channels
   stores nothing.
 - On MySQL, two sends of the same key to the same recipient, both inside
   transactions of yours, can deadlock. Retry your transaction (see
-  `.useTransaction()` in [Sending](./sending.md)).
+  `.useTransaction()` in [Sending](./messages.md)).
 - A row whose key state is empty (its `collapsed` column is null) counts as
   keyed: a `key()` send of the same string replaces it, and a `once()` send
   is skipped by it.
@@ -157,7 +161,7 @@ The names come from the server keys `inbox.actors_one` (`{name}`),
 `{count}`) of your `@adonisjs/i18n` messages. Without a translator, or
 without the key, English ICU messages are used. The keys and their English
 texts are listed in
-[Translate stored titles and bodies on the server](./translations-and-icons.md#translate-stored-titles-and-bodies-on-the-server).
+[Translate stored titles and bodies on the server](../interface/texts.md#translate-stored-titles-and-bodies-on-the-server).
 
 **`{count}`** goes with `{actors}`. It is the number of actors
 (`actorCount`, exact even past the names kept; 1 for a plain item with an
@@ -275,252 +279,6 @@ push...) still go out.
   seconds: those sends are not throttled and do not wait. Then it is asked
   again.
 
-## Snooze an item
-
-A user snoozes an item until a time. The item leaves the inbox lists (All,
-Unread, the tabs) and every count at once. It shows in the **Snoozed** list
-(`?filter=snoozed`) until then.
-
-When its time comes, it **comes back as a new notification**: on top of the
-list, unread and unseen, under a **new id**. The realtime `arrived` event
-carries `replaces: <old id>`. A link with the old id still opens it through
-`GET /:id/open` while the old id is among the item's last 20 ids and the
-item is among the user's 200 newest. Otherwise it answers 404.
-
-<!-- mirror: tests/types/readme/snoozing.ts -->
-
-```ts
-import inbox from 'adonis-inertia-notifications/services/main'
-
-const target = await inbox.targetFor(ctx)
-if (target) {
-  const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000)
-  await inbox.snooze(target, [id], tomorrow) // the ids that changed
-  await inbox.unsnooze(target, [id]) // back in its place now, as it was
-}
-```
-
-### No scheduler needed
-
-Every read of the inbox first brings back the user's own snoozes that ended,
-at most 20 per read (the next read takes the rest). A read is any of these:
-the list and counts routes, `GET /:id`, `GET /:id/open`, the shared prop,
-`inbox.page()`, `inbox.counts()`.
-
-The counts carry `wakeAt`, the earliest snooze of the inbox (including one
-that ended and still waits). An open tab reads again at that time by
-itself, so the item shows up on time with no page visit. Without an open
-tab, the item comes back on the user's next request.
-
-Writes never wake: the answer of a POST reads the counts as they are.
-
-### Optional cron
-
-`node ace inbox:unsnooze` brings back the ended snoozes of every user, 200
-at a time, and announces each one on realtime. Then a user with no tab
-reading at that moment (on another device, say) sees the count and the item
-on time. It sends nothing on mail or the other channels. Schedule it every
-minute with your scheduler of choice.
-
-Each item comes back once, however many reads, tabs or commands race for it.
-
-### What a snooze does
-
-- An archived item cannot be snoozed: it is left out of the ids.
-- An item that is archived and snoozed shows in Archived only. Unarchiving
-  it keeps the snooze.
-- Snoozing a snoozed item sets the new time.
-- `unsnooze` ends a snooze at once and leaves the item where it was, read
-  or not.
-- "Mark all" and "archive all" leave snoozed items alone.
-
-### Routes
-
-| Route                | Body                                     |
-| -------------------- | ---------------------------------------- |
-| `POST /:id/snooze`   | `{ until }`                              |
-| `POST /:id/unsnooze` |                                          |
-| `POST /batch`        | `{ action: 'snooze', ids, until }`       |
-| `POST /batch`        | `{ action: 'unsnooze', ids }`            |
-| `GET /?filter=snoozed` |                                        |
-
-`until` is an ISO 8601 time with its zone (`Z` or `±HH:MM`). A time without
-a zone is refused with a 422. See [Routes](./reference.md#routes) for all routes.
-
-### Details and limits
-
-- `until` is cut to the second and must be in the future. The route allows
-  60 seconds of clock skew. `inbox.snooze()` throws a `RangeError` for an
-  older time.
-- `until` is at most **366 days** ahead. Past that the route answers 422 and
-  `inbox.snooze()` throws a `RangeError`.
-- To turn snoozing off, set `actions: { snooze: false }` in
-  `config/inbox.ts`. The snooze routes then answer 404, the controls are
-  hidden (`snooze` and `unsnooze` leave `allowedActions`), and
-  `?filter=snoozed` lists All. Snoozes already made still end on time.
-
-## Mute a thread
-
-A user mutes a thread, which is the `group()` of an item. Later
-notifications of that group are **not stored** for them.
-
-A mute belongs to the user **in one tenant**. Muting `issue:42` in one
-tenant leaves it unmuted in another, as every inbox read is per tenant.
-
-<!-- mirror: tests/types/readme/muting.ts -->
-
-```ts
-await inbox.mute(target, 'issue:42')
-await inbox.isMuted(target, 'issue:42') // true
-await inbox.mutedGroups(target, ['issue:42', 'issue:43']) // Set { 'issue:42' }
-await inbox.mutes(target) // [{ group: 'issue:42', mutedAt: '2026-12-02T10:00:00.000Z' }]
-await inbox.unmute(target, 'issue:42')
-```
-
-**What is skipped.** Every new send of the group for that user and tenant,
-collapsing sends included. Nothing is remembered of a skipped send: a later
-`once()` with the same key still goes through once the thread is unmuted.
-
-**What is not skipped:**
-
-- The items the user already has stay. They are marked `muted` on the wire,
-  and the list shows "Thread muted".
-- A message marked `.mention()` (someone wrote to the user) goes through a
-  muted thread.
-- A notification class with Facteur's `critical` option goes through. It is
-  read by `.from(this)`, or by `withInboxRules()`.
-- `inbox.import()` ignores mutes.
-- A send without a group is never muted.
-
-**Other channels.** The `inbox` channel always respects a mute. Mail, push
-and the rest only do with
-[`withInboxRules()`](#apply-the-rules-to-every-channel-withinboxrules) on
-the notification class.
-
-**Listing.** `inbox.mutes(target)` lists the groups the target muted in its
-tenant, newest first, at most 500, as stored. Each entry is
-`{ group, mutedAt }`, with `mutedAt` as ISO 8601. Use it for a "muted
-threads" screen. That screen needs no item of the group: the items may have
-been deleted or pruned, and a mute stays until it is undone.
-
-### A muted-threads screen in the browser
-
-`useNotifications()` gives `mutes()` and `unmuteGroup(group)`. Neither
-needs an item of the thread loaded.
-
-- `mutes()` resolves with the `InboxMuteEntry[]` (`{ group, mutedAt }`).
-  It rejects when the list cannot be read: a 404 with muting off, or an
-  `InboxAbortedError` when the store let go of it (a destroy, or another
-  user signed in meanwhile).
-- `unmuteGroup(group)` ends a mute. Every loaded item of the thread shows
-  unmuted at once, in every list, as `unmute(item)` does. A failure puts it
-  back and sets `actionError`.
-
-<!-- react -->
-
-**React**
-
-```tsx
-import { useEffect, useState } from 'react'
-import { useNotifications, type InboxMuteEntry } from 'adonis-inertia-notifications/react'
-
-export function MutedThreads() {
-  const { mutes, unmuteGroup } = useNotifications()
-  const [entries, setEntries] = useState<InboxMuteEntry[]>([])
-
-  useEffect(() => {
-    mutes().then(setEntries, () => setEntries([]))
-  }, [mutes])
-
-  return (
-    <ul>
-      {entries.map((entry) => (
-        <li key={entry.group}>
-          {entry.group}
-          <button
-            onClick={async () => {
-              await unmuteGroup(entry.group)
-              setEntries((all) => all.filter((e) => e.group !== entry.group))
-            }}
-          >
-            Unmute
-          </button>
-        </li>
-      ))}
-    </ul>
-  )
-}
-```
-
-<!-- vue -->
-
-**Vue**
-
-```vue
-<script setup lang="ts">
-import { onMounted, ref } from 'vue'
-import { useNotifications, type InboxMuteEntry } from 'adonis-inertia-notifications/vue'
-
-const { mutes, unmuteGroup } = useNotifications()
-const entries = ref<InboxMuteEntry[]>([])
-
-onMounted(() => {
-  mutes().then((list) => (entries.value = list), () => (entries.value = []))
-})
-
-async function unmute(group: string) {
-  await unmuteGroup(group)
-  entries.value = entries.value.filter((e) => e.group !== group)
-}
-</script>
-
-<template>
-  <ul>
-    <li v-for="entry in entries" :key="entry.group">
-      {{ entry.group }}
-      <button @click="unmute(entry.group)">Unmute</button>
-    </li>
-  </ul>
-</template>
-```
-
-<!-- /framework -->
-
-Without a framework layer, `client.inbox!.mutes()` reads the same list; the
-`inbox` exists with the `inbox()` part.
-`InboxAbortedError` is exported from `./client`, `./react` and `./vue`.
-
-### Routes
-
-| Route                | What it does                                                         |
-| -------------------- | -------------------------------------------------------------------- |
-| `POST /:id/mute`     | mutes the thread of that item                                        |
-| `POST /:id/unmute`   | unmutes the thread of that item                                      |
-| `GET /mutes`         | lists the user's mutes in the tenant: `{ mutes, counts }` (`MutesResponse`) |
-| `DELETE /mutes`      | body `{ group }`: ends one mute without an item of the group         |
-
-- `POST /:id/mute` and `POST /:id/unmute` answer 404 for an item without a
-  group, or with a group over 255 characters. Otherwise they answer
-  `{ change: { action: 'mute', ids: [], group }, counts }`. The realtime
-  `changed` event carries the same change to the user's other tabs.
-- `DELETE /mutes` is idempotent. It answers 422 for a missing, empty or
-  over-255-character group. It is answered and announced like
-  `POST /:id/unmute`.
-- In the browser, a mute, an unmute or an `unmuteGroup()` whose request
-  timed out, but that the re-read shows saved, is relayed to the other tabs
-  (`BroadcastChannel`) as its answer would have been.
-
-### Details and limits
-
-- A group is at most 255 characters. `mute()`, `unmute()` and
-  `InboxMessage.group()` throw `E_INBOX_FIELD_TOO_LONG` above that.
-- Muting twice is the same as muting once.
-- There is no batch mute.
-- To turn muting off, set `actions: { mute: false }`. The mute routes then
-  answer 404, the controls are hidden, and the stored mutes stop applying:
-  sends are stored again and items show as not muted. The rows of
-  `inbox_mutes` stay, and come back into force when muting is turned on.
-
 ## Apply the rules to every channel (`withInboxRules()`)
 
 Facteur has no global hook before a send, so the inbox can only skip its own
@@ -552,13 +310,13 @@ channel.
 
 It also applies the rules of other pages:
 
-- With [preferences](./preferences-and-pause.md) configured, it skips, one
+- With [preferences](../people/preferences.md) configured, it skips, one
   by one, the channels the recipient switched off for the notification's
   category.
-- With [digests](./digests-and-hours.md) configured, it **holds** the mail
+- With [digests](../people/digests.md) configured, it **holds** the mail
   of a digest category, of a paused user, and outside the user's
   notification hours. It keeps a mail or a push waiting for
-  `unlessReadWithin` (see [Digests and hours](./digests-and-hours.md)).
+  `unlessReadWithin` (see [Digests and hours](../people/digests.md)).
   `withInboxRules(Base, { hold: false })` opts a class out of holding and
   waiting; the other rules stay. A send that names its own mail target
   (`.via({ mail: { to } })`) mails at once.
@@ -577,7 +335,7 @@ It also applies the rules of other pages:
   every channel, and only the inbox channel skips.
 - A notifiable without an inbox target, or a class without
   `asInboxMessage()`, is sent as usual by these rules. The
-  [preferences](./preferences-and-pause.md) still apply to it.
+  [preferences](../people/preferences.md) still apply to it.
 - It **fails open**. If the check throws (the database is down, the builder
   throws), the error is logged through the app's logger and the send goes
   on, on every channel. The inbox channel then fails on its own. Losing a
@@ -594,120 +352,3 @@ It also applies the rules of other pages:
   goes, and is held like any other. A rejected Promise is an unhandled
   rejection. Read what `if` needs before the send and pass it in the
   params.
-
-## Import existing notifications
-
-`inbox.import()` stores a notification that was sent before the inbox
-existed, as it happened:
-
-- dated `sentAt`;
-- seen;
-- read at `readAt`, or unread without one;
-- not announced, not throttled, not muted;
-- never collapsed (a `collapse()` message is stored as a plain item);
-- in the target's tenant.
-
-This loop reads Facteur's own `notifications` table (the `database`
-channel: `id`, `notifiable_id`, `tenant_id`, `type`, `content`, `read_at`,
-`created_at`...) and maps its `content` to a message:
-
-<!-- mirror: tests/types/readme/import_loop.ts -->
-
-```ts
-import db from '@adonisjs/lucid/services/db'
-import logger from '@adonisjs/core/services/logger'
-import inbox from 'adonis-inertia-notifications/services/main'
-import { InboxMessage } from 'adonis-inertia-notifications'
-import type { InboxImportRow, NotifiableRef } from 'adonis-inertia-notifications'
-
-let after = 0
-for (;;) {
-  const rows = await db.from('notifications').where('id', '>', after).orderBy('id').limit(500)
-  if (rows.length === 0) break
-  after = rows[rows.length - 1].id
-
-  // importMany() takes one target: group the page by recipient and tenant.
-  const byOwner = new Map<string, { target: NotifiableRef; rows: InboxImportRow[] }>()
-  for (const row of rows) {
-    let content
-    try {
-      content = typeof row.content === 'string' ? JSON.parse(row.content) : row.content
-    } catch (error) {
-      // Malformed legacy JSON: log it and go on with the next row.
-      logger.warn({ err: error, id: row.id }, 'notification with unreadable content, not imported')
-      continue
-    }
-    if (!content?.title) {
-      logger.warn({ id: row.id }, 'notification without a title, not imported')
-      continue
-    }
-    const target = { type: 'users', id: String(row.notifiable_id), tenantId: row.tenant_id ?? null }
-    const owner = `${target.id}|${target.tenantId ?? ''}`
-    if (!byOwner.has(owner)) byOwner.set(owner, { target, rows: [] })
-    byOwner.get(owner)!.rows.push({
-      // Your mapping: whatever your toDatabase() stored.
-      message: InboxMessage.make(content.title)
-        .body(content.body ?? '')
-        .type(row.type),
-      sourceId: `facteur:${row.id}`,
-      sentAt: new Date(row.created_at),
-      readAt: row.read_at ? new Date(row.read_at) : null,
-    })
-  }
-  for (const { target, rows: page } of byOwner.values()) {
-    try {
-      await inbox.importMany(target, page)
-    } catch {
-      // importMany() checks every row first, so one bad legacy row (a
-      // created_at in the future, a read_at before 1970, a type over 255
-      // characters) refuses the whole group: import its rows one by one,
-      // log the bad ones and go on. Rows already stored are skipped.
-      for (const { message, ...source } of page) {
-        try {
-          await inbox.import(target, message, source)
-        } catch (error) {
-          logger.warn({ err: error, sourceId: source.sourceId }, 'notification not imported')
-        }
-      }
-    }
-  }
-}
-```
-
-| Method                           | Returns                                           |
-| -------------------------------- | ------------------------------------------------- |
-| `import(target, message, source)` | the row it stored, or `null` when it skipped it  |
-| `importMany(target, rows)`       | how many rows it stored (0 on a re-run)           |
-
-Both check every row first: the type, the field widths and the dates.
-`sentAt` and `readAt` must be after 1970 and not in the future. Both use the
-messages' transaction (`useTransaction()`) when they have one; for
-`importMany()` it is the same transaction for all rows.
-
-### Running it again is safe
-
-- `sourceId` identifies the notification within a source, for that
-  recipient. A second import of the same source for the same recipient is
-  skipped, and the row stays as the user left it (read, archived,
-  completed...).
-- Prefix `sourceId` (`facteur:`) when you import from more than one source.
-- A broadcast copied to each user may share one `sourceId`, because the id
-  also depends on the recipient.
-- A `key()` or `once()` the target already has is not imported, and the row
-  that holds it is left alone.
-- An imported `key()` row is replaced by a later `key()` send, and an
-  imported `once()` row holds its key, as if they had been sent.
-
-### Details and limits
-
-- The item's id is derived from the recipient, its tenant, `sourceId` and
-  `sentAt`: a UUID v7 of `sentAt` whose random part is a SHA-256 of the
-  other three. The list sorts imports by their original date.
-- An id held by another recipient's row (written by other means) throws
-  `E_INBOX_IMPORT_ID_TAKEN` instead of being skipped.
-- Open tabs are not told. But the inbox's revision (the shared prop's
-  `revision`) moves, so they reload the list in the background on their
-  next Inertia request.
-- `prune()` treats imported items like any other: an item read (or
-  archived) more than `pruneAfterDays` ago goes on its next run. So import
-  old read notifications only if you want them gone soon. Unread ones stay.

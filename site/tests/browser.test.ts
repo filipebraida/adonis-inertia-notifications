@@ -38,7 +38,8 @@ async function open(
   // Only the site's own files: no other domain, and no server behind the demo.
   page.on('request', (request) => {
     const url = request.url()
-    if (!url.startsWith(site.url) || url.includes('_notifications')) errors.push(`asked for ${url}`)
+    if (!url.startsWith(site.url) || url.includes('/_notifications'))
+      errors.push(`asked for ${url}`)
   })
   await prepare?.(page)
   await page.goto(site.url + path, { waitUntil: 'networkidle' })
@@ -61,7 +62,7 @@ const sides = async (page: Page) => ({
 const button = (page: Page, name: string) => page.getByRole('button', { name, exact: true })
 
 test('React shows until the reader chooses Vue, for the whole site', async () => {
-  const { page, done } = await open('realtime')
+  const { page, done } = await open('delivery/realtime')
   assert.deepEqual(await sides(page), { react: true, vue: false })
   assert.equal(await page.locator('.framework-label').first().isVisible(), false)
   assert.equal(await button(page, 'React').getAttribute('aria-pressed'), 'true')
@@ -74,26 +75,26 @@ test('React shows until the reader chooses Vue, for the whole site', async () =>
   assert.deepEqual(await sides(page), { react: false, vue: true })
   assert.equal(await button(page, 'Vue').getAttribute('aria-pressed'), 'true')
 
-  await page.goto(site.url + 'components', { waitUntil: 'networkidle' })
+  await page.goto(site.url + 'interface/bell', { waitUntil: 'networkidle' })
   assert.deepEqual(await sides(page), { react: false, vue: true })
   await done()
 })
 
 test('a page without a pair has no switch', async () => {
-  const { page, done } = await open('production')
+  const { page, done } = await open('operate/production')
   assert.equal(await button(page, 'Vue').count(), 0)
   await done()
 })
 
 test('without JavaScript both sides show, each with its name', async () => {
-  const { page, done } = await open('realtime', { javaScriptEnabled: false })
+  const { page, done } = await open('delivery/realtime', { javaScriptEnabled: false })
   assert.deepEqual(await sides(page), { react: true, vue: true })
   assert.equal(await page.locator('.framework-label').first().isVisible(), true)
   await done()
 })
 
 test('the switch works for the visit when storage is blocked', async () => {
-  const { page, done } = await open('realtime', {}, (it) =>
+  const { page, done } = await open('delivery/realtime', {}, (it) =>
     it.addInitScript(() => {
       Object.defineProperty(window, 'localStorage', {
         get() {
@@ -161,7 +162,7 @@ const faintText = (page: Page) =>
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test(`the ${colorScheme} look has its colours and font, and text is easy to read`, async () => {
-    const { page, done } = await open('getting-started', { colorScheme })
+    const { page, done } = await open('start/getting-started', { colorScheme })
     const style = (selector: string, property: string) =>
       page
         .locator(selector)
@@ -179,7 +180,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     assert.match(await style('.vp-doc pre code', 'font-family'), /^"JetBrains Mono Variable"/)
     assert.ok(await page.evaluate(() => document.fonts.check('16px "Public Sans Variable"')))
     assert.deepEqual(await faintText(page), [])
-    for (const path of ['components', 'reference', 'changelog', '']) {
+    for (const path of ['interface/bell', 'reference/configuration', 'changelog', '']) {
       await page.goto(site.url + path, { waitUntil: 'networkidle' })
       assert.deepEqual(await faintText(page), [], path)
     }
@@ -202,7 +203,7 @@ test('no page scrolls sideways on a phone', async () => {
 })
 
 test('on a phone, the menus open with the keyboard', async () => {
-  const { page, done } = await open('realtime', { viewport: { width: 390, height: 844 } })
+  const { page, done } = await open('delivery/realtime', { viewport: { width: 390, height: 844 } })
   await page.getByRole('button', { name: 'mobile navigation' }).focus()
   await page.keyboard.press('Enter')
   await page.locator('#VPNavScreen').getByRole('link', { name: 'Reference' }).waitFor()
@@ -326,7 +327,7 @@ test('a click on "Run it" before the demo loads is kept', async () => {
 
 for (const width of [390, 1000, 1280]) {
   test(`at ${width}px the switch stays in reach down the page, and keeps the place`, async () => {
-    const { page, done } = await open('custom-ui', { viewport: { width, height: 844 } })
+    const { page, done } = await open('interface/texts', { viewport: { width, height: 844 } })
     const heading = page.locator('.vp-doc h2').nth(3)
     await heading.evaluate((it) => window.scrollTo(0, it.getBoundingClientRect().top - 300))
     await page.waitForTimeout(300)
@@ -354,12 +355,12 @@ for (const width of [390, 1000, 1280]) {
 }
 
 test('what the shared text names shows for Vue too', async () => {
-  const { page, done } = await open('web-push')
+  const { page, done } = await open('delivery/browser-alerts')
   await button(page, 'Vue').click()
   for (const [path, code] of [
-    ['web-push', 'export function applyMuted()'],
-    ['components', "inertia.render('notifications', await inbox.page(ctx))"],
-    ['translations-and-icons', '`number` the count itself'],
+    ['delivery/browser-alerts', 'export function applyMuted()'],
+    ['interface/notifications-page', "inertia.render('notifications', await inbox.page(ctx))"],
+    ['interface/texts', '`number` the count itself'],
   ]) {
     await page.goto(site.url + path, { waitUntil: 'networkidle' })
     const shown = await page
@@ -422,7 +423,7 @@ test('with reduced motion a run changes the page and moves nothing', async () =>
 })
 
 test('the menu shows every page, with nothing to open', async () => {
-  const { page, done } = await open('realtime')
+  const { page, done } = await open('delivery/realtime')
   const menu = page.locator('#VPSidebarNav')
   const links = menu.getByRole('link')
   assert.ok((await links.count()) >= PAGES.length - 1)
@@ -432,11 +433,31 @@ test('the menu shows every page, with nothing to open', async () => {
 })
 
 test('the search box has one frame when it is focused', async () => {
-  const { page, done } = await open('realtime')
+  const { page, done } = await open('delivery/realtime')
   await page.keyboard.press('Control+k')
   const input = page.locator('.VPLocalSearchBox input')
   await input.waitFor()
   assert.equal(await input.evaluate((it) => it === document.activeElement), true)
   assert.equal(await input.evaluate((it) => getComputedStyle(it).outlineStyle), 'none')
+  await done()
+})
+
+test('the menu shows the line of the page that opens', async () => {
+  const { page, done } = await open('reference/database', {
+    viewport: { width: 1280, height: 800 },
+  })
+  const current = page.locator('.VPSidebarItem.is-active', { hasText: 'Database tables' }).last()
+  const inSight = async (line: typeof current) => {
+    const box = (await line.boundingBox())!
+    return box.y >= 64 && box.y + box.height <= 800
+  }
+  assert.equal(await inSight(current), true)
+  assert.equal(await page.evaluate(() => window.scrollY), 0)
+
+  await page.locator('.VPNavBar').getByRole('link', { name: 'Docs', exact: true }).click()
+  await page.waitForURL('**/start/getting-started')
+  await page.waitForTimeout(300)
+  const first = page.locator('.VPSidebarItem.is-active', { hasText: 'Getting started' }).last()
+  assert.equal(await inSight(first), true)
   await done()
 })

@@ -10,7 +10,7 @@ _December 27, 2026_
   `errorToasts` that the app shows that failure itself, such as a form with
   an inline notice. Only that failure loses its toast: others still show
   theirs, and an open toast stays. See
-  [Show a failure in the form instead](docs/components.md#show-a-failure-in-the-form-instead).
+  [Show a failure in the form instead](docs/interface/error-toasts.md#show-a-failure-in-the-form-instead).
 
 ### Changed
 
@@ -27,7 +27,7 @@ _December 14, 2026_
   the components start when they need them, so a first screen built on
   `allParts()` no longer carries the lists. Code that reads `client.inbox` or
   `client.preferences` outside the components adds the part next to
-  `allParts()`. See [0.9 → 0.10](docs/migration.md#09--010).
+  `allParts()`. See [0.9 → 0.10](docs/operate/upgrading.md#09--010).
 
 ## 0.9.0
 
@@ -74,7 +74,7 @@ _December 13, 2026_
 
 ### Documentation
 
-- [Your own Transmit client](docs/realtime.md#your-own-transmit-client):
+- [Your own Transmit client](docs/delivery/realtime.md#your-own-transmit-client):
   each `transmitRealtime()` opens its own connection, so an app with a
   Transmit client of its own passes it to `transmitAdapter` instead.
 
@@ -87,7 +87,7 @@ _December 13, 2026_
 - Every built-in text in Brazilian Portuguese:
   `import { ptBR } from 'adonis-inertia-notifications/translations/pt-BR'`,
   then `setTranslations(ptBR, { locale: 'pt-BR' })` or the provider's
-  `labels`. See [Portuguese (Brazil)](docs/translations-and-icons.md#portuguese-brazil),
+  `labels`. See [Portuguese (Brazil)](docs/interface/texts.md#portuguese-brazil),
   and the same page for i18next.
 - `transmitRealtime()`, from `adonis-inertia-notifications/client/transmit`,
   is the realtime adapter with a Transmit client of its own, created in the
@@ -101,13 +101,13 @@ _December 13, 2026_
   and the provider uses it when not given a `timeZone`. An app that did this
   by hand can drop its cookie, its shared prop and the provider's
   `timeZone`. See
-  [The time zone of the server render](docs/getting-started.md#the-time-zone-of-the-server-render).
+  [The time zone of the server render](docs/start/app-setup.md#the-time-zone-of-the-server-render).
 
 ### Documentation
 
-- [Restarts and outages](docs/production.md#restarts-and-outages) says what
+- [Restarts and outages](docs/operate/production.md#restarts-and-outages) says what
   to do when the event stream itself needs a login.
-- [Versioning](docs/migration.md#versioning): from 0.8 on, an API is
+- [Versioning](docs/operate/upgrading.md#versioning): from 0.8 on, an API is
   deprecated for at least one minor before it is removed or changed.
 
 ## 0.7.1
@@ -121,7 +121,7 @@ _December 10, 2026_
   stream again after an HTTP error. A proxy's 502 or 503 during a deploy
   made the browser close it for good, and arrivals stopped until a reload.
   The setups in the docs use it. See
-  [Restarts and outages](docs/production.md#restarts-and-outages).
+  [Restarts and outages](docs/operate/production.md#restarts-and-outages).
 
 ### Fixed
 
@@ -138,12 +138,12 @@ _December 10, 2026_
 
 - Plural forms in the translations, for a JSON table:
   `{ "one": "{count} item", "other": "{count} items" }`, picked by the
-  language's plural rules. See [Plurals](docs/translations-and-icons.md#plurals).
+  language's plural rules. See [Plurals](docs/interface/texts.md#plurals).
 - The React components take `className`, `style`, other HTML attributes,
   event handlers and `ref`, on the same element as a Vue component's
   fallthrough attributes. The component's own attributes keep their values,
   and both handlers run, yours first. See
-  [React props and Vue slots and events](docs/components.md#react-props-and-vue-slots-and-events).
+  [React props and Vue slots and events](docs/interface/components.md#react-props-and-vue-slots-and-events).
 
 ### Fixed
 
@@ -166,11 +166,11 @@ _December 9, 2026_
 - `openPanel(counts)` (`./client`, `./client/arrival-toasts`, `./react`,
   `./vue`) lets a panel of your own hold the arrival toasts while it is open,
   as `<NotificationCenter>` does. See
-  [Hold arrival toasts while your panel is open](docs/custom-ui.md#hold-arrival-toasts-while-your-panel-is-open).
+  [Hold arrival toasts while your panel is open](docs/interface/arrivals.md#hold-arrival-toasts-while-your-panel-is-open).
 
 ### Documentation
 
-- [Load the panel later](docs/components.md#load-the-panel-later): a bell
+- [Load the panel later](docs/interface/bell.md#load-the-panel-later): a bell
   that loads the center, and starts the `inbox` part, on the first click.
 
 ## 0.6.0
@@ -184,7 +184,7 @@ _December 9, 2026_
   `announcements`, `inbox`, `preferences`, `push` and `alerts`, each from
   `adonis-inertia-notifications/client/<part>`. Without `parts` it throws.
   `initNotifications({ parts: allParts() })` keeps the 0.5 behaviour, and
-  `allParts()` takes the old options. See [Upgrading](docs/migration.md#05--06).
+  `allParts()` takes the old options. See [Upgrading](docs/operate/upgrading.md#05--06).
 - `initNotifications(opts)` from `/react` and `/vue` requires
   its options, with `parts`.
 - The client's `toast`, `counts`, `item`, `inbox`,
@@ -308,7 +308,7 @@ _December 7, 2026_
   table: the inbox and its mutes, preferences, push, digests, announcements.
   Each is written for the database of `config/database.ts`: only MySQL gets
   the collation code. Apps that ran the single migration of 0.1.0 or 0.2.0
-  get nothing new. See [Database tables](docs/reference.md#database-tables).
+  get nothing new. See [Database tables](docs/reference/database.md).
 - Shorter JSDoc and comments across the package.
 
 ## 0.2.0
@@ -321,7 +321,7 @@ _December 6, 2026_
   notifications to a user, through every channel, with the params of its
   class's `static sample(to)`, and prints each channel's result. The user
   comes from the new `findNotifiable` option. See
-  [Try a notification out](docs/sending.md#try-a-notification-out).
+  [Try a notification out](docs/sending/messages.md#try-a-notification-out).
 
 ## 0.1.0
 
@@ -329,4 +329,4 @@ _December 5, 2026_
 
 First release: in-app notifications for AdonisJS 7 apps with Inertia, in
 React and Vue 3. See the [README](README.md) for what it does and
-[Getting started](docs/getting-started.md) to install it.
+[Getting started](docs/start/getting-started.md) to install it.

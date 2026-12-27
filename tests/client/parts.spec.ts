@@ -6,7 +6,7 @@ import { toasts as toastsPart } from '../../src/client/parts/toasts.ts'
 import { fakeBindings } from './helpers.ts'
 
 const NO_PARTS =
-  '[adonis-inertia-notifications] initNotifications() needs its parts since 0.6: see the migration guide (docs/migration.md)'
+  '[adonis-inertia-notifications] initNotifications() needs its parts since 0.6: see the migration guide (https://filipe.braida.com.br/adonis-inertia-notifications/operate/upgrading)'
 
 /** A part that writes `label` to the log when it starts and `-label` when it stops. */
 function fakePart(

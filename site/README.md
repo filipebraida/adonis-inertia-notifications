@@ -20,7 +20,7 @@ switch, phones, and the demo. A push to `main` publishes it
 
 | Path                   | What it is                                                                               |
 | ---------------------- | ---------------------------------------------------------------------------------------- |
-| `../docs/*.md`         | The pages. `index.md` holds the texts and the code of the home                           |
+| `../docs/`             | The pages, a folder per group of the menu. `index.md` is the home                        |
 | `.vitepress/config.ts` | The name, the address, the menus and the footer                                          |
 | `.vitepress/theme/`    | The look, the home's layout and the React and Vue switch                                 |
 | `.vitepress/plugins/`  | Headings with GitHub's anchors, links to files outside `docs/`, the React and Vue blocks |

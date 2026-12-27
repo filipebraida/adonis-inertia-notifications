@@ -19,7 +19,7 @@ export type {
 
 const LOG_PREFIX = '[adonis-inertia-notifications]'
 
-const NO_PARTS = `${LOG_PREFIX} initNotifications() needs its parts since 0.6: see the migration guide (docs/migration.md)`
+const NO_PARTS = `${LOG_PREFIX} initNotifications() needs its parts since 0.6: see the migration guide (https://filipe.braida.com.br/adonis-inertia-notifications/operate/upgrading)`
 
 /** The running client, and how to tell whether a repeated init asks for the same one. */
 let active: (PartsClient & { warned: boolean }) | null = null

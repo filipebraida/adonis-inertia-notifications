@@ -1,7 +1,11 @@
+---
+title: Upgrading
+---
+
 # Upgrading
 
 What changes between versions, and what to do about it. The full list of
-changes is in the [CHANGELOG](../CHANGELOG.md).
+changes is in the [CHANGELOG](../../CHANGELOG.md).
 
 ## Versioning
 
@@ -144,7 +148,7 @@ the part to add and its entry.
 Every entry starts with `adonis-inertia-notifications`. The parts can be
 listed in any order. Examples, for an app with toasts only and for a first
 screen with toasts and a bell, are in
-[Pick the parts](./getting-started.md#pick-the-parts).
+[Pick the parts](../start/getting-started.md#pick-the-parts).
 
 ### Where each option went
 
@@ -195,7 +199,7 @@ In 0.5 a bell of your own read the counts through `useNotifications()`,
 which needs the lists. `useCounts()` needs only the `counts` part: it
 returns `{ counts, signedOut, ready }`. It comes from
 `adonis-inertia-notifications/react/counts` (or `/vue/counts`). See
-[A bell of your own](./components.md#a-bell-of-your-own-usecounts).
+[A bell of your own](../interface/components.md#a-bell-of-your-own-usecounts).
 
 ### Components name the part they miss
 

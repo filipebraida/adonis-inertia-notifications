@@ -22,7 +22,7 @@ test('every page of docs/ is on the site, and the working notes are not', async 
   const docs = (await readdir(DOCS, { recursive: true }))
     .map((name) => name.replaceAll('\\', '/'))
     .filter((name) => name.endsWith('.md') && !name.startsWith('superpowers/'))
-  assert.ok(docs.length >= 17)
+  assert.ok(docs.length >= 49)
   for (const name of docs) assert.ok(existsSync(DIST + name.replace(/\.md$/, '.html')), name)
   assert.deepEqual(
     (await files()).filter((name) => name.includes('superpowers')),
@@ -66,13 +66,17 @@ test('a link is read from the folder of its page', () => {
 })
 
 test('a link to a file outside docs/ goes to GitHub', async () => {
-  assert.ok((await page('getting-started.html')).includes(`href="${REPO}/blob/main/examples/vue"`))
+  assert.ok(
+    (await page('start/getting-started.html')).includes(`href="${REPO}/blob/main/examples/vue"`)
+  )
 })
 
 test("headings have GitHub's anchors", async () => {
   assert.equal(slug('1. Add the channel'), '1-add-the-channel')
   assert.equal(slug('`<Toaster>` and `toast`'), 'toaster-and-toast')
-  assert.ok(ids(await page('components.html')).has('show-toasts-toaster'))
+  assert.ok(
+    ids(await page('interface/components.html')).has('react-props-and-vue-slots-and-events')
+  )
 })
 
 test('nothing loads from another domain', async () => {
@@ -106,9 +110,9 @@ test('the changelog is a page of the site', async () => {
   const html = await page('changelog.html')
   const versions = [...html.matchAll(/<h2 id="(\d+)"/g)].map((m) => m[1])
   assert.ok(versions.length >= 16 && versions.includes('0110'))
-  assert.match(html, /href="\.\/components#show-a-failure-in-the-form-instead"/)
+  assert.match(html, /href="\.\/interface\/error-toasts#show-a-failure-in-the-form-instead"/)
   assert.ok(html.includes(`href="${REPO}/blob/main/README.md"`))
-  assert.match(await page('migration.html'), /href="\.\/changelog"/)
+  assert.match(await page('operate/upgrading.html'), /href="(\.\/)?\.\.\/changelog"/)
   for (const name of await pages())
     assert.ok(!(await page(name)).includes('blob/main/CHANGELOG.md'), name)
 })

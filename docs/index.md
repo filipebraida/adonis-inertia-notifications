@@ -9,7 +9,7 @@ home:
   note: AdonisJS and Inertia, in React and Vue
   title: Send it on the server. It is already on their screen.
   text: A notification inbox, a bell and toasts for your app. You declare the message beside your mail, and every page that person has open keeps up.
-  start: { text: Get started, link: /getting-started }
+  start: { text: Get started, link: /start/getting-started }
   command: node ace add adonis-inertia-notifications
   code: { title: Your code, text: One class for every channel., runs: 6 }
   demo: { title: Their page, text: 'The toast, the count and the list, without a reload.', run: Run it }
@@ -19,22 +19,22 @@ home:
     items:
       - title: Inbox
         text: Read, archive and act on each item, with counts that stay current on every page.
-        link: /components
+        link: /interface/bell
       - title: Toasts
         text: Sent from a controller, they survive the redirect.
-        link: /sending
+        link: /sending/toasts
       - title: Realtime
         text: Arrivals without a reload, through Transmit.
-        link: /realtime
+        link: /delivery/realtime
       - title: Preferences
         text: Each person picks what reaches them, by category and channel.
-        link: /preferences-and-pause
+        link: /people/preferences
       - title: Digests and hours
         text: Mail once a day, and quiet outside the hours they choose.
-        link: /digests-and-hours
+        link: /people/digests
       - title: Web push
         text: System notifications, even with the site closed.
-        link: /web-push
+        link: /delivery/web-push
 ---
 
 <!-- mirror: tests/types/readme/home_invoice_paid.ts -->

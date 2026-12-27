@@ -1,3 +1,7 @@
+---
+title: Getting started
+---
+
 # Getting started
 
 This page takes you from an empty AdonisJS app to a bell that shows your
@@ -42,10 +46,10 @@ Optional, for one feature each:
 | --- | --- |
 | The `<Toaster>` and the other components | Tailwind CSS ^4.1 and `tailwind-merge` ^3.7. Your app's Tailwind generates their classes. |
 | Translated titles | `@adonisjs/i18n` ^3 |
-| [Realtime](./realtime.md) | `@adonisjs/transmit` ^3 and `@adonisjs/transmit-client` ^1.1 |
-| The per-category `throttle` ([item lifecycle](./item-lifecycle.md)) | `@adonisjs/limiter` ^3.1 |
-| [Digests and notification hours](./digests-and-hours.md) | `luxon` ^3 (an app with Lucid usually has it), and a scheduler that runs `node ace inbox:digests:send` every minute |
-| [Web push](./web-push.md) | Nothing to install. HTTPS in production (browsers offer push only on HTTPS and `localhost`), and outgoing HTTPS from the server to the browsers' push services. |
+| [Realtime](../delivery/realtime.md) | `@adonisjs/transmit` ^3 and `@adonisjs/transmit-client` ^1.1 |
+| The per-category `throttle` ([item lifecycle](../sending/repeats.md)) | `@adonisjs/limiter` ^3.1 |
+| [Digests and notification hours](../people/digests.md) | `luxon` ^3 (an app with Lucid usually has it), and a scheduler that runs `node ace inbox:digests:send` every minute |
+| [Web push](../delivery/web-push.md) | Nothing to install. HTTPS in production (browsers offer push only on HTTPS and `localhost`), and outgoing HTTPS from the server to the browsers' push services. |
 
 ## Install and configure
 
@@ -56,7 +60,7 @@ node ace add adonis-inertia-notifications
 `add` installs the package and runs its `configure` hook. The hook:
 
 - publishes `config/inbox.ts` and the migrations, one per feature, written
-  for your database (see [Database tables](./reference.md#database-tables));
+  for your database (see [Database tables](../reference/database.md));
 - registers the provider and the commands in `adonisrc.ts`;
 - adds the toast middleware to the **router** stack in `start/kernel.ts`;
 - prints the wiring steps of [Set up the server](#set-up-the-server).
@@ -141,7 +145,7 @@ router.notifications({ middleware: [middleware.auth()] })
 ```
 
 These are the JSON routes the bell and the list call. The
-[reference](./reference.md#routes) lists them.
+[reference](../reference/routes.md) lists them.
 
 ### 4. Share the inbox and the toasts
 
@@ -206,7 +210,7 @@ In a single app, from `inertia/css/app.css`:
 
 If the toasts render unstyled, the `@source` path does not reach the
 package. In a monorepo the path is different: see
-[Styles in a monorepo](#styles-in-a-monorepo).
+[Styles in a monorepo](./app-setup.md#styles-in-a-monorepo).
 
 **The Vue starter kit.** The official Vue starter kit
 (`npm init adonisjs@latest -- --kit=vue`) has no Tailwind. Add it:
@@ -265,12 +269,12 @@ React it shifts every `useId` under `<App>` (Radix ids, for example).
 
 The examples below start every part with `allParts()` and turn on realtime
 through Transmit. Realtime also needs setup on the server: see
-[Realtime](./realtime.md). Without Transmit, call
+[Realtime](../delivery/realtime.md). Without Transmit, call
 `initNotifications({ parts: allParts() })`: the counts then follow page
 visits, or refresh on a timer with `poll` (see
-[In the browser](./realtime.md#in-the-browser)). To start fewer parts, see
+[In the browser](../delivery/realtime.md#in-the-browser)). To start fewer parts, see
 [Pick the parts](#pick-the-parts). Every part and option is in
-[Client options](./reference.md#client-options).
+[Client options](../reference/client-options.md).
 
 <!-- react -->
 
@@ -421,7 +425,7 @@ export default function render(page: Page) {
 <!-- /framework -->
 
 The provider's other props, the time zone and the rules of server rendering
-are in [Details and limits](#details-and-limits).
+are in [App setup in detail](./app-setup.md#provider-props).
 
 ### Pick the parts
 
@@ -430,7 +434,7 @@ bell and the notifications page. A screen that uses less can start less, and
 download less: each part comes from an entry of its own and brings only the
 code it runs. Each part also checks that the parts it needs are listed, and
 throws at init naming the missing one. The parts, their entries and their
-options are in [Client options](./reference.md#client-options).
+options are in [Client options](../reference/client-options.md).
 
 The framework layers are split the same way:
 
@@ -480,11 +484,11 @@ initNotifications({
 })
 ```
 
-The bell is then [`useCounts()`](./components.md#a-bell-of-your-own-usecounts).
+The bell is then [`useCounts()`](../interface/components.md#a-bell-of-your-own-usecounts).
 `<NotificationCenter>`, the list page and the preferences page start the
 `inbox` and `preferences` parts themselves, from the page the counts already
 took, so they are left out here. The center's bell fetches its panel on first
-use ([Load the panel later](./components.md#load-the-panel-later)), so a
+use ([Load the panel later](../interface/bell.md#load-the-panel-later)), so a
 layout can render `<NotificationCenter>` on every page at little cost.
 
 `crossTab()` keeps the tabs in step: list it, as `allParts()` does, unless
@@ -537,7 +541,7 @@ does not have it, import the file by its relative path.
 
 After the send, the row is in `inbox_notifications`. If it is not, check the
 `inbox` entry of `notificationTargets()` (step 2). The body, the link, the
-actions, the icon and toasts from controllers are in [Sending](./sending.md).
+actions, the icon and toasts from controllers are in [Sending](../sending/messages.md).
 
 ## Show the bell
 
@@ -599,14 +603,12 @@ links to it. That page is yours to add, with `<NotificationList>` and
 `inbox.page(ctx)`, under a route named `notifications`
 (`.as('notifications')`). The examples build its URL with `urlFor`, the URL
 builder AdonisJS generates for your Inertia app (`inertia/client.ts`), so a
-renamed route is a type error instead of a dead link. [Components](./components.md) shows how, and lists every
+renamed route is a type error instead of a dead link. [Components](../interface/components.md) shows how, and lists every
 prop, slot and event of the bell. A complete Vue app is in
-[`examples/vue`](../examples/vue) (AdonisJS 7, Inertia with Vue and SSR,
+[`examples/vue`](../../examples/vue) (AdonisJS 7, Inertia with Vue and SSR,
 SQLite, Transmit).
 
-## Details and limits
-
-### Where the migration goes
+## Where the migration goes
 
 The migrations go into the folder that `config/database.ts` names for the
 default connection (`migrations.paths`). So `configure` imports that file,
@@ -624,7 +626,7 @@ The same file tells `configure` your database (the default connection's
 other databases they carry no MySQL code. Without `config/database.ts`
 they check the database when they run.
 
-### MySQL
+## MySQL
 
 The owner columns (`notifiable_type`, `notifiable_id`, `tenant_id`) are 100
 characters wide. Together with `unique_key` they form one unique index, and
@@ -644,155 +646,4 @@ would read tenant `acme`'s notifications, and `key('Promo')` would replace
 `key('promo')`'s row.
 
 The tables, their columns and indexes are listed in
-[Database tables](./reference.md#database-tables).
-
-### Styles in a monorepo
-
-Point `@source` at the place where the package is installed for that app.
-With the app in `apps/web` and its CSS in `apps/web/inertia/css/app.css`,
-the package may sit in the app's own `node_modules` (pnpm) or be hoisted to
-the root one:
-
-```css
-/* apps/web/inertia/css/app.css, package in apps/web/node_modules */
-@source '../../node_modules/adonis-inertia-notifications/build/src/client';
-/* or, hoisted to the repository root's node_modules */
-@source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
-```
-
-The `@import`s resolve from the CSS file that contains them, like any
-import. So they belong in the stylesheet of the app that depends on the
-package. A shared UI package of the monorepo (a `packages/ui` with the
-shadcn `globals.css`) usually does not depend on it. Import that file from
-the app's stylesheet first, then the theme. The starter kit does this, with
-its stylesheet deeper in the app:
-
-```css
-/* apps/web/app/core/ui/css/app.css */
-@import 'tailwindcss';
-@import '@workspace/ui/globals.css';
-@import 'adonis-inertia-notifications/theme.css';
-@import 'adonis-inertia-notifications/shadcn.css';
-
-@source '../../../../node_modules/adonis-inertia-notifications/build/src/client';
-```
-
-A Storybook (or any other app) that imports this stylesheet gets the theme
-and the `@source` with it, since both resolve from the stylesheet's own
-folder. A pnpm `injected` dependency is a symlink in `node_modules`, and
-Tailwind follows it.
-
-### What `shadcn.css` maps
-
-`shadcn.css` maps the toast and inbox tokens to shadcn's variables. One of
-them is not a plain alias: the inbox's small muted text
-(`--color-inbox-muted-foreground`: times, the actors line, "Thread muted")
-is `--muted-foreground` mixed 15% toward `--foreground`. This keeps it above
-4.5:1 on a hovered row or option (`--accent`), where plain
-`--muted-foreground` measures about 4.3:1 in shadcn's light theme.
-
-### `initNotifications()` options
-
-`initNotifications()` takes `parts` and `flashKey`. The other options belong
-to the parts: `realtime(adapter, { poll, fallbackPoll })`,
-`counts({ sharedProp, requestTimeout })`, `toasts({ limit, errorToasts, … })`,
-`arrivalToasts({ mode })` and `alerts(options)`. `allParts()` takes them all
-in one object. Every part and option, with its default, is in
-[Client options](./reference.md#client-options). To load the Transmit client
-lazily, see [Realtime](./realtime.md#load-the-transmit-client-lazily).
-
-### Provider props
-
-The props are the same in React and Vue.
-
-| Prop | Description |
-| --- | --- |
-| `page` | Inertia's page object. The server renders from its inbox prop (`props.inbox`, or the `sharedProp` one) and its `url`. |
-| `sharedProp` | The name of the inbox prop, when it is not `inbox`. |
-| `now` | The clock of the server render and of the hydration. Defaults to the counts' `at`. |
-| `timeZone` | The browser's time zone. Defaults to the one the browser wrote to its cookie (see below). The server render and the hydration use it for the day headings, the paused line's hour, the "Snoozed until" line's and the item time title's. Then the browser's zone takes over. A list's own `timeZone` wins for its headings. |
-| `labels` | The package's texts for everything below, by translation key (the shape `setTranslations` takes). See [Translations and icons](./translations-and-icons.md). |
-| `locale` | The locale of numbers, dates and relative times for everything below (a component's own `locale` wins). |
-
-`now` defaults to the counts' `at`: the server's clock when it read them.
-So relative times and day headings agree on both sides until the browser's
-clock takes over. Only the first render reads `page`. In the browser, that
-render also feeds the page's prop to the store when Inertia has not done it
-yet (its first `navigate` can come late), so no frame after hydration lacks
-the tabs or the count.
-
-### The time zone of the server render
-
-Nothing to do. The `counts` part writes the browser's zone to a cookie
-(`inbox_tz`), and `shareInbox` sends it back in the inbox prop. The
-provider uses it when you do not pass `timeZone`. So only the very first
-visit, before the cookie exists, can regroup the day headings after
-hydration.
-
-The cookie is plain (the browser writes it), lasts a year, and holds a zone
-name such as `America/Sao_Paulo`. The server keeps it only when it knows the
-zone. A `timeZone` prop on the provider wins over it.
-
-The day headings, the paused line ("Notifications paused until 3:30 PM"),
-an item's "Snoozed until …" line and the full date in the title of an
-item's time take the same `timeZone` on the server and while hydrating. So
-they do not move once the page hydrates (when the zone is the browser's).
-After that, like the pause and snooze menus, they show the browser's zone.
-Without a zone (the first visit, or a client without the `counts` part),
-the server renders the headings in UTC and the rest in its own zone.
-
-### Rules of server rendering
-
-- The client modules never touch `window`, `document` or `BroadcastChannel`
-  at import time.
-- Call `initNotifications()` only in the browser entry, never in the server
-  entry (`inertia/ssr.tsx` or `inertia/ssr.ts`).
-- Without the provider, the hooks and composables render the empty state on
-  the server (no counts, no toasts) and fill it in after hydration, so the
-  markup still matches. The badge then appears after hydration. In Vue, a
-  component the browser mounts later (after a client-side visit) also
-  renders the empty server state once before the live one (never painted).
-  Wrap the app in the provider to avoid both.
-- `<Toaster>` renders nothing on the server and during hydration (its toasts
-  appear in an element of their own, appended to `<body>`). It must still
-  sit at the same position in both entries.
-- Never call `setTranslations()` on the server. Its table is global, shared
-  by every request whatever its locale. Texts the server renders come from
-  the provider's `labels` (one table per request) or from a component's own
-  `labels` prop. See [Translations and icons](./translations-and-icons.md).
-- Only times may differ between the server and the browser (an item's time,
-  "Snoozed until", the list's day headings). In Vue those elements carry
-  `data-allow-mismatch`, so Vue does not warn, and they show the browser's
-  zone once mounted.
-- Check hydration in a development build, where React and Vue report
-  mismatches.
-
-### Changing the language without a reload (Vue)
-
-The provider's `labels` and `locale` are reactive props. Give it values
-that change (a `ref` the render function reads), and a language switch
-re-renders every text without a reload; `examples/vue/inertia/root.ts` does
-this. The server entry builds its own tree per request, so keep that state
-in the app (`app.provide`), not in a module.
-
-Texts made outside components (the error toasts, the toast of an arriving
-notification) read the global table, not the provider's. So in the browser
-entry, also call `setTranslations(labelsFor(locale), { replace: true })`
-when the language changes, as `examples/vue/inertia/app.ts` does. `replace`
-matters: `setTranslations` merges by default, so a switch to a partial table
-(or to `{}` for English) would keep the previous language's texts.
-
-### What the Vue client exports
-
-`adonis-inertia-notifications/vue` exports the same names as `./react` (a
-test keeps the two lists equal), apart from the types each framework names
-for itself: `VueIconResolver` in place of `ReactIconResolver`, and, in Vue
-only, the composables' return types `UseNotifications`, `UseToasts` and
-`UseNotificationLabels` and the `item` slot's payload `ItemSlotProps`. So it
-has the provider, the `<Toaster>`, the components, the building blocks, the
-hooks as **composables** (`useNotifications`, `useCounts`, `useToasts`,
-`useSelection`, `usePreferences`, `usePush`, `useNotificationLabels`),
-`toast`, `runAction`, the parts and the types. The components render the same markup, classes, ARIA, texts
-and keyboard as React's, on the server too. Render props become slots,
-callbacks become events, and the controlled props become `v-model`s: see
-[Components](./components.md) and [Custom UI](./custom-ui.md).
+[Database tables](../reference/database.md).

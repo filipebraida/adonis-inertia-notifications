@@ -1,3 +1,7 @@
+---
+title: Running it in production
+---
+
 # Running it in production
 
 This page lists what to check before you deploy: scheduled commands,
@@ -45,7 +49,7 @@ again after an HTTP error, after 1 s, 2 s, 5 s, 10 s, then every 30 s, each
 wait shortened at random so the tabs do not all come back at once. A
 Transmit client of your own needs `maxReconnectAttempts:
 Number.POSITIVE_INFINITY` and `eventSourceFactory: reconnectingEventSource()`
-for the same (see [Your own Transmit client](./realtime.md#your-own-transmit-client)).
+for the same (see [Your own Transmit client](../delivery/realtime.md#your-own-transmit-client)).
 
 If your app puts a login on the event stream itself, a signed-out tab tries
 to open it again every 30 s. Call `close()` on your Transmit client at
@@ -55,7 +59,7 @@ After it reconnects, and once its channels are subscribed again, the inbox
 refreshes its counts and its loaded list, so whatever was sent meanwhile
 shows up. A subscription the server fails then (a 5xx during a deploy) keeps
 realtime down and is retried (see
-[Realtime](./realtime.md#when-a-subscription-is-refused)).
+[Realtime](../delivery/realtime.md#when-a-subscription-is-refused)).
 
 While realtime is down, the counts are polled every 30 s
 (`fallbackPoll`).
@@ -65,7 +69,7 @@ While realtime is down, the counts are polled every 30 s
 A push is sent after the send resolves. A script, a command or a job that
 sends and then ends must await `inbox.push.settled()` first, or the push may
 be lost. Large sends have their own advice. Both are explained in
-[Web push](./web-push.md).
+[Web push](../delivery/web-push.md).
 
 Run `node ace inbox:push:check` in the deploy. It exits with code 1 when push
 is off or a part is missing.
@@ -79,20 +83,20 @@ Running several at once is safe.
 
 Run the migration of `inbox_digest_items` first.
 
-See [Digests and notification hours](./digests-and-hours.md).
+See [Digests and notification hours](../people/digests.md).
 
 ## Time zones
 
 With digests or notification hours on SQLite or MySQL, run every process
 (web, workers, the scheduler) with the same `TZ`, preferably `TZ=UTC`.
 Why, and what fixed-offset zone names such as `EST` do, is explained in
-[Time zones](./digests-and-hours.md#time-zones).
+[Time zones](../people/notification-hours.md#time-zones).
 
 ## Announcements need a daily prune
 
 With `announcements` configured, run `node ace inbox:prune` every day. It
 deletes the ended announcements, and those older than `pruneAfterDays`, with
-every person's state. See [Announcements](./announcements.md).
+every person's state. See [Announcements](../sending/announcements.md).
 
 ## The client bundle
 
@@ -104,7 +108,7 @@ the components the app renders. `allParts()` brings every part a page runs,
 push and browser alerts included; the lists and the preferences come with
 their components. A screen that needs only
 toasts, or toasts and a bell, can list fewer (see
-[Pick the parts](./getting-started.md#pick-the-parts)). What the first
+[Pick the parts](../start/getting-started.md#pick-the-parts)). What the first
 screen downloads, gzipped, with the peers left out; the Transmit client and
 the center's panel download later, on demand:
 
@@ -117,7 +121,7 @@ the center's panel download later, on demand:
 The peers include `tailwind-merge`: an app that does not ship it already
 adds it on top. How these are measured, and how to measure them yourself,
 is in
-[Bundle sizes](./migration.md#bundle-sizes).
+[Bundle sizes](./upgrading.md#bundle-sizes).
 
 ## Modular apps: where migrations go
 
