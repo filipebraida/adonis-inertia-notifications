@@ -5,8 +5,10 @@ description: Bring notifications sent before the inbox existed into it, with the
 
 # Import existing notifications
 
-`inbox.import()` stores a notification that was sent before the inbox
-existed, as it happened:
+Use `inbox.import()` once, when you add the inbox to an app that already
+sends notifications. It needs the inbox set up as in
+[Getting started](../start/getting-started.md). It stores a notification that
+was sent before the inbox existed, as it happened:
 
 - dated `sentAt`;
 - seen;

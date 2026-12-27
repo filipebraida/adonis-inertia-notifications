@@ -9,6 +9,8 @@ The notification center and the notifications page are built from
 `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>` and `<SelectionBar>`.
 Use them in a list of your own. The panel and the page themselves are described in
 [The bell](./bell.md) and [The notifications page](./notifications-page.md).
+The items come from [`useNotifications`](./use-notifications.md) and the
+checkboxes from [`useSelection`](./use-notifications.md#select-items-with-useselection).
 
 ## Render items with `<NotificationItem>` and `<ItemGroup>`
 
@@ -102,7 +104,7 @@ Props (React names; in Vue the callbacks are events, see below):
 | `onSelect(selected, item)`                 | item             | The checkbox changed.                                                                                             |
 | `onSelect(id, selected)`                   | group            | The checkbox of one of its items changed.                                                                         |
 | `renderItem(item, now, props)`             | group            | Your own item. It may fall back to the built-in one with `<NotificationItem {...props} />`.                       |
-| `itemRef(item)`                            | group            | Hands each list item to the seen tracker. Return the same callback for an id.                                    |
+| `itemRef(item)`                            | group            | Hands each list item to the [seen tracker](./arrivals.md#mark-items-seen-as-the-user-scrolls). Return the same callback for an id.                                    |
 
 The signatures and the helpers, for reference:
 

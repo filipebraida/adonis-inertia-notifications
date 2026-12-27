@@ -32,20 +32,20 @@ export default defineConfig({
   tabs: [],
   selectable: true,
   // findNotifiable: (search) => User.find(search), who `inbox:send` sends to (see "Try a notification out")
-  // the table of muted threads (see "Muting threads")
+  // the table of muted threads (see "Mute a thread")
   mutesTable: 'inbox_mutes',
   // the table of the preferences and the pause (see "Preferences")
   preferencesTable: 'inbox_preferences',
   // the table of the web push devices (see "Web push")
   pushTable: 'inbox_push_subscriptions',
-  // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
+  // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttle a category")
   throttle: {},
   throttleStore: null,
   // { channels: { inbox: { label: 'In the app' } } } turns preferences on (see "Preferences")
-  // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pausing")
+  // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pause notifications")
   pause: false,
   // push: { publicKey, privateKey, subject } turns web push on (see "Web push")
-  // localeOf: async (owner) => locale, each person's language (see "What a push carries")
+  // localeOf: async (owner) => locale, each person's language (see "Push texts in the user's language")
   // timezoneOf: async (owner) => zone, each person's time zone (see "Time zones")
   // notificationHours: {} turns notification hours on (see "Notification hours")
   // digests: { url, notifiableOf } turns digests on (see "Digests"); needs preferences
@@ -229,7 +229,8 @@ configured, a `throttle` key must be a configured category. See
 Channels and groups are shown in the order you write them. A Facteur
 channel is covered by one column only. A `via` that names no channel of
 `config/notifications.ts` logs a warning. See
-[Preferences](../people/preferences.md).
+[Preferences](../people/preferences.md) and
+[Pause notifications](../people/pause-snooze-mute.md#pause-notifications).
 
 ## Web push
 
@@ -258,7 +259,9 @@ The fields of `push`:
 | `localeOf`    | `(owner) => locale`                            | none                                       | An alias of the top-level `localeOf`.                                                                                                                                         |
 
 With only some of the three keys set, the boot fails and names what is
-missing. See [Web push](../delivery/web-push.md).
+missing. See [Web push](../delivery/web-push.md) for the setup and
+[Running web push](../delivery/push-operations.md#configuration-push) for the
+options.
 
 ## Digests and notification hours
 
@@ -290,6 +293,7 @@ The fields of `digests`:
 `notificationHours.days` gives the starting ranges of each day,
 `'HH:MM-HH:MM'` in 24 h, at most 4 a day. A day left out starts at
 `07:00-22:00`. An empty list is a day without hours. See
+[Digests](../people/digests.md#the-digests-options) and
 [Notification hours](../people/notification-hours.md).
 
 ## Announcements

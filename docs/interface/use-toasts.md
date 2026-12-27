@@ -177,7 +177,7 @@ There are three ways to run an action, one per shape:
 
 | Where                                                         | Signature                      | Runs                                     |
 | ------------------------------------------------------------- | ------------------------------ | ---------------------------------------- |
-| `toast.runAction`, `useToasts().runAction` (as the reference) | `runAction(id, index, event?)` | action `index` of the toast `id`         |
+| `toast.runAction`, `useToasts().runAction` (as in inertiaui/notifications) | `runAction(id, index, event?)` | action `index` of the toast `id`         |
 | `renderToast` / `components` helpers                          | `runAction(index, event?)`     | the same, bound to the toast being drawn |
 | `adonis-inertia-notifications/client`                         | `runAction(action, bindings)`  | any `ActionData`, low level, no toast    |
 

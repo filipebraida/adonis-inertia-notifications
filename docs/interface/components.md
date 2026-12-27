@@ -25,7 +25,8 @@ which `initNotifications()` must start (see
 | `<NotificationPreferences>` | The user's preferences table, on a settings page. | [The preferences screen](../people/preferences-screen.md) |
 | `<NotificationHoursEditor>` | The editor of the user's notification hours. | [Notification hours](../people/notification-hours.md) |
 | `<PushDevices>` | The web push control on its own. | [Web push](../delivery/web-push.md#show-the-device-control) |
-| `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>`, `useSelection` | Building blocks for a layout of your own. | [Building blocks](./building-blocks.md) |
+| `<NotificationItem>`, `<ItemGroup>`, `<InboxHeader>`, `<SelectionBar>` | Building blocks for a layout of your own. | [Building blocks](./building-blocks.md) |
+| `useSelection` | The selection of a list of your own. | [Select items with `useSelection`](./use-notifications.md#select-items-with-useselection) |
 
 How to install the styles and how to write the app entries (React, Vue, SSR)
 is in [Getting started](../start/getting-started.md). Texts and locales are in
@@ -132,7 +133,10 @@ import { urlFor } from '~/client'
 
 ## React props and Vue slots and events
 
-The props tables on this page use the React names. In Vue, the props are the
+The props tables of each component ([Toaster](./toaster.md#toaster-props),
+[bell](./bell.md#notificationcenter-props),
+[notifications page](./notifications-page.md#notificationlist-props),
+[building blocks](./building-blocks.md)) use the React names. In Vue, the props are the
 same; render props become slots, callbacks become events, and the controlled
 props become `v-model`s:
 

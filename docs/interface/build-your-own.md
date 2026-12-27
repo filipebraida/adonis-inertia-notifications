@@ -9,11 +9,17 @@ The ready-made components (see [Ready-made components](./components.md)) cover m
 apps. When you want your own markup, your design system or another toast
 library, build the interface yourself. You can start at one of three levels:
 
-1. **Hooks (React) and composables (Vue):** `useNotifications`,
-   `useToasts` and `toast`, `usePreferences`, `usePush`, `useSelection` and
-   `useNotificationLabels`. They give you the state and the actions; you
-   write all the markup. The components are built on them.
-2. **Building blocks:** `<NotificationItem>`, `<ItemGroup>`,
+1. **Hooks (React) and composables (Vue):**
+   [`useNotifications`](./use-notifications.md) and
+   [`useSelection`](./use-notifications.md#select-items-with-useselection),
+   [`useToasts` and `toast`](./use-toasts.md),
+   [`usePreferences`](../people/preferences-screen.md#build-a-preferences-screen-with-usepreferences),
+   [`usePush`](../delivery/push-devices.md#build-your-own-control-with-usepush) and
+   [`useNotificationLabels`](#use-the-providers-texts-with-usenotificationlabels).
+   They give you the state and the actions; you write all the markup. The
+   components are built on them. See also [Item actions](./item-actions.md)
+   and [Arrivals and live lists](./arrivals.md).
+2. **[Building blocks](./building-blocks.md):** `<NotificationItem>`, `<ItemGroup>`,
    `<InboxHeader>` and `<SelectionBar>`. These are the parts the
    notification center and the list page are made of. Use them in a list or
    panel of your own.
@@ -288,7 +294,9 @@ and the list goes back to the old tab for a moment.
 
 ## Example: a bell with shadcn/ui
 
-This example and the next one are for React.
+This example and the next one are for React. `useHoldArrivalToasts` is a hook
+you add to your app: copy it from
+[Hold arrival toasts while your panel is open](./arrivals.md#hold-arrival-toasts-while-your-panel-is-open).
 
 ```tsx
 import { useState } from 'react'

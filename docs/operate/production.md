@@ -97,7 +97,7 @@ Why, and what fixed-offset zone names such as `EST` do, is explained in
 
 With `announcements` configured, run `node ace inbox:prune` every day. It
 deletes the ended announcements, and those older than `pruneAfterDays`, with
-every person's state. See [Announcements](../sending/announcements.md).
+every person's state. See [Prune old announcements](../sending/announcement-audiences.md#prune-old-announcements).
 
 ## The client bundle
 

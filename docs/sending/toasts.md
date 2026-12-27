@@ -6,7 +6,10 @@ description: Queue toasts with ctx.toast in a controller, translate them, and ho
 # Show a toast from the server (`ctx.toast`)
 
 A toast is a short message that is shown once and never stored. Queue it with
-`ctx.toast` in a controller; it shows after the redirect:
+`ctx.toast` in a controller; it shows after the redirect. It needs the toast
+middleware and `flashToasts`
+([Set up the server](../start/getting-started.md#set-up-the-server)) and a
+[`<Toaster>`](../interface/toaster.md) in the app entries:
 
 ```ts
 router.post('/invoices/:id', async ({ toast, response }) => {
@@ -79,8 +82,8 @@ filled. A malformed message never fails the request.
 
 A literal title that happens to equal a translation key is translated too
 (`'Saved'`, when your `en` file has a `Saved` key). To send every text as
-written, set `translate: false` in `config/notifications.ts` (see
-[Configuration](../reference/configuration.md)). Placeholders are still filled, and nothing goes
+written, set `translate: false` in `config/inbox.ts` (see
+[General options](../reference/configuration.md#general-options)). Placeholders are still filled, and nothing goes
 through `ctx.i18n`, for toasts and inbox items alike.
 
 ## Set defaults for every toast

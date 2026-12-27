@@ -6,8 +6,7 @@ description: Replace an item, send it only once, turn a burst into one item, lim
 # Replace, collapse and throttle
 
 These tools decide what happens to an item after the first send: whether a
-later send replaces it, is skipped, or joins it, and what the user can do
-with it (snooze it, mute its thread). Use them when one event can send the
+later send replaces it, is skipped, joins it, or arrives quietly. Use them when one event can send the
 same notification many times, or when users get too many notifications.
 
 | I want to…                                        | Use                                             |
@@ -97,15 +96,17 @@ These rules decide what the inbox stores. The notification's other channels
   stores nothing.
 - On MySQL, two sends of the same key to the same recipient, both inside
   transactions of yours, can deadlock. Retry your transaction (see
-  `.useTransaction()` in [Transactions](./messages.md#transactions)).
+  [Deadlocks with `.key()` on MySQL](./messages.md#deadlocks-with-key-on-mysql)).
 - A row whose key state is empty (its `collapsed` column is null) counts as
   keyed: a `key()` send of the same string replaces it, and a `once()` send
   is skipped by it.
 
 ### `once()` and a switched-off inbox
 
-When the class uses
-`withInboxRules()` and has another channel (an `as<Channel>Message()`
+With [preferences](../people/preferences.md), a user can switch the inbox off
+for a category. A send of that category is then not listed as new in their
+inbox. But when the class uses
+[`withInboxRules()`](#apply-the-rules-to-every-channel-withinboxrules) and has another channel (an `as<Channel>Message()`
 other than `asInboxMessage()`), the `once()` key is used up anyway, so
 that the same send is skipped on every channel next time:
 

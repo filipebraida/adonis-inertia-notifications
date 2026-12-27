@@ -182,7 +182,7 @@ An edit that moves it to another tenant is told on both channels.
 
 In the browser, the `announcements()` part subscribes these channels. It is
 in `allParts()`; a list of parts of your own must name it (see
-[Realtime](../delivery/realtime.md#in-the-browser)).
+[Your own Transmit client](../delivery/realtime.md#your-own-transmit-client)).
 
 **Who may listen.** Any request whose resolver gives an owner may subscribe
 to `notifications/announcements`. The tenant channel accepts only requests

@@ -53,7 +53,7 @@ Nothing breaks.
   `<NotificationPreferences>` and `usePreferences`.
 
 0.9 also warned that 0.10 would leave `inbox()` and `preferences()` out of
-`allParts()`; see below.
+`allParts()`; see [0.9 → 0.10](#09--010).
 
 ## 0.5 → 0.6
 

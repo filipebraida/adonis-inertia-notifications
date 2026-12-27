@@ -16,7 +16,8 @@ two levels. Pick one, or turn on both: they are separate options.
 | Client setup        | The `alerts()` part, or `alerts` in `allParts()`       | The `push()` part and a device control where the user clicks "Turn on" |
 | Service worker      | No                                                     | Yes, the package serves it                                |
 
-Both are off until you turn them on.
+Both are off until you turn them on. This page is about web push; for the
+other column, see [Browser alerts](./browser-alerts.md).
 
 ## Turn on web push
 
@@ -169,6 +170,17 @@ the shared prop has no `push` key, and no service worker is registered.
 
 `node ace inbox:push:check` passes and nothing shows? See
 [Troubleshooting](./push-troubleshooting.md#troubleshooting).
+
+Before you ship it:
+
+- [Shared computers](./push-devices.md#shared-computers): whose pushes a
+  browser receives, and `preview: 'generic'`;
+- [Configuration](./push-operations.md#configuration-push): every `push`
+  option, large sends and key rotation;
+- [The service worker](./push-behavior.md#the-service-worker): where to
+  register the routes, and the CSP;
+- [Browser support](./push-behavior.md#browser-support-and-what-was-verified);
+- [Build your own control with `usePush`](./push-devices.md#build-your-own-control-with-usepush).
 
 ## Show the device control
 

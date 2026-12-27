@@ -7,7 +7,9 @@ description: The NotificationPreferences component, its props and markup, and ho
 
 `<NotificationPreferences>` is the table of preferences: a row per
 category, a column per channel, a switch in each cell. Each switch is
-saved as the user flips it. Put it on a settings page.
+saved as the user flips it. Put it on a settings page. It shows
+nothing until preferences are configured: do
+[Turn preferences on](./preferences.md#turn-preferences-on) first.
 
 Pass the table as a page prop (`initial`). The server then renders it, and
 the browser starts with it instead of a spinner:
@@ -133,6 +135,23 @@ composable in Vue), described in
 - There is no realtime for preferences. Another tab sees a change the
   next time it loads the table.
 
+## The frequency menus
+
+With `digests` in the inbox config, `<NotificationPreferences>` adds a
+**Frequency** column after the channels:
+
+- one native `<select data-inbox-frequency="<category>">` per category that
+  has a frequency, named "Billing: frequency";
+- it offers the frequencies the server offers: "Instantly", "Hourly
+  digest", "Daily digest", "Weekly digest";
+- a change shows at once and is saved with the browser's time zone;
+- a refused change goes back, with the error toast and the reason below the
+  menu (`role="alert"`, in its `aria-describedby`, `aria-invalid`);
+- while the user gets the category on no digest channel, the menu is
+  `aria-disabled` (still in the tab order) and offers only its current
+  value. Its reason, "Turn on Email to choose how often", shows below it and
+  is its description.
+
 ## Props
 
 | Prop                    | Description                                                                                                                                                                                                                                                                                                                                                          |
@@ -255,12 +274,16 @@ In tests, query the parts by:
 | `[data-inbox-preference-category="<key>"]`   | A category row                               |
 | `[data-inbox-preference="<category>.<channel>"]` | A switch                                 |
 | `[data-inbox-preference-channel="<channel>"]` | A channel's own switch                      |
+| `[data-inbox-frequency="<category>"]` | A frequency menu. |
+| `[data-inbox-frequency-reason="<category>"]` | A frequency menu's reason. |
+| `[data-inbox-frequency-error="<category>"]` | A frequency menu's error. |
 | `[data-inbox-push-device]`                   | The device control, with `data-state`        |
 | `[data-inbox-push-device-button]`            | Its button                                   |
 | `[data-inbox-push-other-device="<id>"]`      | Another device                               |
 | `[data-inbox-push-other-device-remove]`      | Its Remove button                            |
 
-For tests of the server side, see [Testing](../operate/testing.md).
+For tests of the server side, see
+[Test preferences and the pause](../operate/testing.md#test-preferences-and-the-pause).
 
 ## Build a preferences screen with `usePreferences`
 

@@ -8,7 +8,7 @@ description: "The Toaster component: props, colors, toasts of your own, keyboard
 The Toaster shows the toasts of the client's toast store: toasts flashed on
 the server by `ctx.toast` (see
 [Show a toast from the server](../sending/toasts.md)), or made with
-`toast()` in the browser. It handles stacking, timers, swiping, the keyboard
+[`toast()`](./use-toasts.md#show-a-toast-from-the-browser) in the browser. It handles stacking, timers, swiping, the keyboard
 and screen readers.
 
 Render exactly one Toaster, in a place that a visit never unmounts. The best

@@ -51,8 +51,7 @@ How it works:
   document is let go on its own once the observer reports it, and a
   detached row is never counted.
 - `dispose()` stops everything and clears every timer. Ids whose dwell
-  time was over (still waiting for the delay) are sent first, as the
-  reference does. An item still timing is dropped.
+  time was over (still waiting for the delay) are sent first, as inertiaui/notifications does. An item still timing is dropped.
 - Without `IntersectionObserver` (server rendering) the tracker does
   nothing. Nothing touches the DOM at import.
 

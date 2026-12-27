@@ -122,9 +122,19 @@ they are. Without `initial`, the server renders only the header and the
 loading state.
 
 ```ts
-// controller
-return inertia.render('notifications', await inbox.page(ctx))
+// start/routes.ts
+import inbox from 'adonis-inertia-notifications/services/main'
+
+router
+  .get('/notifications', async (ctx) => {
+    return ctx.inertia.render('notifications', await inbox.page(ctx))
+  })
+  .as('notifications')
+  .use(middleware.auth())
 ```
+
+The options and props of `inbox.page()` are in
+[A full notifications page](../reference/inbox-manager.md#a-full-notifications-page).
 
 <!-- react -->
 

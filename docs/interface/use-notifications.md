@@ -15,6 +15,10 @@ const { counts, items, loaded, loading, error, read, load } = useNotifications()
 const panel = useNotifications({ view: 'panel' })
 ```
 
+In Vue, each field is a read-only ref (`counts.value` in the script, `counts`
+in the template) and the actions are plain functions. Call it in `setup`. See
+[How the Vue composables differ](./build-your-own.md#how-the-vue-composables-differ).
+
 The inbox keeps **one shared state** (counts, config, the last failed
 action) and **any number of lists, called views**. Each view has its own
 filter, category, tab, pages, loading flag and load error.

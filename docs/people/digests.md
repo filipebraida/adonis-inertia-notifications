@@ -5,7 +5,9 @@ description: Send the mail of a category in one hourly, daily or weekly email, w
 
 # Digests
 
-Three features let a notification's mail (or push) wait and go out later:
+A digest sends the mails of a category together, in one email every hour, day
+or week, as each user chooses. It is one of three features that let a
+notification's mail (or push) wait and go out later:
 **digests**, **notification hours** and **`unlessReadWithin`**. They share
 one mechanism. The package keeps the waiting message in a table of its own,
 `inbox_digest_items`, and a sender that your app runs **every minute** sends
@@ -22,9 +24,8 @@ The sender is the `node ace inbox:digests:send` command, run once a minute
 by cron or by your scheduler (see
 [Run the sender every minute](#run-the-sender-every-minute)).
 
-All three features need Luxon, the `inbox_digest_items` migration and
-[preferences](./preferences.md). Holding mail needs a `digests`
-block in `config/inbox.ts`, also for notification hours and
+All three need Luxon and [preferences](./preferences.md). Holding mail also
+needs the `inbox_digest_items` migration and a `digests` block in `config/inbox.ts`, also for notification hours and
 `unlessReadWithin`. This page sets it all up. The other two features have
 pages of their own: [Notification hours](./notification-hours.md) and
 [Mail only if unread](./held-mail.md).
@@ -140,7 +141,7 @@ export default class InvoicePaid extends withInboxRules(Notification<User, { num
 
 6. `<NotificationPreferences>` shows a **Frequency** column with the
    frequencies offered. See
-   [The frequency menus](./notification-hours.md#the-frequency-menus).
+   [The frequency menus](./preferences-screen.md#the-frequency-menus).
 
 ### The `digests` options
 

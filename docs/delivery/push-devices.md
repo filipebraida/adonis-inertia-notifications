@@ -133,7 +133,7 @@ Good to know:
   system notification (see
   [The tag](./push-behavior.md#the-tag-what-replaces-what-on-a-device)).
 
-## Tenants and the link
+## One device, every tenant
 
 A device belongs to the **person**, not to the tenant. The table has no
 tenant column: a person who turned push on gets the pushes of every tenant

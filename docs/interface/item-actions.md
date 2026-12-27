@@ -6,8 +6,10 @@ description: Open an item, run its action, snooze it, mute its thread and offer 
 # Item actions in your own UI
 
 What a row of your own does when the user opens it, runs its action, snoozes
-it or mutes its thread, and how to offer the pause. The functions come from
-[`useNotifications`](./use-notifications.md).
+it or mutes its thread, and how to offer the pause. The actions come from
+[`useNotifications`](./use-notifications.md); the helpers (`itemHref`,
+`snoozeOptions`…) are exports of the package. In Vue, the state fields are
+refs.
 
 ## Open an item
 

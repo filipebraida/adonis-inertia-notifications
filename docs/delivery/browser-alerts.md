@@ -7,7 +7,9 @@ description: The unread count in the tab title and app icon, a sound and system 
 
 For a user who has the app open but looks at something else: the unread
 count in the tab's title and on the installed app's icon, a sound, and a
-system notification when something arrives.
+system notification when something arrives. All are off until you turn them
+on. To reach a user whose tabs are all closed, see
+[Web push](./web-push.md).
 
 <!-- mirror: tests/types/readme/browser_alerts.ts -->
 

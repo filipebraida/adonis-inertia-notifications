@@ -109,7 +109,7 @@ await inbox.push.settled()
 
 `settled()` also waits for the deletions of the sign-in and sign-out
 listeners. Under a test suite's global transaction, see
-[Testing](../operate/testing.md).
+[Push under a global transaction](../operate/testing-features.md#push-under-a-global-transaction).
 
 ## Large sends
 

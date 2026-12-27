@@ -133,8 +133,9 @@ await inbox.retractAll('invite-9')
 | `timezoneOf(owner)`                       | The person's zone: `timezoneOf` from the config, else the zone they saved, else `digests.timezone`, else `'UTC'`.                                                                                                                                                                                 |
 | `localeOf(owner)`                         | The person's language as the config's `localeOf` answers it, or `undefined` for the app's default.                                                                                                                                                                                               |
 
-See [Preferences](../people/preferences.md) and
-[Digests](../people/digests.md).
+See [Preferences](../people/preferences.md),
+[Pause, snooze and mute](../people/pause-snooze-mute.md#pause-notifications)
+and [Notification hours](../people/notification-hours.md).
 
 ## Import past notifications
 
@@ -190,7 +191,8 @@ compares wrong as text on SQLite and MySQL. The same rule applies to
 | `push.settled()`                                                           | Settles once every push dispatched so far is done.                                                                                                                                                                                                                                 |
 | `push.deliver(job)`                                                        | Sends the push a `PushJob` describes (what `push.dispatch` got), for a queue's worker in another process. It reads the row again and pushes only if it still may: not gone, read, archived or quiet; the owner's push preference (unless the row's category is locked or the job says `critical`); the devices. Not counted by `settled()`. |
 
-See [Running web push](../delivery/push-operations.md).
+See [Running web push](../delivery/push-operations.md) and
+[Shared computers](../delivery/push-devices.md#shared-computers).
 
 ## Digests: `inbox.digests`
 
@@ -206,7 +208,9 @@ See [Running web push](../delivery/push-operations.md).
 | `digests.useFacteur(resolver)`                 | Where Facteur comes from. The provider sets it; a test or an app without that provider passes its own instance.                                                 |
 
 Each returns 0, `[]` or nothing without a query while digests are off. See
-[Digests](../people/digests.md).
+[Run the sender every minute](../people/digests.md#run-the-sender-every-minute)
+and
+[Manage held items from your code](../people/held-mail.md#manage-held-items-from-your-code).
 
 ## Announcements: `inbox.announcements`
 

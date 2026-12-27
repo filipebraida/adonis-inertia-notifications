@@ -340,7 +340,7 @@ test('a new user lists the welcome announcement and reads it', async ({ client, 
   clocks in the past, or publish and store in the order you assert.
 - The realtime message of a publish in a nested transaction is not sent
   under a global test transaction, which never commits. See
-[Show it in open tabs](../sending/announcement-audiences.md#show-it-in-open-tabs).
+[With `broadcast: true`](../sending/announcement-audiences.md#with-broadcast-true).
 - `inbox:announce` and `inbox:announcements:withdraw`, run from a test with
   `ace.exec()`, print their line (`[ success ] Published announcement ...`)
   into the test output. This is harmless. Read `command.exitCode` (and

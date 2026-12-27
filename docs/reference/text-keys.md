@@ -6,7 +6,8 @@ description: Every key of setTranslations with its English default, and what the
 # All the text keys
 
 The keys `setTranslations`, `trans` and the provider's `labels` take, with
-their English defaults:
+their English defaults (see
+[Change one text](../interface/texts.md#change-one-text)):
 
 | Key | Default |
 |---|---|

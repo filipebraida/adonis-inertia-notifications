@@ -110,7 +110,9 @@ device section alone.
 **No realtime for preferences**, as in the reference. Another tab sees a
 change the next time it loads the table.
 
-See [Preferences](../people/preferences.md).
+See
+[Preferences](../people/preferences.md) and
+[Pause, snooze and mute](../people/pause-snooze-mute.md).
 
 ## Browser alerts and web push
 
@@ -154,7 +156,10 @@ another user signs in. Besides that:
 writes `.env`), so it has no `--force`. Invalid keys stop the boot (the
 reference fails each page). Missing keys turn push off, with a warning.
 
-See [Web push](../delivery/web-push.md).
+See
+[Browser alerts](../delivery/browser-alerts.md),
+[Web push](../delivery/web-push.md) and
+[Devices and shared computers](../delivery/push-devices.md).
 
 ## Digests and notification hours
 
@@ -181,7 +186,10 @@ sender.
 **A notification removed before its digest leaves it.** One replaced by its
 `key()` shows its newest content once.
 
-See [Digests](../people/digests.md).
+See
+[Digests](../people/digests.md),
+[Notification hours](../people/notification-hours.md) and
+[Mail only if unread](../people/held-mail.md).
 
 ## Announcements
 
@@ -226,6 +234,11 @@ Some behaviour follows the reference on purpose. A port can rely on it:
   [Browser support and what was verified](../delivery/push-behavior.md#browser-support-and-what-was-verified)
   come from the reference too.
 
-The pages that describe each of these say so where it matters:
-[Ready-made components](../interface/components.md), [Build your own notification UI](../interface/build-your-own.md) and
-[Web push](../delivery/web-push.md).
+The pages that describe these behaviours: [The bell](../interface/bell.md),
+[The notifications page](../interface/notifications-page.md),
+[Toasts on screen](../interface/toaster.md),
+[Error toasts](../interface/error-toasts.md),
+[useToasts and toast](../interface/use-toasts.md),
+[Arrivals and live lists](../interface/arrivals.md),
+[Audiences and open tabs](../sending/announcement-audiences.md) and
+[Running web push](../delivery/push-operations.md).

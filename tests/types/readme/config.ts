@@ -25,20 +25,20 @@ export default defineConfig({
   tabs: [],
   selectable: true,
   // findNotifiable: (search) => User.find(search), who `inbox:send` sends to (see "Try a notification out")
-  // the table of muted threads (see "Muting threads")
+  // the table of muted threads (see "Mute a thread")
   mutesTable: 'inbox_mutes',
   // the table of the preferences and the pause (see "Preferences")
   preferencesTable: 'inbox_preferences',
   // the table of the web push devices (see "Web push")
   pushTable: 'inbox_push_subscriptions',
-  // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttling per category")
+  // { comments: { limit: 5, seconds: 60 } }: needs @adonisjs/limiter (see "Throttle a category")
   throttle: {},
   throttleStore: null,
   // { channels: { inbox: { label: 'In the app' } } } turns preferences on (see "Preferences")
-  // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pausing")
+  // {} or { presets: [30, 60, 120, 'tomorrow'] } turns pausing on (see "Pause notifications")
   pause: false,
   // push: { publicKey, privateKey, subject } turns web push on (see "Web push")
-  // localeOf: async (owner) => locale, each person's language (see "What a push carries")
+  // localeOf: async (owner) => locale, each person's language (see "Push texts in the user's language")
   // timezoneOf: async (owner) => zone, each person's time zone (see "Time zones")
   // notificationHours: {} turns notification hours on (see "Notification hours")
   // digests: { url, notifiableOf } turns digests on (see "Digests"); needs preferences

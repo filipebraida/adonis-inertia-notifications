@@ -103,19 +103,19 @@ import { urlFor } from '~/client'
 
 ## What it does
 
-| Feature                     | What you get                                                                                                                                  | Page                                                |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
-| Inbox                       | A list per user (and tenant) with unread and unseen counts, read, archive, delete and actions on each item                                    | [Sending](docs/sending/messages.md)                 |
-| Toasts                      | `ctx.toast` in controllers; they survive redirects and also answer `fetch` requests                                                           | [Sending](docs/sending/toasts.md)                   |
-| Ready-made components       | `<NotificationCenter>` (the bell), `<NotificationList>` (the page) and `<Toaster>`, in React and Vue, with keyboard and screen reader support | [Components](docs/interface/components.md)          |
-| Your own interface          | Hooks (React) and composables (Vue) with the same data the components use                                                                     | [Custom UI](docs/interface/build-your-own.md)       |
-| Item lifecycle              | Replace an item, send only once, collapse a burst into "Sophie and 3 others", throttle a category, snooze, mute a thread                      | [Item lifecycle](docs/sending/repeats.md)           |
-| Preferences and pause       | Each user chooses what reaches them, per category and channel, and can pause everything for a while                                           | [Preferences and pause](docs/people/preferences.md) |
-| Digests and hours           | Mail in an hourly, daily or weekly digest; hours in which a user accepts notifications; mail only if still unread                             | [Digests and hours](docs/people/digests.md)         |
-| Announcements               | One message for everyone or for an audience, without one row per user                                                                         | [Announcements](docs/sending/announcements.md)      |
-| Realtime                    | Arrivals without a reload, through `@adonisjs/transmit`                                                                                       | [Realtime](docs/delivery/realtime.md)               |
-| Browser alerts and web push | System notifications with the tab open, and push with the site closed                                                                         | [Web push](docs/delivery/web-push.md)               |
-| Translations and icons      | Texts stored as keys and translated for each reader; every label and icon can be replaced                                                     | [Translations and icons](docs/interface/texts.md)   |
+| Feature                     | What you get                                                                                                                                  | Page                                                                                                                                        |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Inbox                       | A list per user (and tenant) with unread and unseen counts, read, archive, delete and actions on each item                                    | [Messages](docs/sending/messages.md)                                                                                                        |
+| Toasts                      | `ctx.toast` in controllers; they survive redirects and also answer `fetch` requests                                                           | [Toasts from the server](docs/sending/toasts.md)                                                                                            |
+| Ready-made components       | `<NotificationCenter>` (the bell), `<NotificationList>` (the page) and `<Toaster>`, in React and Vue, with keyboard and screen reader support | [Ready-made components](docs/interface/components.md)                                                                                       |
+| Your own interface          | Hooks (React) and composables (Vue) with the same data the components use                                                                     | [Build your own](docs/interface/build-your-own.md)                                                                                          |
+| Item lifecycle              | Replace an item, send only once, collapse a burst into "Sophie and 3 others", throttle a category, snooze, mute a thread                      | [Replace, collapse and throttle](docs/sending/repeats.md), [Pause, snooze and mute](docs/people/pause-snooze-mute.md)                       |
+| Preferences and pause       | Each user chooses what reaches them, per category and channel, and can pause everything for a while                                           | [Preferences](docs/people/preferences.md), [Pause, snooze and mute](docs/people/pause-snooze-mute.md)                                       |
+| Digests and hours           | Mail in an hourly, daily or weekly digest; hours in which a user accepts notifications; mail only if still unread                             | [Digests](docs/people/digests.md), [Notification hours](docs/people/notification-hours.md), [Mail only if unread](docs/people/held-mail.md) |
+| Announcements               | One message for everyone or for an audience, without one row per user                                                                         | [Announcements](docs/sending/announcements.md)                                                                                              |
+| Realtime                    | Arrivals without a reload, through `@adonisjs/transmit`                                                                                       | [Realtime](docs/delivery/realtime.md)                                                                                                       |
+| Browser alerts and web push | System notifications with the tab open, and push with the site closed                                                                         | [Browser alerts](docs/delivery/browser-alerts.md), [Web push](docs/delivery/web-push.md)                                                    |
+| Translations and icons      | Texts stored as keys and translated for each reader; every label and icon can be replaced                                                     | [Texts and languages](docs/interface/texts.md), [Icons](docs/interface/icons.md)                                                            |
 
 Everything after the inbox and the toasts is optional and off until you
 configure it.
@@ -150,34 +150,13 @@ Coming from 0.5? `initNotifications()` now takes its parts, and
 
 ## Documentation
 
-**Start here**
-
-- [Getting started](docs/start/getting-started.md): install, set up the server and
-  the client, send the first notification
-- [Sending](docs/sending/messages.md): inbox messages, actions and toasts
-
-**On the screen**
-
-- [Components](docs/interface/components.md): the bell, the page and the toasts
-- [Translations and icons](docs/interface/texts.md)
-- [Custom UI](docs/interface/build-your-own.md): hooks, composables and building blocks
-
-**Features**
-
-- [Item lifecycle](docs/sending/repeats.md)
-- [Preferences and pause](docs/people/preferences.md)
-- [Digests and notification hours](docs/people/digests.md)
-- [Announcements](docs/sending/announcements.md)
-- [Realtime](docs/delivery/realtime.md)
-- [Browser alerts and web push](docs/delivery/web-push.md)
-
-**Running it**
-
-- [Reference](docs/reference/configuration.md): configuration, routes, commands, errors
-- [Testing](docs/operate/testing.md)
-- [Production](docs/operate/production.md)
-- [Upgrading](docs/operate/upgrading.md): from 0.5 to 0.6
-- [Coming from inertiaui/notifications](docs/start/coming-from-inertiaui.md)
+- **Start:** [Getting started](docs/start/getting-started.md), [App setup in detail](docs/start/app-setup.md), [Coming from inertiaui](docs/start/coming-from-inertiaui.md)
+- **Send:** [Messages](docs/sending/messages.md), [Toasts from the server](docs/sending/toasts.md), [Replace, collapse, throttle](docs/sending/repeats.md), [Announcements](docs/sending/announcements.md), [Audiences and open tabs](docs/sending/announcement-audiences.md), [Import existing](docs/sending/import.md)
+- **Interface:** [Ready-made components](docs/interface/components.md), [The bell](docs/interface/bell.md), [The notifications page](docs/interface/notifications-page.md), [The Toaster](docs/interface/toaster.md), [Error toasts](docs/interface/error-toasts.md), [Texts and languages](docs/interface/texts.md), [Icons](docs/interface/icons.md), [Build your own](docs/interface/build-your-own.md), [useNotifications](docs/interface/use-notifications.md), [Item actions](docs/interface/item-actions.md), [Arrivals and live lists](docs/interface/arrivals.md), [useToasts](docs/interface/use-toasts.md), [Building blocks](docs/interface/building-blocks.md)
+- **What people decide:** [Preferences](docs/people/preferences.md), [The preferences screen](docs/people/preferences-screen.md), [Pause, snooze, mute](docs/people/pause-snooze-mute.md), [Digests](docs/people/digests.md), [Notification hours](docs/people/notification-hours.md), [Unread only and held mail](docs/people/held-mail.md)
+- **Delivery:** [Realtime](docs/delivery/realtime.md), [Browser alerts](docs/delivery/browser-alerts.md), [Web push](docs/delivery/web-push.md), [Devices and shared computers](docs/delivery/push-devices.md), [On the device](docs/delivery/push-behavior.md), [Running web push](docs/delivery/push-operations.md), [Push troubleshooting](docs/delivery/push-troubleshooting.md)
+- **Operate:** [Production](docs/operate/production.md), [Testing](docs/operate/testing.md), [Testing push, digests, announcements](docs/operate/testing-features.md), [Upgrading](docs/operate/upgrading.md)
+- **Reference:** [Configuration](docs/reference/configuration.md), [Client options](docs/reference/client-options.md), [Text keys](docs/reference/text-keys.md), [Inbox manager](docs/reference/inbox-manager.md), [Routes](docs/reference/routes.md), [Shared prop and types](docs/reference/shared-prop.md), [Database tables](docs/reference/database.md), [Commands and errors](docs/reference/commands-and-errors.md)
 
 ## Credits
 

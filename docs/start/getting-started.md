@@ -273,7 +273,7 @@ through Transmit. Realtime also needs setup on the server: see
 [Realtime](../delivery/realtime.md). Without Transmit, call
 `initNotifications({ parts: allParts() })`: the counts then follow page
 visits, or refresh on a timer with `poll` (see
-[In the browser](../delivery/realtime.md#in-the-browser)). To start fewer parts, see
+[What works without realtime](../delivery/realtime.md#what-works-without-realtime)). To start fewer parts, see
 [Pick the parts](#pick-the-parts). Every part and option is in
 [Client options](../reference/client-options.md).
 

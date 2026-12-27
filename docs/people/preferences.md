@@ -264,7 +264,7 @@ channels }`:
 - `categories` is only what this save changed, by category then channel.
 - `channels` is the channels' own switches this save changed.
 - Either may be empty. Nothing is emitted when nothing changed.
-- With [digests or notification hours](./digests.md) on, it
+- With [digests](./digests.md) or [notification hours](./notification-hours.md) on, it
   also carries `frequencies` (the categories whose frequency changed),
   `notificationHours` (the whole hours as now saved) and `timezone` (the
   zone as now saved), each only when it changed.

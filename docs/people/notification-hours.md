@@ -275,23 +275,6 @@ editor on the page (no `notificationHours`, or `hoursEditor={false}` and no
 standalone editor), the table says it below itself
 (`[data-inbox-preferences-zone-error]`).
 
-### The frequency menus
-
-With `digests` in the inbox config, `<NotificationPreferences>` adds a
-**Frequency** column after the channels:
-
-- one native `<select data-inbox-frequency="<category>">` per category that
-  has a frequency, named "Billing: frequency";
-- it offers the frequencies the server offers: "Instantly", "Hourly
-  digest", "Daily digest", "Weekly digest";
-- a change shows at once and is saved with the browser's time zone;
-- a refused change goes back, with the error toast and the reason below the
-  menu (`role="alert"`, in its `aria-describedby`, `aria-invalid`);
-- while the user gets the category on no digest channel, the menu is
-  `aria-disabled` (still in the tab order) and offers only its current
-  value. Its reason, "Turn on Email to choose how often", shows below it and
-  is its description.
-
 ### Data attributes
 
 | Selector | Part |
@@ -309,9 +292,6 @@ With `digests` in the inbox config, `<NotificationPreferences>` adds a
 | `[data-inbox-hours-off-note]` | The line shown while the hours are off. |
 | `[data-inbox-hours-load-error]`, `[data-inbox-hours-retry]` | The load error and its "Try again" button. |
 | `[data-inbox-preferences-zone-error]` | The table's zone error, without an editor. |
-| `[data-inbox-frequency="<category>"]` | A frequency menu. |
-| `[data-inbox-frequency-reason="<category>"]` | A frequency menu's reason. |
-| `[data-inbox-frequency-error="<category>"]` | A frequency menu's error. |
 
 ## Changing the frequency, the zone or the hours
 

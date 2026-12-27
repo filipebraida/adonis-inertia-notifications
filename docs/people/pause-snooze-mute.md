@@ -124,6 +124,8 @@ await inbox.resume(target) // true: a pause was running
   `inbox_preferences` (tenant `''`).
 - `pausedUntil()` answers `null` while pausing is off.
 - The events are listed under [React to changes](./preferences.md#react-to-changes).
+- The routes are `POST /pause` and `POST /resume`: see
+  [Mutes, preferences and pause](../reference/routes.md#mutes-preferences-and-pause).
 
 To offer the pause from your own UI, see
 [Pause from your own UI](../interface/item-actions.md#pause-from-your-own-ui).
