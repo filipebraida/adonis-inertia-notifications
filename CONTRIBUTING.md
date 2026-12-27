@@ -58,6 +58,30 @@ which), not to the README, and it is written once: other pages link it.
 relative link reaches a file and a heading, no code fence is left open, and a
 block tagged `<!-- mirror: … -->` equals the code that compiles.
 
+`site/` turns these pages into the documentation site; its README says how to
+run it. Where React and Vue differ, mark the two sides, and the site shows the
+one the reader chose. The marks do not show on GitHub:
+
+```md
+<!-- react -->
+
+**React**
+
+What only React needs.
+
+<!-- vue -->
+
+**Vue**
+
+What only Vue needs.
+
+<!-- /framework -->
+```
+
+Text for both goes after `<!-- /framework -->`, and a heading goes before the
+first mark. A page new to `docs/` also needs its line in the menu, in
+`site/.vitepress/config.ts`.
+
 ## Trying a change in a real app
 
 The package can be installed from a local checkout. With pnpm, inject it so

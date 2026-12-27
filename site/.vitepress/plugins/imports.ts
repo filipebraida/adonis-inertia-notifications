@@ -1,8 +1,8 @@
 import { fileURLToPath } from 'node:url'
 
-import type { Plugin } from 'vite'
+import { normalizePath, type Plugin } from 'vite'
 
-const SITE = fileURLToPath(new URL('../../', import.meta.url))
+const SITE = normalizePath(fileURLToPath(new URL('../../', import.meta.url)))
 const SHARED = /^(vue|@vue\/[^/]+|@inertiajs\/[^/]+|tailwind-merge)(\/|$)/
 
 /**

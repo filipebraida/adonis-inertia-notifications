@@ -1,0 +1,57 @@
+name: docs
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      # The demo on the home page runs the package itself.
+      - name: Install the package
+        run: npm install
+      - name: Build the package
+        run: npm run compile
+      - name: Install the site
+        run: npm ci
+        working-directory: site
+      - name: Install the browser of the tests
+        run: npx playwright install --with-deps chromium
+        working-directory: site
+      - name: Build the site
+        run: npm run build
+        working-directory: site
+      - name: Test the site
+        run: npm test
+        working-directory: site
+      - name: Upload the site
+        if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: site/.vitepress/dist
+
+  deploy:
+    if: github.event_name == 'push'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

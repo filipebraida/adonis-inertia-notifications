@@ -1,0 +1,35 @@
+# The documentation site
+
+A [VitePress](https://vitepress.dev) site made from the pages in `../docs`.
+The home page runs the package's own components, so build the package first:
+
+```sh
+npm install && npm run compile   # in the repository's root
+cd site
+npm install
+npx playwright install chromium  # once, for the tests
+npm run dev
+```
+
+`npm run build` writes the site to `.vitepress/dist`, and `npm test` checks
+that build: links and headings, colours and contrast, the React and Vue
+switch, phones, and the demo. A push to `main` publishes it
+(`.github/workflows/docs.yml`).
+
+## Where things are
+
+| Path                   | What it is                                                                               |
+| ---------------------- | ---------------------------------------------------------------------------------------- |
+| `../docs/*.md`         | The pages. `index.md` holds the texts and the code of the home                           |
+| `.vitepress/config.ts` | The name, the address, the menus and the footer                                          |
+| `.vitepress/theme/`    | The look, the home's layout and the React and Vue switch                                 |
+| `.vitepress/plugins/`  | Headings with GitHub's anchors, links to files outside `docs/`, the React and Vue blocks |
+| `demo/`                | The demo of the home: `Demo.vue`, and the server it talks to, in memory                  |
+
+## Use it for another package
+
+Nothing in `theme/` or `plugins/` is about this package. Copy `site/`, then
+change `config.ts`, `package.json`, `docs/index.md` and `demo/`. The layout
+asks two things of `demo/Demo.vue`: to render, and to expose `run()`, which
+the button calls. A package without React and Vue pairs needs no change: the
+switch shows only on pages that have one.
