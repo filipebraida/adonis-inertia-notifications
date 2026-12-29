@@ -41,6 +41,9 @@ jobs:
         run: npm install
       - name: Check client size
         run: npm run size
+      # A package is packed from build/, which the measure must leave alone.
+      - name: Check that it wrote no build
+        run: test ! -e build
 
   tests:
     runs-on: ${{ matrix.os }}

@@ -1,11 +1,11 @@
 // Measures the gzip size a consumer bundles from the client entries.
-import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 
 import { rolldown } from 'rolldown'
+import { build } from 'tsdown'
 
 export interface Measure {
   /** What the first screen downloads: the entry and the chunks it imports. */
@@ -24,7 +24,7 @@ const PEERS = /^(react|react-dom|vue|tailwind-merge|@inertiajs\/[^/]+)(\/|$)/
 const gzip = (code: string) => gzipSync(code).length
 
 /** The group a bundled module counts under: an npm package or one of the lib's own files. */
-function groupOf(id: string): string {
+function groupOf(id: string, outDir: string): string {
   const path = id.replaceAll('\\', '/')
   const at = path.lastIndexOf('/node_modules/')
   if (at >= 0) {
@@ -34,19 +34,33 @@ function groupOf(id: string): string {
       .split('/')
     return parts[0].startsWith('@') ? `${parts[0]}/${parts[1]}` : parts[0]
   }
-  const build = resolve(root, 'build').replaceAll('\\', '/')
-  if (path.startsWith(build + '/')) {
+  const out = outDir.replaceAll('\\', '/')
+  if (path.startsWith(out + '/')) {
     // Drop the content hash so a rebuild keeps the same group name.
-    return `${PACKAGE}/${path.slice(build.length + 1).replace(/-[\w-]{8}\.js$/, '.js')}`
+    return `${PACKAGE}/${path.slice(out.length + 1).replace(/-[\w-]{8}\.js$/, '.js')}`
   }
   return 'fixture'
 }
 
-export async function measure(entry: string): Promise<Measure> {
+/** The package's entries, as its exports name them, in the build at `outDir`. */
+function entriesIn(outDir: string): Record<string, string> {
+  const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8'))
+  return Object.fromEntries(
+    Object.entries<string | { default: string }>(pkg.exports).flatMap(([subpath, target]) =>
+      typeof target === 'string'
+        ? []
+        : // The `$` matches the whole name only.
+          [[`${PACKAGE}${subpath.slice(1)}$`, target.default.replace('./build', outDir)]]
+    )
+  )
+}
+
+export async function measure(entry: string, outDir: string): Promise<Measure> {
   const bundle = await rolldown({
     input: resolve(entry),
     platform: 'browser',
     external: (id) => PEERS.test(id),
+    resolve: { alias: entriesIn(outDir) },
     logLevel: 'silent',
   })
   const { output } = await bundle.generate({ format: 'esm', minify: true })
@@ -64,6 +78,8 @@ export async function measure(entry: string): Promise<Measure> {
   }
   for (const chunk of chunks.values()) if (chunk.isEntry) visit(chunk.fileName)
 
+  // Rolldown writes each module's path in a comment: a fixed one, so a random folder does not change the sizes.
+  const outPath = relative(root, outDir).replaceAll('\\', '/')
   const groups: Record<string, string> = {}
   let all = ''
   let rest = ''
@@ -74,8 +90,8 @@ export async function measure(entry: string): Promise<Measure> {
     }
     all += chunk.code
     for (const [id, mod] of Object.entries(chunk.modules)) {
-      const key = groupOf(id)
-      groups[key] = (groups[key] ?? '') + mod.code
+      const key = groupOf(id, outDir)
+      groups[key] = (groups[key] ?? '') + mod.code?.replaceAll(outPath, 'build')
     }
   }
   const byDependency: Record<string, number> = {}
@@ -109,9 +125,9 @@ export function compare(
   return { ok, report: lines.join('\n') }
 }
 
-async function main() {
+async function main(outDir: string) {
   const update = process.argv.includes('--update')
-  execFileSync('npx', ['tsdown'], { cwd: root, stdio: 'inherit' })
+  await build({ cwd: root, outDir, logLevel: 'warn' })
 
   const limits: Record<string, number> = JSON.parse(
     readFileSync(resolve(root, 'size/limits.json'), 'utf8')
@@ -126,7 +142,7 @@ async function main() {
   const results: Record<string, Measure> = {}
   let ok = true
   for (const name of Object.keys(limits)) {
-    const current = await measure(resolve(root, `size/fixtures/${name}.ts`))
+    const current = await measure(resolve(root, `size/fixtures/${name}.ts`), outDir)
     results[name] = current
     const result = compare(current, baselines[name], { limit: limits[name] })
     ok &&= result.ok
@@ -136,9 +152,18 @@ async function main() {
   if (update) {
     writeFileSync(resolve(root, 'size/baseline.json'), JSON.stringify(results, null, 2) + '\n')
   }
-  process.exit(ok ? 0 : 1)
+  if (!ok) process.exitCode = 1
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await main()
+  // A build of its own: tsdown empties the folder it writes to, and `build` also holds the types and
+  // the templates of `npm run compile`. Inside the checkout, so it still finds `node_modules`.
+  const scratch = resolve(root, 'tests/tmp')
+  mkdirSync(scratch, { recursive: true })
+  const outDir = mkdtempSync(resolve(scratch, 'size-'))
+  try {
+    await main(outDir)
+  } finally {
+    rmSync(outDir, { recursive: true, force: true })
+  }
 }
