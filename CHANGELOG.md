@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `--toast-offset-top`, a CSS variable for the gap above the top toasts, so
+  they show below a fixed header. The other edges and the width stay as they
+  are, and without it nothing changes. See
+  [Keep the top toasts below a fixed header](docs/interface/toaster.md#keep-the-top-toasts-below-a-fixed-header).
+
 ## 0.12.0
 
 _December 27, 2026_

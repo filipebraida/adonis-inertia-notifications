@@ -295,6 +295,8 @@ test.group('build output', (group) => {
     const theme = await readFile(new URL('theme.css', BASE_URL), 'utf8')
     const shadcn = await readFile(new URL('shadcn.css', BASE_URL), 'utf8')
     assert.include(theme, '--color-toast-surface')
+    // An app sets the gap over the top toasts; site/tests/toast_position.test.ts measures it in a browser.
+    assert.include(theme, 'var(--toast-offset-top, var(--toast-offset))')
     // The item's controls are placed by the theme (hover devices and touch screens).
     assert.include(theme, '.notifications-inbox-controls {')
     // The tabs and chips fade at their edges (the header).

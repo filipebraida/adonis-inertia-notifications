@@ -145,9 +145,10 @@
     height: calc(var(--toast-heights, 0px) + (var(--toast-count, 1) - 1) * var(--toast-gap));
   }
 
+  /* --toast-offset-top is the app's, and has no default here: a value on the list would hide the inherited one. */
   .notifications-toast-list[data-position^='top'] {
     --toast-dir: 1;
-    top: max(var(--toast-offset), env(safe-area-inset-top));
+    top: max(var(--toast-offset-top, var(--toast-offset)), env(safe-area-inset-top));
   }
 
   .notifications-toast-list[data-position^='bottom'] {
@@ -366,6 +367,8 @@
   @media (width < 40rem) {
     .notifications-inbox-panel {
       --inbox-layout: sheet;
+      /* The room the page keeps for its header does not apply to the toasts over the sheet. */
+      --toast-offset-top: initial;
       --inbox-enter: translateY(1rem);
 
       inset-inline: 0;

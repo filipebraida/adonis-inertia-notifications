@@ -91,6 +91,35 @@ and under `.dark` too:
 | `--color-toast-` + `default`, `info`, `success`, `warning`, `error`, `loading`                                               | One color per type                                  |
 | `--radius-toast`                                                                                                             | The radius                                          |
 | `--toast-offset`, `--toast-gap`, `--toast-peek`, `--toast-width`, `--toast-duration`, `--toast-easing`                       | The stack, read on `.notifications-toast-list`      |
+| `--toast-offset-top`                                                                                                         | The gap above the top toasts, see [below](#keep-the-top-toasts-below-a-fixed-header) |
+
+## Keep the top toasts below a fixed header
+
+`offset` moves the toasts away from every edge, and makes them narrower on a
+phone. To leave room at the top only, set `--toast-offset-top` in your CSS:
+
+```css
+:root {
+  --toast-offset-top: 5rem;
+}
+
+dialog {
+  --toast-offset-top: initial;
+}
+```
+
+- It applies to the `top-*` positions, those of a single toast included.
+  There it replaces `offset`. The bottom positions, the sides and the width do
+  not change.
+- Without it, the top toasts use `offset`, as the other edges do.
+- It is the distance from the top of the screen. Any CSS length works, such as
+  a `calc()`. On a phone with a notch, the toasts never go above the safe
+  area. The two are not added up.
+- It is inherited, so set it on `:root` or on `body`, in a media query if only
+  some screens need it.
+- Toasts move into an open modal `<dialog>` and take the value it has there.
+  `initial` brings back `offset`, for a dialog that covers the header. The
+  notification center does the same while it is a sheet, on narrow screens.
 
 ## Render toasts of your own
 

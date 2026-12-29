@@ -77,7 +77,7 @@ Then send one notification and check that the row is in
 | Bring in old notifications | [Import existing notifications](../../docs/sending/import.md) |
 | The bell and its panel | [The bell](../../docs/interface/bell.md) |
 | A page with every notification | [The notifications page](../../docs/interface/notifications-page.md) |
-| Toast position, colors, arrival toasts | [Toasts on screen](../../docs/interface/toaster.md) |
+| Toast position, room for a fixed header, colors, arrival toasts | [Toasts on screen](../../docs/interface/toaster.md) |
 | A failed request, or its own notice in a form | [Error toasts](../../docs/interface/error-toasts.md) |
 | Another language, or other words | [Texts and languages](../../docs/interface/texts.md), [All the text keys](../../docs/reference/text-keys.md) |
 | Other icons | [Icons](../../docs/interface/icons.md) |
