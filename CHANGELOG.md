@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.13.0
+
+_December 29, 2026_
 
 ### Added
 
@@ -8,6 +10,11 @@
   they show below a fixed header. The other edges and the width stay as they
   are, and without it nothing changes. See
   [Keep the top toasts below a fixed header](docs/interface/toaster.md#keep-the-top-toasts-below-a-fixed-header).
+
+### Changed
+
+- Raised the minimum version of `@inertiaui/vanilla` from 1.9.1 to 1.16.0.
+  It is installed automatically as a runtime dependency.
 
 ## 0.12.0
 
