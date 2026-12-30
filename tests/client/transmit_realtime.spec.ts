@@ -250,10 +250,14 @@ test.group('transmitRealtime', (group) => {
   test('leaves open a client the app made, given as it is or by a factory', async ({ assert }) => {
     const create = () => new Transmit({ baseUrl: 'http://app.test', httpClientFactory })
     for (const source of [create(), async () => create()]) {
-      const stop = await subscribed(transmitAdapter(source))
+      const adapter = transmitAdapter(source)
+      const stop = await subscribed(adapter)
+      const uid = adapter.uid()
+      assert.match(uid!, V4)
       stop()
       await macrotask()
       assert.equal(FakeSource.opened.at(-1)!.readyState, 1)
+      assert.equal(adapter.uid(), uid)
     }
   })
 

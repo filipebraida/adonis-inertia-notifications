@@ -52,11 +52,11 @@ Transmit client of your own needs `maxReconnectAttempts:
 Number.POSITIVE_INFINITY` and `eventSourceFactory: reconnectingEventSource()`
 for the same (see [Your own Transmit client](../delivery/realtime.md#your-own-transmit-client)).
 
-Once no channel is subscribed (a logout, an expired session),
-`transmitRealtime()` closes the stream, and the next sign-in opens another. A
-Transmit client of your own stays open: if your app puts a login on the event
-stream itself, a signed-out tab tries to open it again every 30 s. Call
-`close()` on your client at logout to stop it.
+Once no channel is subscribed, such as after a logout or on the login page of
+an expired session, `transmitRealtime()` closes the stream, and the next
+sign-in opens another. A Transmit client of your own stays open: if your app
+puts a login on the event stream itself, a signed-out tab tries to open it
+again every 30 s. Call `close()` on your client at logout to stop it.
 
 After it reconnects, and once its channels are subscribed again, the inbox
 refreshes its counts and its loaded list, so whatever was sent meanwhile
