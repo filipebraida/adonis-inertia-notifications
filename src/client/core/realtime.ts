@@ -169,6 +169,8 @@ export type TransmitSource = TransmitLike | Promise<TransmitLike> | (() => Promi
 export interface TransmitAdapterTimers {
   setTimer?: (fn: () => void, ms: number) => unknown
   clearTimer?: (timer: unknown) => void
+  /** Closes a client of our own once no channel is wanted; the next `subscribe` calls the factory again. */
+  close?: (client: TransmitLike) => void
 }
 
 const RETRY_DELAYS = [5000, 30000]
@@ -252,7 +254,8 @@ export function transmitAdapter(
       // Down until the channels are back: a refresh before could miss a message.
       recovering++
       void Promise.all(runs).then(() => {
-        recovering--
+        // A closed client's runs no longer count.
+        if (transmit === instance) recovering--
         update()
       })
     })
@@ -306,11 +309,22 @@ export function transmitAdapter(
     entry.tail = run
     void run.then(() => {
       // Forget idle channels unless something was queued meanwhile.
-      if (entry.tail === run && entry.handlers.size === 0 && entry.sub === null) {
+      if (entries.get(channel) === entry && entry.tail === run && !wanted(entry) && !entry.sub) {
         entries.delete(channel)
       }
     })
     return run
+  }
+
+  /** Signed out, an open stream would reconnect, refused, for as long as the page stays. */
+  function closeIdle() {
+    if (transmit === null || [...entries.values()].some(wanted)) return
+    timers.close?.(transmit)
+    transmit = null
+    loading = null
+    recovering = 0
+    // A `create()` waiting for the closed stream never settles: leave its queue behind.
+    entries.clear()
   }
 
   function flush(entry: ChannelEntry) {
@@ -449,6 +463,8 @@ export function transmitAdapter(
           schedule(channel, current, () => release(current))
           // A refused channel nobody wants no longer holds realtime down.
           update()
+          // Once loaded, and never at once: a channel switch unsubscribes before it subscribes.
+          if (timers.close) void loading?.then(closeIdle)
         }
         if (retryTimer !== null && ![...entries.values()].some((e) => e.handlers.size > 0)) {
           clearTimer(retryTimer)

@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `transmitRealtime()` closes its event stream once no channel is subscribed,
+  such as after a logout or on the login page of an expired session, and the
+  next subscription opens another. Before, the stream kept reconnecting there,
+  and each refused attempt could replace the page the login returns to, or
+  write the old session cookie over the new one. A client passed to
+  `transmitAdapter` stays yours to close.
+
 ## 0.13.0
 
 _December 29, 2026_

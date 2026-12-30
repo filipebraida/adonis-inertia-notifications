@@ -136,6 +136,9 @@ own, on the first subscription. Pass Transmit's options to change these or add o
 because it imports `@adonisjs/transmit-client`: the other entries work
 without it installed.
 
+The stream closes once no channel is left, such as after a logout, and the
+next subscription opens another.
+
 ### Your own Transmit client
 
 `transmitRealtime()` creates a client of its own, with its own connection.

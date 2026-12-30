@@ -31,12 +31,15 @@ export function clientUid(): string {
  * stream for good) and a `uidGenerator` that works over plain http.
  * `options` go over these.
  *
+ * The stream closes once no channel is left (a logout), and the next
+ * subscription opens another.
+ *
  * Each call creates its own client, with its own connection. An app that
  * already has a Transmit client for its own channels passes it to
  * `transmitAdapter` instead.
  */
 export function transmitRealtime(options: TransmitRealtimeOptions = {}): RealtimeAdapter {
-  return transmitAdapter(async () => {
+  const create = async () => {
     const { Transmit } = await import('@adonisjs/transmit-client')
     return new Transmit({
       baseUrl: window.location.origin,
@@ -45,5 +48,6 @@ export function transmitRealtime(options: TransmitRealtimeOptions = {}): Realtim
       uidGenerator: clientUid,
       ...options,
     })
-  })
+  }
+  return transmitAdapter(create, { close: (client) => (client as Transmit).close() })
 }
