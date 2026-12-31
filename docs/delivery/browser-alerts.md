@@ -302,9 +302,9 @@ the user works in goes to the background. It stays silent until the user
 clicks in it, and the arrival shows only as its toast and count there.
 
 Without Web Locks (a site served over plain `http://` other than
-`localhost`), every visible tab alerts and the hidden ones stay silent, so
-two windows side by side both play the sound. System notifications need
-HTTPS anyway.
+`localhost`, or a browser that blocks the site's data), every visible tab
+alerts and the hidden ones stay silent, so two windows side by side both
+play the sound. System notifications need HTTPS anyway.
 
 The message to the other tabs is the only difference from
 inertiaui/notifications, where a minimized window keeps the election while

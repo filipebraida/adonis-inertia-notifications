@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The app opens in a browser that blocks the site's cookies and data. Before,
+  the page froze with `sound` or `desktopNotifications` on, and stayed blank in
+  Firefox or in a sandboxed iframe. There, every visible tab alerts, as without
+  Web Locks, and tabs do not relay changes to each other.
+
 ## 0.13.1
 
 _December 30, 2026_

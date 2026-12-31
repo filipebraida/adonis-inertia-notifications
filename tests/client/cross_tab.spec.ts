@@ -314,4 +314,20 @@ test.group('connectCrossTab', (group) => {
       globalThis.BroadcastChannel = original
     }
   })
+
+  // Firefox with site data blocked: the API is there, its constructor throws.
+  test('is a no-op when the browser refuses BroadcastChannel', async ({ assert }) => {
+    class Refused {
+      constructor() {
+        throw new DOMException('The operation is insecure.', 'SecurityError')
+      }
+    }
+    const a = await tab()
+    const dispose = connectCrossTab(a.api, {
+      BroadcastChannel: Refused as unknown as typeof BroadcastChannel,
+    })
+    await a.api.read(ID1)
+    assert.deepEqual(a.state().counts, counts(1, 2))
+    dispose()
+  })
 })

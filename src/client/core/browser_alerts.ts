@@ -207,7 +207,8 @@ type ChannelListener = ((event: { data: unknown }) => void) | null
  * keeps it and posts `ALERTS_HIDDEN_MESSAGE` on `Channel`, so a visible tab
  * takes over: the holder is a visible tab whenever one exists. Without
  * `Channel`, a hidden holder keeps the lock until a tab becomes visible.
- * Without Web Locks (no HTTPS), the visible tab is elected.
+ * Without Web Locks (no HTTPS, or site data blocked), the visible tab is
+ * elected.
  */
 export function electTab(
   name: string,
@@ -221,6 +222,8 @@ export function electTab(
 
   let elected = false
   let stopped = false
+  // The browser refuses Web Locks to this page (site data blocked).
+  let denied = false
   let leave: (() => void) | undefined
   let channel: AlertsChannel | undefined
   try {
@@ -238,7 +241,8 @@ export function electTab(
     }
   }
 
-  const request = (steal: boolean): void => {
+  const request = async (steal: boolean): Promise<void> => {
+    if (denied) return
     leave?.()
     const controller = new AbortController()
     let release = (): void => {}
@@ -248,8 +252,8 @@ export function electTab(
       elected = false
     }
     leave = attempt
-    locks
-      .request(name, steal ? { steal: true } : { signal: controller.signal }, () => {
+    try {
+      await locks.request(name, steal ? { steal: true } : { signal: controller.signal }, () => {
         // A steal cannot be aborted, so a tab that left meanwhile lets go at once.
         if (leave !== attempt) return undefined
         elected = true
@@ -257,17 +261,18 @@ export function electTab(
         if (page.visibilityState === 'hidden') announceHidden()
         return new Promise<void>((resolve) => (release = resolve))
       })
-      .catch(() => {
-        // Another tab took the lock: wait again. A tab that left ignores its own abort.
-        if (leave === attempt && !stopped) {
-          elected = false
-          request(false)
-        }
-      })
+    } catch (error) {
+      // A tab that left ignores its own abort.
+      if (leave !== attempt || stopped) return
+      elected = false
+      // Another tab took the lock: wait again. Any other error would repeat forever.
+      if ((error as Error | undefined)?.name === 'AbortError') void request(false)
+      else denied = true
+    }
   }
 
   const onVisibilityChange = (): void => {
-    if (page.visibilityState === 'visible' && !elected) request(true)
+    if (page.visibilityState === 'visible' && !elected) void request(true)
     else if (page.visibilityState === 'hidden' && elected) announceHidden()
   }
 
@@ -275,15 +280,15 @@ export function electTab(
     channel.onmessage = ((event) => {
       const data = event?.data as { type?: unknown } | null | undefined
       if (data?.type !== ALERTS_HIDDEN_MESSAGE.type) return
-      if (!stopped && page.visibilityState === 'visible' && !elected) request(true)
+      if (!stopped && page.visibilityState === 'visible' && !elected) void request(true)
     }) satisfies ChannelListener
   }
 
   page.addEventListener('visibilitychange', onVisibilityChange)
-  request(page.visibilityState === 'visible')
+  void request(page.visibilityState === 'visible')
 
   return {
-    elected: () => elected,
+    elected: () => (denied ? page.visibilityState === 'visible' : elected),
     stop() {
       stopped = true
       page.removeEventListener('visibilitychange', onVisibilityChange)

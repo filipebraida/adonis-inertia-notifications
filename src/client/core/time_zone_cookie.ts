@@ -17,7 +17,11 @@ export function rememberTimeZone(): void {
   }
   if (!zone) return
   const value = encodeURIComponent(zone)
-  if (document.cookie.split('; ').includes(`${TIME_ZONE_COOKIE}=${value}`)) return
   const secure = typeof location !== 'undefined' && location.protocol === 'https:' ? '; secure' : ''
-  document.cookie = `${TIME_ZONE_COOKIE}=${value}; path=/; max-age=${ONE_YEAR}; samesite=lax${secure}`
+  try {
+    if (document.cookie.split('; ').includes(`${TIME_ZONE_COOKIE}=${value}`)) return
+    document.cookie = `${TIME_ZONE_COOKIE}=${value}; path=/; max-age=${ONE_YEAR}; samesite=lax${secure}`
+  } catch {
+    // A sandboxed iframe refuses cookies: the server renders as on a first visit.
+  }
 }

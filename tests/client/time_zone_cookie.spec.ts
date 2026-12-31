@@ -61,6 +61,16 @@ test.group('rememberTimeZone', (group) => {
     assert.lengthOf(writes, 1)
   })
 
+  test('does nothing when the browser refuses cookies (a sandboxed iframe)', ({ assert }) => {
+    const doc = {
+      get cookie(): string {
+        throw new DOMException('The document is sandboxed.', 'SecurityError')
+      },
+    }
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: doc })
+    assert.doesNotThrow(() => rememberTimeZone())
+  })
+
   test('does nothing on the server', ({ assert }) => {
     Reflect.deleteProperty(globalThis, 'document')
     assert.doesNotThrow(() => rememberTimeZone())

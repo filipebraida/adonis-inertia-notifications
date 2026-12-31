@@ -633,6 +633,45 @@ test.group('browser alerts | tab election', () => {
     assert.isTrue(b.elected())
   })
 
+  // A browser with site data blocked has `navigator.locks` but refuses every request.
+  // Asking again on that refusal never ends and freezes the page.
+  for (const [how, refuse] of [
+    ['rejects', (error: Error) => Promise.reject(error)],
+    [
+      'throws',
+      (error: Error) => {
+        throw error
+      },
+    ],
+  ] as const) {
+    test(`a Web Lock request that ${how} is not repeated: the visible tab is elected`, async ({
+      assert,
+    }) => {
+      let requests = 0
+      const locks = {
+        request(): Promise<unknown> {
+          // Past the limit it stays pending, so a loop fails the test instead of hanging it.
+          if (++requests > 20) return new Promise(() => {})
+          return refuse(new DOMException('The request was denied.', 'SecurityError'))
+        },
+      }
+      const page = fakePage('visible')
+      const election = electTab('election', page, locks)
+      await settle()
+      assert.equal(requests, 1)
+      assert.isTrue(election.elected())
+
+      page.hide()
+      await settle()
+      assert.isFalse(election.elected())
+      page.show()
+      await settle()
+      assert.isTrue(election.elected())
+      assert.equal(requests, 1)
+      election.stop()
+    })
+  }
+
   // The fake locks stand for the browser's: the same steps on the runtime's own
   // Web Locks (Node ships them) must end the same way.
   test('the fake locks behave as the runtime’s own on a steal and a close', async ({ assert }) => {

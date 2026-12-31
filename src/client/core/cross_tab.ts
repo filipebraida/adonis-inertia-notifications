@@ -47,7 +47,13 @@ export function connectCrossTab(inbox: InboxCountsApi, opts: CrossTabOptions = {
   if (typeof Ctor !== 'function') return () => {}
 
   const tab = randomId()
-  const channel = new Ctor(opts.name ?? CROSS_TAB_CHANNEL)
+  let channel: BroadcastChannel
+  try {
+    channel = new Ctor(opts.name ?? CROSS_TAB_CHANNEL)
+  } catch {
+    // Firefox refuses it with site data blocked: as without the API.
+    return () => {}
+  }
   let disposed = false
 
   channel.onmessage = (event: MessageEvent) => {
