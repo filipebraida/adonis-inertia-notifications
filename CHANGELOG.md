@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.13.2
+
+_January 1, 2027_
 
 ### Fixed
 
